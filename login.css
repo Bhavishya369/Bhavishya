@@ -465,7 +465,8 @@ input[type="submit"] {
 
 :root.better-ui #onlineUsers > .user-item,
 :root.better-ui #recentChats > .user-item {
-  background: var(--better-ui-theme-soft-background) !important;
+  background: var(--better-ui-theme-surface-background) !important;
+  border: 1px solid var(--better-ui-surface-border) !important;
   backdrop-filter: var(--better-ui-lens-backdrop-filter, blur(var(--better-ui-blur))) !important;
   -webkit-backdrop-filter: var(--better-ui-lens-backdrop-filter, blur(var(--better-ui-blur))) !important;
 }
@@ -5214,8 +5215,27 @@ html.bug-mode .bug-random-disturbance {
     background: var(--better-ui-soft-background) !important;
     border-color: var(--better-ui-surface-border) !important;
     box-shadow: var(--better-ui-inner-shadow), 0 18px 45px rgba(0, 0, 0, 0.18) !important;
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
+    backdrop-filter: var(--better-ui-lens-backdrop-filter, blur(var(--better-ui-blur))) !important;
+    -webkit-backdrop-filter: var(--better-ui-lens-backdrop-filter, blur(var(--better-ui-blur))) !important;
+  }
+
+  :root.better-ui .chat__sidebar.mobile-open .sidebar__section {
+    background: var(--better-ui-theme-soft-background) !important;
+    border: 1px solid var(--better-ui-surface-border) !important;
+    border-radius: 16px;
+    box-shadow: var(--better-ui-inner-shadow), 0 12px 28px rgba(0, 0, 0, 0.12) !important;
+    padding: 12px;
+    backdrop-filter: var(--better-ui-lens-backdrop-filter, blur(var(--better-ui-blur))) !important;
+    -webkit-backdrop-filter: var(--better-ui-lens-backdrop-filter, blur(var(--better-ui-blur))) !important;
+  }
+
+  :root.better-ui .chat__sidebar.mobile-open #onlineUsers > .user-item,
+  :root.better-ui .chat__sidebar.mobile-open #recentChats > .user-item {
+    background: var(--better-ui-theme-surface-background) !important;
+    border: 1px solid var(--better-ui-surface-border) !important;
+    box-shadow: var(--better-ui-inner-shadow), 0 8px 18px rgba(0, 0, 0, 0.10) !important;
+    backdrop-filter: var(--better-ui-lens-backdrop-filter, blur(var(--better-ui-blur))) !important;
+    -webkit-backdrop-filter: var(--better-ui-lens-backdrop-filter, blur(var(--better-ui-blur))) !important;
   }
 }
 
