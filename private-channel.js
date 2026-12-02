@@ -306,6 +306,19 @@
 
   byId('showSetupButton').addEventListener('click', () => showPanel('setupPanel'));
 
+  document.querySelectorAll('[data-toggle-password]').forEach(button => {
+    button.addEventListener('click', () => {
+      const input = byId(button.dataset.togglePassword);
+      const showing = input.type === 'password';
+      input.type = showing ? 'text' : 'password';
+      button.setAttribute('aria-label', `${showing ? 'Hide' : 'Show'} ${input.id === 'setupPassword' ? 'channel password' : 'password confirmation'}`);
+      button.title = `${showing ? 'Hide' : 'Show'} password`;
+      button.innerHTML = showing
+        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>'
+        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a15.7 15.7 0 0 1-3.1 3.8M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7a10 10 0 0 0 4-.8"/></svg>';
+    });
+  });
+
   byId('setupForm').addEventListener('submit', async event => {
     event.preventDefault();
     const email = byId('setupEmail').value.trim().toLowerCase();
@@ -569,10 +582,31 @@
     button.addEventListener('click', () => showPanel(button.dataset.show));
   });
 
+  function isSetupFlowVisible() {
+    return ['setupPanel', 'setupOtpPanel', 'recoveryKeyPanel']
+      .some(id => !byId(id).hidden);
+  }
+
+  window.addEventListener('pagehide', () => {
+    if (!isSetupFlowVisible()) return;
+    sessionStorage.removeItem('session_valid');
+    sessionStorage.removeItem(`${sessionPrefix}token`);
+    sessionStorage.removeItem(`${sessionPrefix}key`);
+  });
+
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && sessionStorage.getItem('session_valid') !== 'true') {
+      window.location.replace('login.html');
+    }
+  });
+
   byId('leaveRoomButton').addEventListener('click', () => {
     stopPolling();
     sessionStorage.removeItem(`${sessionPrefix}token`);
     sessionStorage.removeItem(`${sessionPrefix}key`);
+    // login.html restores the chat whenever this tab's session is still valid.
+    // Clear that marker so this action actually opens the login form.
+    sessionStorage.removeItem('session_valid');
     const previousChannel = localStorage.getItem('previous_user_channel');
     const returnChannel = previousChannel && !/^p-\d{3}$/.test(previousChannel)
       ? previousChannel
@@ -616,7 +650,9 @@
         showPanel('enterPanel');
       }
     } catch (error) {
-      showPanel('enterPanel');
+      // If the server cannot confirm a saved password salt, avoid presenting
+      // password entry as though this channel were already configured.
+      showPanel('setupPanel');
       showStatus(error.message || 'This browser does not support secure private channels.', 'error');
     }
   }

@@ -257,7 +257,9 @@ function registerPrivateChannelRoutes(app, config) {
     try {
       const channel = await getChannel(channelId, 'password_salt');
       return res.json({
-        configured: Boolean(channel),
+        // Hatchable may have an OTP record before a private channel is set up.
+        // A password salt is only written when the private-channel setup finishes.
+        configured: Boolean(channel?.password_salt),
         salt: channel?.password_salt || crypto.createHmac('sha256', tokenSecret)
           .update(`private-channel-challenge:${channelId}`)
           .digest()
