@@ -12,14 +12,12 @@
     'enterPanel',
     'setupPanel',
     'setupOtpPanel',
-    'recoveryKeyPanel',
     'forgotPanel',
     'recoveryOtpPanel',
     'resetPanel'
   ];
 
   let pendingSetup = null;
-  let pendingSetupData = null;
   let recoveryResetToken = '';
   let recoveryMetadata = null;
   let roomToken = '';
@@ -42,6 +40,70 @@
     byId('chatPanel').hidden = panelId !== 'chatPanel';
     showStatus('');
   }
+
+  function bindOtpBoxes(groupId, valueId) {
+    const group = byId(groupId);
+    const digits = [...group.querySelectorAll('[data-otp-digit]')];
+    const valueInput = byId(valueId);
+    const syncValue = () => {
+      valueInput.value = digits.map(input => input.value).join('').replace(/\D/g, '').slice(0, 6);
+    };
+    const fillFrom = (startIndex, value) => {
+      const numbers = value.replace(/\D/g, '').slice(0, 6 - startIndex);
+      digits.slice(startIndex).forEach(input => { input.value = ''; });
+      [...numbers].forEach((digit, offset) => {
+        digits[startIndex + offset].value = digit;
+      });
+      syncValue();
+      const nextIndex = Math.min(startIndex + numbers.length, digits.length - 1);
+      digits[nextIndex].focus();
+      digits[nextIndex].select();
+    };
+
+    digits.forEach((input, index) => {
+      input.addEventListener('input', () => {
+        const entered = input.value.replace(/\D/g, '');
+        if (entered.length > 1) {
+          fillFrom(index, entered);
+          return;
+        }
+        input.value = entered.slice(-1);
+        syncValue();
+        if (input.value && index < digits.length - 1) digits[index + 1].focus();
+      });
+      input.addEventListener('paste', event => {
+        const pasted = event.clipboardData?.getData('text') || '';
+        if (!pasted) return;
+        event.preventDefault();
+        fillFrom(index, pasted);
+      });
+      input.addEventListener('keydown', event => {
+        if (event.key === 'Backspace' && !input.value && index > 0) {
+          event.preventDefault();
+          digits[index - 1].value = '';
+          syncValue();
+          digits[index - 1].focus();
+        } else if (event.key === 'ArrowLeft' && index > 0) {
+          event.preventDefault();
+          digits[index - 1].focus();
+        } else if (event.key === 'ArrowRight' && index < digits.length - 1) {
+          event.preventDefault();
+          digits[index + 1].focus();
+        }
+      });
+    });
+
+    return {
+      clear() {
+        digits.forEach(input => { input.value = ''; });
+        valueInput.value = '';
+      },
+      sync: syncValue
+    };
+  }
+
+  const setupOtpBoxes = bindOtpBoxes('setupOtpBoxes', 'setupOtp');
+  const recoveryOtpBoxes = bindOtpBoxes('recoveryOtpBoxes', 'recoveryOtp');
 
   function bytesToBase64Url(bytes) {
     let binary = '';
@@ -77,22 +139,6 @@
       ['encrypt', 'decrypt']
     );
     return { encryptionKey, verifier: bytesToBase64Url(bits.slice(32)) };
-  }
-
-  async function deriveRecoveryKey(recoveryKey, salt) {
-    const material = await crypto.subtle.importKey(
-      'raw',
-      encoder.encode(recoveryKey),
-      'PBKDF2',
-      false,
-      ['deriveKey']
-    );
-    return crypto.subtle.deriveKey({
-      name: 'PBKDF2',
-      salt,
-      iterations: 310000,
-      hash: 'SHA-256'
-    }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   }
 
   async function wrapKey(rawKey, wrappingKey) {
@@ -162,11 +208,19 @@
   async function openRoom(token, wrappedRoomKey, passwordKey) {
     const unlockedKey = await unwrapKey(wrappedRoomKey, passwordKey);
     saveRoomSession(token, unlockedKey);
+    let escrowWarning = '';
+    try {
+      await api('/private-channels/key-escrow', {
+        method: 'POST',
+        token,
+        body: { channelId, roomKey: bytesToBase64Url(unlockedKey) }
+      });
+    } catch (error) {
+      console.error('Unable to save private channel recovery key:', error.message);
+      escrowWarning = 'This channel opened, but email password recovery could not be enabled.';
+    }
     await startChat();
-  }
-
-  function wrappedKeysMatch(first, second) {
-    return first?.iv === second?.iv && first?.ciphertext === second?.ciphertext;
+    if (escrowWarning) showStatus(escrowWarning, 'error');
   }
 
   function renderMessage(message) {
@@ -263,7 +317,7 @@
     if (roomToken) pollTimer = setInterval(syncMessages, 3000);
   }
 
-  async function unlockRoom(password, expectedRecoveryWrappedKey = null) {
+  async function unlockRoom(password) {
     const challenge = await api('/private-channels/challenge', {
       method: 'POST',
       body: { channelId }
@@ -274,16 +328,8 @@
       method: 'POST',
       body: { channelId, passwordVerifier: passwordParts.verifier }
     });
-    if (expectedRecoveryWrappedKey &&
-      !wrappedKeysMatch(access.channel.recoveryWrappedKey, expectedRecoveryWrappedKey)) {
-      return false;
-    }
     await openRoom(access.token, access.channel.passwordWrappedKey, passwordParts.encryptionKey);
     return true;
-  }
-
-  function toBase64UrlRandom(length) {
-    return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(length)));
   }
 
   byId('enterForm').addEventListener('submit', async event => {
@@ -332,7 +378,7 @@
       return;
     }
 
-    const button = byId('setupForm').querySelector('button');
+    const button = byId('setupForm').querySelector('button[type="submit"]');
     button.disabled = true;
     showStatus('Sending verification code…');
     try {
@@ -341,7 +387,7 @@
         body: { channelId, email }
       });
       pendingSetup = { email, password };
-      byId('setupOtp').value = '';
+      setupOtpBoxes.clear();
       showPanel('setupOtpPanel');
       showStatus('Verification code sent. Check your email.', 'success');
     } catch (error) {
@@ -354,6 +400,8 @@
   byId('setupOtpForm').addEventListener('submit', async event => {
     event.preventDefault();
     if (!pendingSetup) return;
+    setupOtpBoxes.sync();
+    let channelCreated = false;
     const button = byId('setupOtpForm').querySelector('button');
     button.disabled = true;
     showStatus('Verifying email…');
@@ -368,77 +416,38 @@
         }
       });
       const passwordSalt = crypto.getRandomValues(new Uint8Array(16));
-      const recoverySalt = crypto.getRandomValues(new Uint8Array(16));
-      const recoveryKey = toBase64UrlRandom(32);
       const roomKeyBytes = crypto.getRandomValues(new Uint8Array(32));
       const passwordParts = await derivePasswordParts(pendingSetup.password, passwordSalt);
-      const recoveryCipherKey = await deriveRecoveryKey(recoveryKey, recoverySalt);
-      pendingSetupData = {
-        setupToken: verification.resetToken,
-        email: pendingSetup.email,
-        passwordSalt: bytesToBase64Url(passwordSalt),
-        passwordVerifier: passwordParts.verifier,
-        passwordWrappedKey: await wrapKey(roomKeyBytes, passwordParts.encryptionKey),
-        recoverySalt: bytesToBase64Url(recoverySalt),
-        recoveryWrappedKey: await wrapKey(roomKeyBytes, recoveryCipherKey),
-        password: pendingSetup.password
-      };
-      pendingSetup = null;
-      byId('recoveryKeyDisplay').textContent = recoveryKey;
-      byId('recoveryKeySaved').checked = false;
-      byId('finishSetupButton').disabled = true;
-      showPanel('recoveryKeyPanel');
-    } catch (error) {
-      showStatus(error.message, 'error');
-    } finally {
-      button.disabled = false;
-    }
-  });
-
-  byId('recoveryKeySaved').addEventListener('change', event => {
-    byId('finishSetupButton').disabled = !event.target.checked;
-  });
-
-  byId('finishSetupButton').addEventListener('click', async () => {
-    if (!pendingSetupData || !byId('recoveryKeySaved').checked) return;
-    const button = byId('finishSetupButton');
-    button.disabled = true;
-    showStatus('Creating private channel…');
-    try {
-      await api('/private-channels/setup', {
+      const setupPassword = pendingSetup.password;
+      const setupEmail = pendingSetup.email;
+      const result = await api('/private-channels/setup', {
         method: 'POST',
         body: {
           channelId,
-          setupToken: pendingSetupData.setupToken,
-          email: pendingSetupData.email,
-          passwordSalt: pendingSetupData.passwordSalt,
-          passwordVerifier: pendingSetupData.passwordVerifier,
-          passwordWrappedKey: pendingSetupData.passwordWrappedKey,
-          recoverySalt: pendingSetupData.recoverySalt,
-          recoveryWrappedKey: pendingSetupData.recoveryWrappedKey
+          setupToken: verification.resetToken,
+          email: setupEmail,
+          passwordSalt: bytesToBase64Url(passwordSalt),
+          passwordVerifier: passwordParts.verifier,
+          passwordWrappedKey: await wrapKey(roomKeyBytes, passwordParts.encryptionKey),
+          roomKey: bytesToBase64Url(roomKeyBytes)
         }
       });
-      const roomCreatedForThisSetup = await unlockRoom(
-        pendingSetupData.password,
-        pendingSetupData.recoveryWrappedKey
-      );
-      if (!roomCreatedForThisSetup) {
-        pendingSetupData = null;
-        byId('recoveryKeyDisplay').textContent = '';
+      pendingSetup = null;
+      if (!result.created) {
         showPanel('enterPanel');
-        showStatus('This channel was already set up. Enter its existing password; only its original recovery key can reset it.', 'error');
+        showStatus('This channel is already set up. Enter its existing password.', 'error');
         return;
       }
-      pendingSetupData = null;
+      channelCreated = true;
+      await unlockRoom(setupPassword);
     } catch (error) {
-      if (error.message === 'Incorrect private channel password.') {
-        pendingSetupData = null;
-        byId('recoveryKeyDisplay').textContent = '';
+      if (channelCreated) {
         showPanel('enterPanel');
-        showStatus('This channel could not be created with that password. Enter the existing channel password if it is already set up.', 'error');
-        return;
+        showStatus('Channel created. Enter the password you just chose to open it.', 'error');
+      } else {
+        showStatus(error.message, 'error');
       }
-      showStatus(error.message, 'error');
+    } finally {
       button.disabled = false;
     }
   });
@@ -459,7 +468,7 @@
         method: 'POST',
         body: { channelId }
       });
-      byId('recoveryOtp').value = '';
+      recoveryOtpBoxes.clear();
       showPanel('recoveryOtpPanel');
       showStatus('If the channel is set up, a verification code has been sent to its recovery email.', 'success');
     } catch (error) {
@@ -471,6 +480,7 @@
 
   byId('recoveryOtpForm').addEventListener('submit', async event => {
     event.preventDefault();
+    recoveryOtpBoxes.sync();
     const button = byId('recoveryOtpForm').querySelector('button');
     button.disabled = true;
     showStatus('Verifying email…');
@@ -494,7 +504,6 @@
 
   byId('resetForm').addEventListener('submit', async event => {
     event.preventDefault();
-    const recoveryKey = byId('recoveryKeyInput').value.trim();
     const password = byId('newRoomPassword').value;
     if (password !== byId('newRoomPasswordConfirm').value) {
       showStatus('The passwords do not match.', 'error');
@@ -509,9 +518,8 @@
     button.disabled = true;
     showStatus('Resetting channel password…');
     try {
-      const recoveryKeyBytes = base64UrlToBytes(recoveryMetadata.recoverySalt);
-      const recoveryCipherKey = await deriveRecoveryKey(recoveryKey, recoveryKeyBytes);
-      const roomKeyBytes = await unwrapKey(recoveryMetadata.recoveryWrappedKey, recoveryCipherKey);
+      const roomKeyBytes = base64UrlToBytes(recoveryMetadata.roomKey);
+      if (roomKeyBytes.length !== 32) throw new Error('Unable to recover this private channel.');
       const passwordSalt = crypto.getRandomValues(new Uint8Array(16));
       const passwordParts = await derivePasswordParts(password, passwordSalt);
       const passwordWrappedKey = await wrapKey(roomKeyBytes, passwordParts.encryptionKey);
@@ -530,9 +538,7 @@
       byId('resetForm').reset();
       await startAfterSetup(result.token, roomKeyBytes);
     } catch (error) {
-      showStatus(error.name === 'OperationError'
-        ? 'The recovery key is incorrect.'
-        : error.message, 'error');
+      showStatus(error.message, 'error');
     } finally {
       button.disabled = false;
     }
@@ -583,7 +589,7 @@
   });
 
   function isSetupFlowVisible() {
-    return ['setupPanel', 'setupOtpPanel', 'recoveryKeyPanel']
+    return ['setupPanel', 'setupOtpPanel']
       .some(id => !byId(id).hidden);
   }
 

@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#edf2fa">
   <title>Private Channel · Bhavishya</title>
-  <link rel="stylesheet" href="private-channel.css?v=7">
+  <link rel="stylesheet" href="private-channel.css?v=8">
   <script>
     window.PUSH_SERVER_URL = window.PUSH_SERVER_URL || 'https://secret-messenger-push.onrender.com';
   </script>
-  <script src="private-channel.js?v=9" defer></script>
+  <script src="private-channel.js?v=12" defer></script>
 </head>
 <body>
   <main class="shell">
@@ -41,7 +41,7 @@
 
       <div id="setupPanel" hidden>
         <h2>Set up this private channel</h2>
-        <p>Choose a channel password and recovery email. Your room password is never sent to the server. Setup will not replace an existing channel password or recovery key.</p>
+        <p>Choose a channel password and recovery email. Your password is never sent to the server. For email OTP recovery, an encrypted copy of the room key is stored by the recovery service so your messages remain available after a password reset.</p>
         <form id="setupForm" class="form-stack">
           <label for="setupEmail">Recovery email</label>
           <input id="setupEmail" type="email" autocomplete="email" maxlength="254" required>
@@ -65,26 +65,22 @@
       </div>
 
       <div id="setupOtpPanel" hidden>
-        <h2>Verify your recovery email</h2>
+        <h2>Verify your email</h2>
         <p>Enter the six-digit code sent to the email address you provided.</p>
         <form id="setupOtpForm" class="form-stack">
-          <label for="setupOtp">Email verification code</label>
-          <input id="setupOtp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+          <label for="setupOtpDigit1">Email verification code</label>
+          <div id="setupOtpBoxes" class="otp-digit-group" role="group" aria-label="Six-digit email verification code">
+            <input id="setupOtpDigit1" class="otp-digit" data-otp-digit type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" aria-label="Digit 1 of 6" required>
+            <input class="otp-digit" data-otp-digit type="text" inputmode="numeric" pattern="[0-9]" maxlength="1" aria-label="Digit 2 of 6" required>
+            <input class="otp-digit" data-otp-digit type="text" inputmode="numeric" pattern="[0-9]" maxlength="1" aria-label="Digit 3 of 6" required>
+            <input class="otp-digit" data-otp-digit type="text" inputmode="numeric" pattern="[0-9]" maxlength="1" aria-label="Digit 4 of 6" required>
+            <input class="otp-digit" data-otp-digit type="text" inputmode="numeric" pattern="[0-9]" maxlength="1" aria-label="Digit 5 of 6" required>
+            <input class="otp-digit" data-otp-digit type="text" inputmode="numeric" pattern="[0-9]" maxlength="1" aria-label="Digit 6 of 6" required>
+          </div>
+          <input id="setupOtp" type="hidden">
           <button class="primary-button" type="submit">Verify code</button>
         </form>
         <button class="link-button" data-show="setupPanel" type="button">Back</button>
-      </div>
-
-      <div id="recoveryKeyPanel" hidden>
-        <h2>Save your recovery key</h2>
-        <p class="warning">This key is required to reset the channel password without losing message history. It is shown only once.</p>
-        <code id="recoveryKeyDisplay" class="recovery-key"></code>
-        <label class="check-row">
-          <input id="recoveryKeySaved" type="checkbox">
-          <span>I saved this recovery key somewhere safe.</span>
-        </label>
-        <button id="finishSetupButton" class="primary-button" type="button" disabled>Create private channel</button>
-        <button class="link-button" data-show="enterPanel" type="button">Already set up? Enter channel password</button>
       </div>
 
       <div id="forgotPanel" hidden>
@@ -97,8 +93,16 @@
       <div id="recoveryOtpPanel" hidden>
         <h2>Verify your email</h2>
         <form id="recoveryOtpForm" class="form-stack">
-          <label for="recoveryOtp">Six-digit verification code</label>
-          <input id="recoveryOtp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+          <label for="recoveryOtpDigit1">Six-digit verification code</label>
+          <div id="recoveryOtpBoxes" class="otp-digit-group" role="group" aria-label="Six-digit email verification code">
+            <input id="recoveryOtpDigit1" class="otp-digit" data-otp-digit type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" aria-label="Digit 1 of 6" required>
+            <input class="otp-digit" data-otp-digit type="text" inputmode="numeric" pattern="[0-9]" maxlength="1" aria-label="Digit 2 of 6" required>
+            <input class="otp-digit" data-otp-digit type="text" inputmode="numeric" pattern="[0-9]" maxlength="1" aria-label="Digit 3 of 6" required>
+            <input class="otp-digit" data-otp-digit type="text" inputmode="numeric" pattern="[0-9]" maxlength="1" aria-label="Digit 4 of 6" required>
+            <input class="otp-digit" data-otp-digit type="text" inputmode="numeric" pattern="[0-9]" maxlength="1" aria-label="Digit 5 of 6" required>
+            <input class="otp-digit" data-otp-digit type="text" inputmode="numeric" pattern="[0-9]" maxlength="1" aria-label="Digit 6 of 6" required>
+          </div>
+          <input id="recoveryOtp" type="hidden">
           <button class="primary-button" type="submit">Verify code</button>
         </form>
         <button class="link-button" data-show="forgotPanel" type="button">Back</button>
@@ -106,10 +110,8 @@
 
       <div id="resetPanel" hidden>
         <h2>Choose a new password</h2>
-        <p>Enter the recovery key saved when this channel was created.</p>
+        <p>Your email is verified. Choose a new password to restore access to this channel’s messages.</p>
         <form id="resetForm" class="form-stack">
-          <label for="recoveryKeyInput">Recovery key</label>
-          <input id="recoveryKeyInput" type="password" autocomplete="off" required>
           <label for="newRoomPassword">New channel password</label>
           <input id="newRoomPassword" type="password" autocomplete="new-password" minlength="8" required>
           <label for="newRoomPasswordConfirm">Confirm new password</label>
@@ -123,7 +125,7 @@
       <div class="chat-summary">
         <div>
           <h2 id="chatTitle">Private channel</h2>
-          <p>Text messages are encrypted on this device before they are stored. Media sharing is not enabled.</p>
+          <p>Text messages are encrypted before storage. Email OTP recovery can restore the room key so your history remains available after a password reset. Media sharing is not enabled.</p>
         </div>
         <span id="currentUsername" class="username-badge"></span>
       </div>

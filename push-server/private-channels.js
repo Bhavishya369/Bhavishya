@@ -3,7 +3,6 @@ const crypto = require('crypto');
 const CHANNEL_ID_PATTERN = /^p-\d{3}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_OTP_ATTEMPTS = 5;
-const OTP_LIFETIME_MS = 10 * 60 * 1000;
 const ROOM_TOKEN_LIFETIME_MS = 8 * 60 * 60 * 1000;
 const RECOVERY_TOKEN_LIFETIME_MS = 15 * 60 * 1000;
 const MESSAGE_LIMIT = 500;
@@ -104,6 +103,8 @@ function registerPrivateChannelRoutes(app, config) {
   const tokenSecret = config.tokenSecret || '';
   const hatchableOtpUrl = String(config.hatchableOtpUrl || '').replace(/\/+$/, '');
   const hatchableOtpApiSecret = config.hatchableOtpApiSecret || '';
+  const supabaseUrl = String(config.supabaseUrl || '').replace(/\/+$/, '');
+  const supabaseServiceRoleKey = config.supabaseServiceRoleKey || '';
   const checkPasswordRate = createRateLimiter(15 * 60 * 1000, 10);
   const checkOtpRate = createRateLimiter(15 * 60 * 1000, 10);
   const requestOtpRate = createRateLimiter(15 * 60 * 1000, 3);
@@ -125,6 +126,84 @@ function registerPrivateChannelRoutes(app, config) {
     if (isConfigured()) return true;
     res.status(503).json({ error: 'Private channels are not configured on the server.' });
     return false;
+  }
+
+  function requireSupabaseEscrow(res) {
+    if (supabaseUrl && supabaseServiceRoleKey && tokenSecret.length >= 32) return true;
+    res.status(503).json({ error: 'Private channel recovery storage is not configured on the server.' });
+    return false;
+  }
+
+  function escrowEncryptionKey() {
+    return crypto.createHash('sha256')
+      .update('bhavishya-private-channel-key-escrow-v1:')
+      .update(tokenSecret)
+      .digest();
+  }
+
+  function encryptRoomKey(roomKey) {
+    const rawKey = Buffer.from(roomKey, 'base64url');
+    if (rawKey.length !== 32) throw new Error('Invalid private channel encryption key.');
+    const nonce = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', escrowEncryptionKey(), nonce);
+    const encryptedKey = Buffer.concat([cipher.update(rawKey), cipher.final()]);
+    return {
+      encrypted_key: encryptedKey.toString('base64url'),
+      nonce: nonce.toString('base64url'),
+      auth_tag: cipher.getAuthTag().toString('base64url')
+    };
+  }
+
+  async function supabaseRest(path, { method = 'GET', body, prefer } = {}) {
+    const headers = {
+      apikey: supabaseServiceRoleKey,
+      Authorization: `Bearer ${supabaseServiceRoleKey}`
+    };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (prefer) headers.Prefer = prefer;
+    const response = await request(`${supabaseUrl}/rest/v1/${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    if (!response.ok) throw new Error(`Supabase key storage request failed (${response.status}).`);
+    if (response.status === 204) return null;
+    if (typeof response.text === 'function') {
+      const text = await response.text();
+      return text ? JSON.parse(text) : null;
+    }
+    return response.json();
+  }
+
+  async function storeRoomKey(channelId, roomKey, replaceExisting = false) {
+    const wrapped = encryptRoomKey(roomKey);
+    await supabaseRest('private_channel_key_escrow?on_conflict=channel_id', {
+      method: 'POST',
+      body: { channel_id: channelId, ...wrapped },
+      prefer: replaceExisting
+        ? 'resolution=merge-duplicates,return=minimal'
+        : 'resolution=ignore-duplicates,return=minimal'
+    });
+  }
+
+  async function loadRoomKey(channelId) {
+    const rows = await supabaseRest(
+      `private_channel_key_escrow?channel_id=eq.${encodeURIComponent(channelId)}&select=encrypted_key,nonce,auth_tag&limit=1`
+    );
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row) throw new Error('No recoverable key is saved for this channel yet. Open the channel with its current password once, then try again.');
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      escrowEncryptionKey(),
+      Buffer.from(row.nonce, 'base64url')
+    );
+    decipher.setAuthTag(Buffer.from(row.auth_tag, 'base64url'));
+    const rawKey = Buffer.concat([
+      decipher.update(Buffer.from(row.encrypted_key, 'base64url')),
+      decipher.final()
+    ]);
+    if (rawKey.length !== 32) throw new Error('Stored private channel key is invalid.');
+    return rawKey.toString('base64url');
   }
 
   async function hatchableOtp(action, channelId, purpose, fields = {}) {
@@ -185,28 +264,53 @@ function registerPrivateChannelRoutes(app, config) {
       !isBase64Url(body.passwordSalt, 16, 64) ||
       !isBase64Url(body.passwordVerifier, 40, 128) ||
       !isWrappedKey(body.passwordWrappedKey) ||
-      !isBase64Url(body.recoverySalt, 16, 64) ||
-      !isWrappedKey(body.recoveryWrappedKey)) {
+      !isBase64Url(body.roomKey, 43, 43) ||
+      Buffer.from(body.roomKey, 'base64url').length !== 32) {
       return res.status(400).json({ error: 'Invalid private channel setup details.' });
     }
+    if (!requireSupabaseEscrow(res)) return;
 
     try {
-      await hatchableOtp('create-channel', channelId, 'setup', {
+      const creation = await hatchableOtp('create-channel', channelId, 'setup', {
         email,
         passwordSalt: body.passwordSalt,
         passwordVerifier: body.passwordVerifier,
-        passwordWrappedKey: body.passwordWrappedKey,
-        recoverySalt: body.recoverySalt,
-        recoveryWrappedKey: body.recoveryWrappedKey
+        passwordWrappedKey: body.passwordWrappedKey
       });
-
-      return res.status(201).json({ ok: true });
+      if (!creation.created) return res.json({ ok: true, created: false });
+      let recoveryReady = true;
+      try {
+        await storeRoomKey(channelId, body.roomKey, true);
+      } catch (error) {
+        recoveryReady = false;
+        console.error('Unable to save private channel recovery key:', error.message);
+      }
+      return res.status(201).json({ ok: true, created: true, recoveryReady });
     } catch (error) {
       if (error.status === 409) {
-        return res.status(201).json({ ok: true });
+        return res.json({ ok: true, created: false });
       }
       console.error('Unable to set up private channel:', error.message);
       return res.status(500).json({ error: 'Unable to set up this private channel.' });
+    }
+  });
+
+  app.post('/private-channels/key-escrow', async (req, res) => {
+    if (!requireConfig(res) || !requireSupabaseEscrow(res)) return;
+    const body = req.body || {};
+    const channelId = body.channelId;
+    if (!validRoomId(channelId) || !isBase64Url(body.roomKey, 43, 43) ||
+      Buffer.from(body.roomKey, 'base64url').length !== 32) {
+      return res.status(400).json({ error: 'Invalid private channel key.' });
+    }
+    if (!requireRoomToken(req, res, channelId)) return;
+
+    try {
+      await storeRoomKey(channelId, body.roomKey);
+      return res.json({ ok: true });
+    } catch (error) {
+      console.error('Unable to escrow private channel key:', error.message);
+      return res.status(500).json({ error: 'Unable to enable private channel password recovery.' });
     }
   });
 
@@ -223,7 +327,7 @@ function registerPrivateChannelRoutes(app, config) {
     try {
       const channel = await getChannel(
         channelId,
-        'password_salt,password_verifier,password_wrapped_key,recovery_salt,recovery_wrapped_key'
+        'password_salt,password_verifier,password_wrapped_key'
       );
       if (!channel || !timingSafeStringEqual(passwordVerifier, channel.password_verifier)) {
         return res.status(401).json({ error: 'Incorrect private channel password.' });
@@ -233,9 +337,7 @@ function registerPrivateChannelRoutes(app, config) {
         token: createToken(channelId, 'room', tokenSecret),
         channel: {
           passwordSalt: channel.password_salt,
-          passwordWrappedKey: channel.password_wrapped_key,
-          recoverySalt: channel.recovery_salt,
-          recoveryWrappedKey: channel.recovery_wrapped_key
+          passwordWrappedKey: channel.password_wrapped_key
         }
       });
     } catch (error) {
@@ -351,7 +453,7 @@ function registerPrivateChannelRoutes(app, config) {
   });
 
   app.get('/private-channels/recovery/metadata', async (req, res) => {
-    if (!requireConfig(res)) return;
+    if (!requireConfig(res) || !requireSupabaseEscrow(res)) return;
     const channelId = String(req.query.channelId || '');
     const resetToken = getBearerToken(req);
     if (!validRoomId(channelId) || !verifyToken(resetToken, channelId, 'recovery', tokenSecret)) {
@@ -366,12 +468,8 @@ function registerPrivateChannelRoutes(app, config) {
         return res.status(401).json({ error: 'Recovery authorization expired. Verify your email again.' });
       }
 
-      const channel = await getChannel(channelId, 'recovery_salt,recovery_wrapped_key');
-      if (!channel) return res.status(400).json({ error: 'Unable to recover this private channel.' });
-      return res.json({
-        recoverySalt: channel.recovery_salt,
-        recoveryWrappedKey: channel.recovery_wrapped_key
-      });
+      const roomKey = await loadRoomKey(channelId);
+      return res.json({ roomKey });
     } catch (error) {
       console.error('Unable to load private channel recovery metadata:', error.message);
       return res.status(500).json({ error: 'Unable to recover this private channel.' });

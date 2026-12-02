@@ -203,7 +203,9 @@ app.get('/health', (req, res) => {
       db &&
       PRIVATE_CHANNEL_TOKEN_SECRET &&
       HATCHABLE_OTP_URL &&
-      HATCHABLE_OTP_API_SECRET
+      HATCHABLE_OTP_API_SECRET &&
+      SUPABASE_URL &&
+      SUPABASE_SERVICE_ROLE_KEY
     ),
     message: db ? 'Push sender ready' : 'Push sender waiting for Firebase credentials'
   });
@@ -652,7 +654,9 @@ registerPrivateChannelRoutes(app, {
   firebaseTimestamp: admin.database.ServerValue.TIMESTAMP,
   tokenSecret: PRIVATE_CHANNEL_TOKEN_SECRET,
   hatchableOtpUrl: HATCHABLE_OTP_URL,
-  hatchableOtpApiSecret: HATCHABLE_OTP_API_SECRET
+  hatchableOtpApiSecret: HATCHABLE_OTP_API_SECRET,
+  supabaseUrl: SUPABASE_URL,
+  supabaseServiceRoleKey: SUPABASE_SERVICE_ROLE_KEY
 });
 
 app.listen(port, () => console.log('Push server listening on port', port));
