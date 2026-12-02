@@ -1,0 +1,614 @@
+(() => {
+  const channelId = new URLSearchParams(window.location.search).get('channel') ||
+    localStorage.getItem('user_channel') ||
+    '';
+  const username = localStorage.getItem('chat_username') || 'Guest';
+  const apiBase = String(window.PUSH_SERVER_URL || '').replace(/\/+$/, '');
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const sessionPrefix = `private_channel_${channelId}_`;
+  const seenMessageIds = new Set();
+  const panels = [
+    'enterPanel',
+    'setupPanel',
+    'setupOtpPanel',
+    'recoveryKeyPanel',
+    'forgotPanel',
+    'recoveryOtpPanel',
+    'resetPanel'
+  ];
+
+  let pendingSetup = null;
+  let pendingSetupData = null;
+  let recoveryResetToken = '';
+  let recoveryMetadata = null;
+  let roomToken = '';
+  let roomKey = null;
+  let latestCreatedAt = '';
+  let pollTimer = null;
+  let pollInProgress = false;
+
+  const byId = id => document.getElementById(id);
+  const statusElement = byId('statusMessage');
+
+  function showStatus(message, kind = '') {
+    statusElement.textContent = message;
+    statusElement.dataset.kind = kind;
+  }
+
+  function showPanel(panelId) {
+    panels.forEach(id => { byId(id).hidden = id !== panelId; });
+    byId('gate').hidden = panelId === 'chatPanel';
+    byId('chatPanel').hidden = panelId !== 'chatPanel';
+    showStatus('');
+  }
+
+  function bytesToBase64Url(bytes) {
+    let binary = '';
+    bytes.forEach(byte => { binary += String.fromCharCode(byte); });
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  }
+
+  function base64UrlToBytes(value) {
+    const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+    const binary = atob(base64 + '='.repeat((4 - base64.length % 4) % 4));
+    return Uint8Array.from(binary, character => character.charCodeAt(0));
+  }
+
+  async function derivePasswordParts(password, salt) {
+    const material = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(password),
+      'PBKDF2',
+      false,
+      ['deriveBits']
+    );
+    const bits = new Uint8Array(await crypto.subtle.deriveBits({
+      name: 'PBKDF2',
+      salt,
+      iterations: 310000,
+      hash: 'SHA-256'
+    }, material, 512));
+    const encryptionKey = await crypto.subtle.importKey(
+      'raw',
+      bits.slice(0, 32),
+      { name: 'AES-GCM' },
+      false,
+      ['encrypt', 'decrypt']
+    );
+    return { encryptionKey, verifier: bytesToBase64Url(bits.slice(32)) };
+  }
+
+  async function deriveRecoveryKey(recoveryKey, salt) {
+    const material = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(recoveryKey),
+      'PBKDF2',
+      false,
+      ['deriveKey']
+    );
+    return crypto.subtle.deriveKey({
+      name: 'PBKDF2',
+      salt,
+      iterations: 310000,
+      hash: 'SHA-256'
+    }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  }
+
+  async function wrapKey(rawKey, wrappingKey) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      wrappingKey,
+      rawKey
+    );
+    return {
+      iv: bytesToBase64Url(iv),
+      ciphertext: bytesToBase64Url(new Uint8Array(ciphertext))
+    };
+  }
+
+  async function unwrapKey(wrappedKey, wrappingKey) {
+    return new Uint8Array(await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: base64UrlToBytes(wrappedKey.iv) },
+      wrappingKey,
+      base64UrlToBytes(wrappedKey.ciphertext)
+    ));
+  }
+
+  async function api(path, { method = 'GET', body, token } = {}) {
+    if (!apiBase) throw new Error('Private channel service URL is missing.');
+    const headers = {};
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    let response;
+    try {
+      response = await fetch(`${apiBase}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+    } catch (error) {
+      throw new Error('Private channel service is unreachable. Please try again later.');
+    }
+
+    let result = {};
+    try {
+      result = await response.json();
+    } catch (error) {
+      if (response.ok) throw new Error('Private channel service returned an invalid response.');
+    }
+    if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
+    return result;
+  }
+
+  function saveRoomSession(token, key) {
+    roomToken = token;
+    roomKey = key;
+    sessionStorage.setItem(`${sessionPrefix}token`, token);
+    sessionStorage.setItem(`${sessionPrefix}key`, bytesToBase64Url(key));
+  }
+
+  function restoreRoomSession() {
+    const token = sessionStorage.getItem(`${sessionPrefix}token`);
+    const key = sessionStorage.getItem(`${sessionPrefix}key`);
+    if (!token || !key) return false;
+    roomToken = token;
+    roomKey = base64UrlToBytes(key);
+    return true;
+  }
+
+  async function openRoom(token, wrappedRoomKey, passwordKey) {
+    const unlockedKey = await unwrapKey(wrappedRoomKey, passwordKey);
+    saveRoomSession(token, unlockedKey);
+    await startChat();
+  }
+
+  function wrappedKeysMatch(first, second) {
+    return first?.iv === second?.iv && first?.ciphertext === second?.ciphertext;
+  }
+
+  function renderMessage(message) {
+    if (!message || typeof message.id !== 'string' || seenMessageIds.has(message.id)) return;
+    seenMessageIds.add(message.id);
+    const emptyState = byId('messageList').querySelector('.empty-state');
+    if (emptyState) emptyState.remove();
+
+    const item = document.createElement('article');
+    item.className = `message${message.name === username ? ' own' : ''}`;
+    const sender = document.createElement('div');
+    sender.className = 'message-name';
+    sender.textContent = message.name || 'Member';
+    const text = document.createElement('div');
+    text.className = 'message-text';
+    text.textContent = message.text || '';
+    const time = document.createElement('div');
+    time.className = 'message-time';
+    time.textContent = new Date(Number(message.timestamp) || Date.now()).toLocaleString([], {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+    item.append(sender, text, time);
+    byId('messageList').appendChild(item);
+    byId('messageList').scrollTop = byId('messageList').scrollHeight;
+  }
+
+  async function decryptMessage(record) {
+    const plaintext = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: base64UrlToBytes(record.iv) },
+      await crypto.subtle.importKey('raw', roomKey, { name: 'AES-GCM' }, false, ['decrypt']),
+      base64UrlToBytes(record.ciphertext)
+    );
+    return JSON.parse(decoder.decode(plaintext));
+  }
+
+  async function syncMessages() {
+    if (pollInProgress || !roomToken || !roomKey) return;
+    pollInProgress = true;
+    try {
+      const result = await api(
+        `/private-channels/messages?channelId=${encodeURIComponent(channelId)}&after=${encodeURIComponent(latestCreatedAt)}`,
+        { token: roomToken }
+      );
+      for (const record of result.messages || []) {
+        try {
+          const message = await decryptMessage(record);
+          renderMessage(message);
+          if (record.created_at && (!latestCreatedAt || record.created_at > latestCreatedAt)) {
+            latestCreatedAt = record.created_at;
+          }
+        } catch (error) {
+          console.error('Unable to decrypt private channel message:', error);
+          showStatus('A message could not be decrypted. Check that you entered the correct channel password.', 'error');
+        }
+      }
+      if (!seenMessageIds.size) {
+        const emptyState = document.createElement('p');
+        emptyState.className = 'empty-state';
+        emptyState.textContent = 'No messages yet. Send the first one.';
+        byId('messageList').appendChild(emptyState);
+      }
+    } catch (error) {
+      if (/authorization expired/i.test(error.message)) {
+        stopPolling();
+        roomToken = '';
+        roomKey = null;
+        sessionStorage.removeItem(`${sessionPrefix}token`);
+        sessionStorage.removeItem(`${sessionPrefix}key`);
+        showPanel('enterPanel');
+      }
+      showStatus(error.message, 'error');
+    } finally {
+      pollInProgress = false;
+    }
+  }
+
+  function stopPolling() {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = null;
+  }
+
+  async function startChat() {
+    stopPolling();
+    latestCreatedAt = '';
+    seenMessageIds.clear();
+    byId('messageList').replaceChildren();
+    byId('currentUsername').textContent = username;
+    byId('chatTitle').textContent = `Private channel ${channelId.toUpperCase()}`;
+    showPanel('chatPanel');
+    await syncMessages();
+    if (roomToken) pollTimer = setInterval(syncMessages, 3000);
+  }
+
+  async function unlockRoom(password, expectedRecoveryWrappedKey = null) {
+    const challenge = await api('/private-channels/challenge', {
+      method: 'POST',
+      body: { channelId }
+    });
+    const salt = base64UrlToBytes(challenge.salt);
+    const passwordParts = await derivePasswordParts(password, salt);
+    const access = await api('/private-channels/access', {
+      method: 'POST',
+      body: { channelId, passwordVerifier: passwordParts.verifier }
+    });
+    if (expectedRecoveryWrappedKey &&
+      !wrappedKeysMatch(access.channel.recoveryWrappedKey, expectedRecoveryWrappedKey)) {
+      return false;
+    }
+    await openRoom(access.token, access.channel.passwordWrappedKey, passwordParts.encryptionKey);
+    return true;
+  }
+
+  function toBase64UrlRandom(length) {
+    return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(length)));
+  }
+
+  byId('enterForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const password = byId('roomPassword').value;
+    const button = byId('enterForm').querySelector('button');
+    button.disabled = true;
+    showStatus('Checking password…');
+    try {
+      await unlockRoom(password);
+      byId('roomPassword').value = '';
+    } catch (error) {
+      showStatus(error.message === 'Incorrect private channel password.'
+        ? 'Password is incorrect or this channel has not been set up yet.'
+        : error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  byId('showSetupButton').addEventListener('click', () => showPanel('setupPanel'));
+
+  byId('setupForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const email = byId('setupEmail').value.trim().toLowerCase();
+    const password = byId('setupPassword').value;
+    if (password !== byId('setupPasswordConfirm').value) {
+      showStatus('The passwords do not match.', 'error');
+      return;
+    }
+    if (password.length < 8) {
+      showStatus('Choose a channel password with at least 8 characters.', 'error');
+      return;
+    }
+
+    const button = byId('setupForm').querySelector('button');
+    button.disabled = true;
+    showStatus('Sending verification code…');
+    try {
+      await api('/private-channels/setup/request-otp', {
+        method: 'POST',
+        body: { channelId, email }
+      });
+      pendingSetup = { email, password };
+      byId('setupOtp').value = '';
+      showPanel('setupOtpPanel');
+      showStatus('Verification code sent. Check your email.', 'success');
+    } catch (error) {
+      showStatus(error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  byId('setupOtpForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!pendingSetup) return;
+    const button = byId('setupOtpForm').querySelector('button');
+    button.disabled = true;
+    showStatus('Verifying email…');
+    try {
+      const verification = await api('/private-channels/recovery/verify', {
+        method: 'POST',
+        body: {
+          channelId,
+          code: byId('setupOtp').value.trim(),
+          purpose: 'setup',
+          email: pendingSetup.email
+        }
+      });
+      const passwordSalt = crypto.getRandomValues(new Uint8Array(16));
+      const recoverySalt = crypto.getRandomValues(new Uint8Array(16));
+      const recoveryKey = toBase64UrlRandom(32);
+      const roomKeyBytes = crypto.getRandomValues(new Uint8Array(32));
+      const passwordParts = await derivePasswordParts(pendingSetup.password, passwordSalt);
+      const recoveryCipherKey = await deriveRecoveryKey(recoveryKey, recoverySalt);
+      pendingSetupData = {
+        setupToken: verification.resetToken,
+        email: pendingSetup.email,
+        passwordSalt: bytesToBase64Url(passwordSalt),
+        passwordVerifier: passwordParts.verifier,
+        passwordWrappedKey: await wrapKey(roomKeyBytes, passwordParts.encryptionKey),
+        recoverySalt: bytesToBase64Url(recoverySalt),
+        recoveryWrappedKey: await wrapKey(roomKeyBytes, recoveryCipherKey),
+        password: pendingSetup.password
+      };
+      pendingSetup = null;
+      byId('recoveryKeyDisplay').textContent = recoveryKey;
+      byId('recoveryKeySaved').checked = false;
+      byId('finishSetupButton').disabled = true;
+      showPanel('recoveryKeyPanel');
+    } catch (error) {
+      showStatus(error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  byId('recoveryKeySaved').addEventListener('change', event => {
+    byId('finishSetupButton').disabled = !event.target.checked;
+  });
+
+  byId('finishSetupButton').addEventListener('click', async () => {
+    if (!pendingSetupData || !byId('recoveryKeySaved').checked) return;
+    const button = byId('finishSetupButton');
+    button.disabled = true;
+    showStatus('Creating private channel…');
+    try {
+      await api('/private-channels/setup', {
+        method: 'POST',
+        body: {
+          channelId,
+          setupToken: pendingSetupData.setupToken,
+          email: pendingSetupData.email,
+          passwordSalt: pendingSetupData.passwordSalt,
+          passwordVerifier: pendingSetupData.passwordVerifier,
+          passwordWrappedKey: pendingSetupData.passwordWrappedKey,
+          recoverySalt: pendingSetupData.recoverySalt,
+          recoveryWrappedKey: pendingSetupData.recoveryWrappedKey
+        }
+      });
+      const roomCreatedForThisSetup = await unlockRoom(
+        pendingSetupData.password,
+        pendingSetupData.recoveryWrappedKey
+      );
+      if (!roomCreatedForThisSetup) {
+        pendingSetupData = null;
+        byId('recoveryKeyDisplay').textContent = '';
+        showPanel('enterPanel');
+        showStatus('This channel was already set up. Enter its existing password; only its original recovery key can reset it.', 'error');
+        return;
+      }
+      pendingSetupData = null;
+    } catch (error) {
+      if (error.message === 'Incorrect private channel password.') {
+        pendingSetupData = null;
+        byId('recoveryKeyDisplay').textContent = '';
+        showPanel('enterPanel');
+        showStatus('This channel could not be created with that password. Enter the existing channel password if it is already set up.', 'error');
+        return;
+      }
+      showStatus(error.message, 'error');
+      button.disabled = false;
+    }
+  });
+
+  async function startAfterSetup(token, key) {
+    saveRoomSession(token, key);
+    await startChat();
+  }
+
+  byId('forgotPasswordButton').addEventListener('click', () => showPanel('forgotPanel'));
+
+  byId('sendRecoveryCodeButton').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    showStatus('Sending verification code…');
+    try {
+      await api('/private-channels/recovery/request', {
+        method: 'POST',
+        body: { channelId }
+      });
+      byId('recoveryOtp').value = '';
+      showPanel('recoveryOtpPanel');
+      showStatus('If the channel is set up, a verification code has been sent to its recovery email.', 'success');
+    } catch (error) {
+      showStatus(error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  byId('recoveryOtpForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = byId('recoveryOtpForm').querySelector('button');
+    button.disabled = true;
+    showStatus('Verifying email…');
+    try {
+      const verification = await api('/private-channels/recovery/verify', {
+        method: 'POST',
+        body: { channelId, code: byId('recoveryOtp').value.trim(), purpose: 'recovery' }
+      });
+      recoveryResetToken = verification.resetToken;
+      recoveryMetadata = await api(
+        `/private-channels/recovery/metadata?channelId=${encodeURIComponent(channelId)}`,
+        { token: recoveryResetToken }
+      );
+      showPanel('resetPanel');
+    } catch (error) {
+      showStatus(error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  byId('resetForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const recoveryKey = byId('recoveryKeyInput').value.trim();
+    const password = byId('newRoomPassword').value;
+    if (password !== byId('newRoomPasswordConfirm').value) {
+      showStatus('The passwords do not match.', 'error');
+      return;
+    }
+    if (password.length < 8) {
+      showStatus('Choose a channel password with at least 8 characters.', 'error');
+      return;
+    }
+
+    const button = byId('resetForm').querySelector('button');
+    button.disabled = true;
+    showStatus('Resetting channel password…');
+    try {
+      const recoveryKeyBytes = base64UrlToBytes(recoveryMetadata.recoverySalt);
+      const recoveryCipherKey = await deriveRecoveryKey(recoveryKey, recoveryKeyBytes);
+      const roomKeyBytes = await unwrapKey(recoveryMetadata.recoveryWrappedKey, recoveryCipherKey);
+      const passwordSalt = crypto.getRandomValues(new Uint8Array(16));
+      const passwordParts = await derivePasswordParts(password, passwordSalt);
+      const passwordWrappedKey = await wrapKey(roomKeyBytes, passwordParts.encryptionKey);
+      const result = await api('/private-channels/recovery/reset', {
+        method: 'POST',
+        body: {
+          channelId,
+          resetToken: recoveryResetToken,
+          passwordSalt: bytesToBase64Url(passwordSalt),
+          passwordVerifier: passwordParts.verifier,
+          passwordWrappedKey
+        }
+      });
+      recoveryResetToken = '';
+      recoveryMetadata = null;
+      byId('resetForm').reset();
+      await startAfterSetup(result.token, roomKeyBytes);
+    } catch (error) {
+      showStatus(error.name === 'OperationError'
+        ? 'The recovery key is incorrect.'
+        : error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  byId('messageForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const text = byId('messageInput').value.trim();
+    if (!text || !roomKey || !roomToken) return;
+    const button = byId('messageForm').querySelector('button');
+    button.disabled = true;
+    showStatus('');
+    try {
+      const message = {
+        id: crypto.randomUUID().replace(/[^A-Za-z0-9_-]/g, '_'),
+        name: username,
+        text,
+        timestamp: Date.now()
+      };
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const key = await crypto.subtle.importKey('raw', roomKey, { name: 'AES-GCM' }, false, ['encrypt']);
+      const ciphertext = await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv },
+        key,
+        encoder.encode(JSON.stringify(message))
+      );
+      await api('/private-channels/messages', {
+        method: 'POST',
+        token: roomToken,
+        body: {
+          channelId,
+          messageId: message.id,
+          iv: bytesToBase64Url(iv),
+          ciphertext: bytesToBase64Url(new Uint8Array(ciphertext))
+        }
+      });
+      byId('messageInput').value = '';
+      await syncMessages();
+    } catch (error) {
+      showStatus(error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  document.querySelectorAll('[data-show]').forEach(button => {
+    button.addEventListener('click', () => showPanel(button.dataset.show));
+  });
+
+  byId('leaveRoomButton').addEventListener('click', () => {
+    stopPolling();
+    sessionStorage.removeItem(`${sessionPrefix}token`);
+    sessionStorage.removeItem(`${sessionPrefix}key`);
+    const previousChannel = localStorage.getItem('previous_user_channel');
+    const returnChannel = previousChannel && !/^p-\d{3}$/.test(previousChannel)
+      ? previousChannel
+      : 'general';
+    localStorage.setItem('user_channel', returnChannel);
+    window.location.href = 'login.html';
+  });
+
+  function initialize() {
+    if (!/^p-\d{3}$/.test(channelId)) {
+      showStatus('Invalid private channel code.', 'error');
+      byId('leaveRoomButton').textContent = 'Return to login';
+      localStorage.removeItem('user_channel');
+      return;
+    }
+    if (!username || sessionStorage.getItem('session_valid') !== 'true' ||
+      localStorage.getItem('user_channel') !== channelId) {
+      window.location.replace('login.html');
+      return;
+    }
+
+    localStorage.removeItem('page_reload_in_progress');
+    byId('roomTitle').textContent = channelId.toUpperCase();
+    byId('chatTitle').textContent = `Private channel ${channelId.toUpperCase()}`;
+    byId('currentUsername').textContent = username;
+
+    try {
+      if (restoreRoomSession()) {
+        startChat().catch(error => showStatus(error.message, 'error'));
+      } else {
+        showPanel('enterPanel');
+      }
+    } catch (error) {
+      showStatus('This browser does not support secure private channels.', 'error');
+    }
+  }
+
+  initialize();
+})();

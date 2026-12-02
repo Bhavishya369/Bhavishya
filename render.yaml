@@ -11,7 +11,7 @@ services:
       - key: FIREBASE_SERVICE_ACCOUNT_BASE64
         sync: false
       - key: ADMIN_API_KEY
-        value: change-me
+        generateValue: true
       - key: ONESIGNAL_APP_ID
         sync: false
       - key: ONESIGNAL_REST_API_KEY
@@ -22,9 +22,11 @@ services:
         sync: false
       - key: CLOUDINARY_API_SECRET
         sync: false
-      - key: SUPABASE_URL
-        value: https://aouzfetjvfmvqrnswseq.supabase.co
-      - key: SUPABASE_SERVICE_ROLE_KEY
+      - key: PRIVATE_CHANNEL_TOKEN_SECRET
+        generateValue: true
+      - key: HATCHABLE_OTP_URL
+        value: https://messenger-otp.hatchable.site
+      - key: HATCHABLE_OTP_API_SECRET
         sync: false
       - key: ALLOWED_ORIGINS
         value: https://bhavishya369.github.io,http://localhost:8000,http://127.0.0.1:8000

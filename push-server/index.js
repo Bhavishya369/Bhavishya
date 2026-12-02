@@ -1,8 +1,10 @@
 require('dotenv').config();
 const express = require('express');
 const admin = require('firebase-admin');
+const { registerPrivateChannelRoutes } = require('./private-channels');
 
 const app = express();
+app.set('trust proxy', 1);
 app.use(express.json());
 
 // Optional: comma-separated list of allowed origins (e.g. https://your-site.github.io)
@@ -19,7 +21,7 @@ app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', origin || '*');
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, X-API-KEY, Origin, Accept');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key, X-API-KEY, Origin, Accept');
     res.setHeader('Access-Control-Allow-Credentials', 'true');
   }
 
@@ -41,6 +43,9 @@ const CLOUDINARY_API_KEY = process.env.CLOUDINARY_API_KEY || '';
 const CLOUDINARY_API_SECRET = process.env.CLOUDINARY_API_SECRET || '';
 const SUPABASE_URL = process.env.SUPABASE_URL || '';
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const PRIVATE_CHANNEL_TOKEN_SECRET = process.env.PRIVATE_CHANNEL_TOKEN_SECRET || '';
+const HATCHABLE_OTP_URL = process.env.HATCHABLE_OTP_URL || '';
+const HATCHABLE_OTP_API_SECRET = process.env.HATCHABLE_OTP_API_SECRET || '';
 
 let adminApp = null;
 let db = null;
@@ -194,6 +199,12 @@ app.get('/health', (req, res) => {
       cloudinary: !!(CLOUDINARY_CLOUD_NAME && CLOUDINARY_API_KEY && CLOUDINARY_API_SECRET),
       supabase: !!(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY)
     },
+    privateChannels: !!(
+      db &&
+      PRIVATE_CHANNEL_TOKEN_SECRET &&
+      HATCHABLE_OTP_URL &&
+      HATCHABLE_OTP_API_SECRET
+    ),
     message: db ? 'Push sender ready' : 'Push sender waiting for Firebase credentials'
   });
 });
@@ -636,6 +647,14 @@ app.post('/summon-user', async (req, res) => {
 });
 
 const port = process.env.PORT || 3000;
+registerPrivateChannelRoutes(app, {
+  firebaseDb: db,
+  firebaseTimestamp: admin.database.ServerValue.TIMESTAMP,
+  tokenSecret: PRIVATE_CHANNEL_TOKEN_SECRET,
+  hatchableOtpUrl: HATCHABLE_OTP_URL,
+  hatchableOtpApiSecret: HATCHABLE_OTP_API_SECRET
+});
+
 app.listen(port, () => console.log('Push server listening on port', port));
 
 

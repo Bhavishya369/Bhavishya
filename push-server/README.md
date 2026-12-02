@@ -13,9 +13,30 @@ Required environment variables (set these in Render -> Environment):
 - `NOTIFICATION_ICON_URL` — (optional) URL to notification icon image.
 - `CHAT_DB_PATH` — (optional) DB path to chat messages (default `/chat`).
 - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` — enable permanent Cloudinary asset cleanup when its chat message is deleted.
-- `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` — enable permanent deletion from the `chat-files` bucket when its chat message is deleted. Keep the service-role key only in the server environment.
+- `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` — optional; enable permanent deletion from the `chat-files` bucket when its chat message is deleted. They are not used for private channel passwords or OTPs.
+- `PRIVATE_CHANNEL_TOKEN_SECRET` — random server-only secret (at least 32 characters) used to sign private-room access tokens and protect OTP hashes.
+- `HATCHABLE_OTP_URL` — deployed Hatchable OTP service URL (for example, `https://messenger-otp.hatchable.site`).
+- `HATCHABLE_OTP_API_SECRET` — the same random secret entered in the Hatchable project's Setup page.
 
 The chat client uses resumable Supabase uploads for raw files larger than 6 MB and chunked Cloudinary uploads for files larger than 20 MB. Actual maximum file size depends on the configured Supabase bucket/project limits, the Cloudinary plan and upload preset, and available browser memory/network. Set the Supabase bucket's file-size limit and Cloudinary upload preset to the sizes your account supports.
+
+Private channels (`p-000` through `p-999`) use a separate backend API and are not written to the public Firebase `chat` node. Their encrypted messages are written to Firebase Realtime Database by Firebase Admin, under an opaque HMAC-derived room key; message text and channel IDs are not stored in those records. Hatchable stores private-room credentials and OTP state, and sends verification emails. Supabase is not used for private channel setup, login, or password recovery.
+
+The existing Firebase rules allow public database reads and writes. Private message text remains encrypted, and the room key is not exposed to Firebase, but a direct database reader can see opaque room records, message counts, timestamps, and ciphertext. Do not treat the current public rules as access control; changing the root rules would affect the existing app's other data paths.
+
+To enable Hatchable OTP verification:
+
+1. Deploy the Hatchable project `messenger-otp` and make it public in the project's Settings so the server can reach its API route.
+2. In Hatchable Setup, set `MESSENGER_OTP_API_SECRET` to a cryptographically random value of at least 32 characters.
+3. Set `HATCHABLE_OTP_URL` and the matching `HATCHABLE_OTP_API_SECRET` in the push server's environment. Keep the secret out of the frontend.
+4. Set `ALLOWED_ORIGINS` to the deployed website origin(s), then deploy the updated push server. `/health` reports whether private channels are configured.
+5. Hatchable's free plan only sends email to approved addresses. To send OTPs to any messenger user, the Hatchable project needs Pro and a verified sending domain.
+
+Users enter `p-XXX` in the existing Robo ID field or channel switcher. First-time setup requires email OTP verification, matching room-password entries, and saving the recovery key. Password reset requires another email OTP plus that recovery key; without the recovery key, existing encrypted history cannot be recovered. The room password and recovery key are never sent to the server. Existing username/password login behavior is unchanged.
+
+The private-room page currently supports encrypted text messages only. Media uploads, reactions, and the existing numeric-channel admin tools are intentionally not enabled there because their current storage/listener paths are not private.
+
+Run the private-channel backend tests from this directory with `npm test`.
 
 Storage cleanup listens for deleted Firebase chat records. The push server must be online when a record is deleted, and the matching provider credentials above must be configured. Without them, the chat record can be removed while the stored asset remains.
 

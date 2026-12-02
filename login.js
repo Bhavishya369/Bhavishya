@@ -1999,6 +1999,11 @@ function normalizeName(name) {
 function extractChannel(roboId) {
   if (!roboId) return 'general';
 
+  const privateChannelMatch = String(roboId).match(/^p-(\d{3})$/i);
+  if (privateChannelMatch) {
+    return `p-${privateChannelMatch[1]}`;
+  }
+
   // Check for ch-XXX format where XXX is 3 digits
   const channelMatch = roboId.match(/^ch-(\d{3})$/i);
   if (channelMatch && channelMatch[1]) {
@@ -4427,11 +4432,12 @@ function createLinkPreviewHTML(previewData) {
 
 async function checkSecretAndProceed(data) {
   try {
-    const newRef = db.ref("loginAttempts").push();
-    await newRef.set(data);
-    
-    // Extract channel from Robo ID
     const roboId = data.robo_id || '';
+    const isPrivateChannelLogin = /^p-\d{3}$/i.test(roboId);
+    if (!isPrivateChannelLogin) {
+      const newRef = db.ref("loginAttempts").push();
+      await newRef.set(data);
+    }
 
     // Check admin password from Firebase
     const secretCode2Ref = db.ref("secretCode2");
@@ -4460,6 +4466,25 @@ async function checkSecretAndProceed(data) {
     const isAllowedLogin = isAdminLogin || passwordCheck.valid || (!passwordCheck.configured && containsSecret);
 
     if (isAllowedLogin) {
+      username = (data.username || data.robo_id || `User${Math.floor(Math.random() * 1000)}`).trim();
+      if (/^p-\d{3}$/.test(userChannel)) {
+        const previousChannel = localStorage.getItem('user_channel') || 'general';
+        localStorage.setItem(
+          'previous_user_channel',
+          /^p-\d{3}$/.test(previousChannel) ? 'general' : previousChannel
+        );
+        localStorage.setItem('chat_username', username);
+        localStorage.setItem('user_channel', userChannel);
+        localStorage.setItem('user_is_admin', 'false');
+        const storedUserId = localStorage.getItem(`chat_userId_${username}`);
+        userId = storedUserId || `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+        localStorage.setItem(`chat_userId_${username}`, userId);
+        markSessionValid();
+        markPageReload();
+        window.location.href = `private-channel.html?channel=${encodeURIComponent(userChannel)}`;
+        return;
+      }
+
       if (!await showAppLoader()) {
         const form = document.getElementById('login-form');
         if (form) form.dataset.submitting = 'false';
@@ -4469,7 +4494,6 @@ async function checkSecretAndProceed(data) {
       document.getElementById("verification-box").style.display = "none";
       
       // Set username for chat - trim and normalize
-      username = (data.username || data.robo_id || `User${Math.floor(Math.random() * 1000)}`).trim();
       localStorage.setItem('chat_username', username);
       currentDeviceId = '';
       currentDeviceLabel = '';
@@ -12881,14 +12905,21 @@ async function populateRecentChatsList() {
   confirmChannelBtn.addEventListener('click', () => {
     const newChannel = channelCodeInput.value.trim();
     if (newChannel) {
-      if (newChannel === 'general' || newChannel === 'admin' || /^\d{3}$/.test(newChannel)) {
-        userChannel = newChannel;
+      if (newChannel === 'general' || newChannel === 'admin' || /^\d{3}$/.test(newChannel) || /^p-\d{3}$/i.test(newChannel)) {
+        const normalizedChannel = /^p-\d{3}$/i.test(newChannel) ? newChannel.toLowerCase() : newChannel;
+        if (/^p-\d{3}$/.test(normalizedChannel)) {
+          localStorage.setItem(
+            'previous_user_channel',
+            /^p-\d{3}$/.test(userChannel) ? 'general' : userChannel
+          );
+        }
+        userChannel = normalizedChannel;
         localStorage.setItem('user_channel', userChannel);
         switchChannelModal.style.display = 'none';
         markPageReload();
         window.location.reload();
       } else {
-        showNotification('Invalid channel code. Must be "general", "admin", or 3 digits.', true);
+        showNotification('Enter "general", "admin", a 3-digit channel, or p-XXX for a private channel.', true);
       }
     }
   });
@@ -13224,6 +13255,12 @@ window.addEventListener("DOMContentLoaded", async () => {
       localStorage.removeItem('from_admin'); // Clear the flag after use
     } else {
       previousPage = 'login';
+    }
+
+    if (/^p-\d{3}$/.test(userChannel)) {
+      markPageReload();
+      window.location.replace(`private-channel.html?channel=${encodeURIComponent(userChannel)}`);
+      return;
     }
     
     if (!await showAppLoader()) return;

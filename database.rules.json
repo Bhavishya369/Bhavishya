@@ -4,6 +4,11 @@
     ".write": true,
     "chat": {
       ".indexOn": ["timestamp", "channel", "userId"]
+    },
+    "privateChannelMessages": {
+      "$room": {
+        ".indexOn": ["createdAt"]
+      }
     }
   }
 }

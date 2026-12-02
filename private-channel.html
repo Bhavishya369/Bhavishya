@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101522">
+  <title>Private Channel · Bhavishya</title>
+  <link rel="stylesheet" href="private-channel.css">
+  <script>
+    window.PUSH_SERVER_URL = window.PUSH_SERVER_URL || 'https://secret-messenger-push.onrender.com';
+  </script>
+  <script src="private-channel.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="login.html" aria-label="Bhavishya home">Bhavishya</a>
+      <div class="room-heading">
+        <span class="eyebrow">PRIVATE CHANNEL</span>
+        <h1 id="roomTitle">P----</h1>
+      </div>
+      <button id="leaveRoomButton" class="quiet-button" type="button">Return to chat</button>
+    </header>
+
+    <p id="statusMessage" class="status-message" role="status" aria-live="polite"></p>
+
+    <section id="gate" class="card gate-card">
+      <div id="enterPanel">
+        <h2>Enter this private channel</h2>
+        <p>Enter the channel password to unlock its encrypted messages.</p>
+        <form id="enterForm" class="form-stack">
+          <label for="roomPassword">Channel password</label>
+          <input id="roomPassword" type="password" autocomplete="current-password" required>
+          <button class="primary-button" type="submit">Unlock channel</button>
+        </form>
+        <button id="forgotPasswordButton" class="link-button" type="button">Forgot password?</button>
+        <div class="divider"></div>
+        <p class="muted">First time using this channel?</p>
+        <button id="showSetupButton" class="secondary-button" type="button">Set up this channel</button>
+      </div>
+
+      <div id="setupPanel" hidden>
+        <h2>Set up this private channel</h2>
+        <p>Choose a channel password and recovery email. Your room password is never sent to the server. Setup will not replace an existing channel password or recovery key.</p>
+        <form id="setupForm" class="form-stack">
+          <label for="setupEmail">Recovery email</label>
+          <input id="setupEmail" type="email" autocomplete="email" maxlength="254" required>
+          <label for="setupPassword">Channel password</label>
+          <input id="setupPassword" type="password" autocomplete="new-password" minlength="8" required>
+          <label for="setupPasswordConfirm">Confirm channel password</label>
+          <input id="setupPasswordConfirm" type="password" autocomplete="new-password" minlength="8" required>
+          <button class="primary-button" type="submit">Verify email</button>
+        </form>
+        <button class="link-button" data-show="enterPanel" type="button">I already have a password</button>
+      </div>
+
+      <div id="setupOtpPanel" hidden>
+        <h2>Verify your recovery email</h2>
+        <p>Enter the six-digit code sent to the email address you provided.</p>
+        <form id="setupOtpForm" class="form-stack">
+          <label for="setupOtp">Email verification code</label>
+          <input id="setupOtp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+          <button class="primary-button" type="submit">Verify code</button>
+        </form>
+        <button class="link-button" data-show="setupPanel" type="button">Back</button>
+      </div>
+
+      <div id="recoveryKeyPanel" hidden>
+        <h2>Save your recovery key</h2>
+        <p class="warning">This key is required to reset the channel password without losing message history. It is shown only once.</p>
+        <code id="recoveryKeyDisplay" class="recovery-key"></code>
+        <label class="check-row">
+          <input id="recoveryKeySaved" type="checkbox">
+          <span>I saved this recovery key somewhere safe.</span>
+        </label>
+        <button id="finishSetupButton" class="primary-button" type="button" disabled>Create private channel</button>
+        <button class="link-button" data-show="enterPanel" type="button">Already set up? Enter channel password</button>
+      </div>
+
+      <div id="forgotPanel" hidden>
+        <h2>Reset channel password</h2>
+        <p>We’ll send a verification code to the recovery email saved for this channel.</p>
+        <button id="sendRecoveryCodeButton" class="primary-button" type="button">Send verification code</button>
+        <button class="link-button" data-show="enterPanel" type="button">Back to password entry</button>
+      </div>
+
+      <div id="recoveryOtpPanel" hidden>
+        <h2>Verify your email</h2>
+        <form id="recoveryOtpForm" class="form-stack">
+          <label for="recoveryOtp">Six-digit verification code</label>
+          <input id="recoveryOtp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+          <button class="primary-button" type="submit">Verify code</button>
+        </form>
+        <button class="link-button" data-show="forgotPanel" type="button">Back</button>
+      </div>
+
+      <div id="resetPanel" hidden>
+        <h2>Choose a new password</h2>
+        <p>Enter the recovery key saved when this channel was created.</p>
+        <form id="resetForm" class="form-stack">
+          <label for="recoveryKeyInput">Recovery key</label>
+          <input id="recoveryKeyInput" type="password" autocomplete="off" required>
+          <label for="newRoomPassword">New channel password</label>
+          <input id="newRoomPassword" type="password" autocomplete="new-password" minlength="8" required>
+          <label for="newRoomPasswordConfirm">Confirm new password</label>
+          <input id="newRoomPasswordConfirm" type="password" autocomplete="new-password" minlength="8" required>
+          <button class="primary-button" type="submit">Reset password</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="chatPanel" class="card chat-card" hidden>
+      <div class="chat-summary">
+        <div>
+          <h2 id="chatTitle">Private channel</h2>
+          <p>Text messages are encrypted on this device before they are stored. Media sharing is not enabled.</p>
+        </div>
+        <span id="currentUsername" class="username-badge"></span>
+      </div>
+      <div id="messageList" class="message-list" aria-live="polite"></div>
+      <form id="messageForm" class="message-form">
+        <label class="visually-hidden" for="messageInput">Message</label>
+        <textarea id="messageInput" maxlength="8000" rows="2" placeholder="Write a private message…" required></textarea>
+        <button class="primary-button" type="submit">Send</button>
+      </form>
+    </section>
+
+    <footer>Private channel content is not stored in the public Firebase chat database.</footer>
+  </main>
+</body>
+</html>
