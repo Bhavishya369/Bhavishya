@@ -9,7 +9,7 @@
   <script>
     window.PUSH_SERVER_URL = window.PUSH_SERVER_URL || 'https://secret-messenger-push.onrender.com';
   </script>
-  <script src="private-channel.js?v=13" defer></script>
+  <script src="private-channel.js?v=14" defer></script>
 </head>
 <body>
   <main class="shell">
@@ -80,7 +80,7 @@
           <input id="setupOtp" type="hidden">
           <button class="primary-button" type="submit">Verify code</button>
         </form>
-        <button id="resendSetupCodeButton" class="link-button" type="button">Resend code</button>
+        <button id="resendSetupCodeButton" class="link-button resend-code-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4.7 9a7.5 7.5 0 0 1 12.7-2L20 12M4 17v-5h5m10.3 3a7.5 7.5 0 0 1-12.7 2L4 12"/></svg><span>Resend code</span></button>
         <button class="link-button" data-show="setupPanel" type="button">Back</button>
       </div>
 
@@ -106,7 +106,7 @@
           <input id="recoveryOtp" type="hidden">
           <button class="primary-button" type="submit">Verify code</button>
         </form>
-        <button id="resendRecoveryCodeButton" class="link-button" type="button">Resend code</button>
+        <button id="resendRecoveryCodeButton" class="link-button resend-code-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4.7 9a7.5 7.5 0 0 1 12.7-2L20 12M4 17v-5h5m10.3 3a7.5 7.5 0 0 1-12.7 2L4 12"/></svg><span>Resend code</span></button>
         <button class="link-button" data-show="forgotPanel" type="button">Back</button>
       </div>
 
