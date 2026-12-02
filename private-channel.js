@@ -452,6 +452,25 @@
     }
   });
 
+  byId('resendSetupCodeButton').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    if (!pendingSetup) return;
+    button.disabled = true;
+    showStatus('Sending a new verification code…');
+    try {
+      await api('/private-channels/setup/request-otp', {
+        method: 'POST',
+        body: { channelId, email: pendingSetup.email }
+      });
+      setupOtpBoxes.clear();
+      showStatus('A new code was sent. Use the latest email; older codes no longer work.', 'success');
+    } catch (error) {
+      showStatus(error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   async function startAfterSetup(token, key) {
     saveRoomSession(token, key);
     await startChat();
@@ -495,6 +514,24 @@
         { token: recoveryResetToken }
       );
       showPanel('resetPanel');
+    } catch (error) {
+      showStatus(error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  byId('resendRecoveryCodeButton').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    showStatus('Sending a new verification code…');
+    try {
+      await api('/private-channels/recovery/request', {
+        method: 'POST',
+        body: { channelId }
+      });
+      recoveryOtpBoxes.clear();
+      showStatus('A new code was sent. Use the latest email; older codes no longer work.', 'success');
     } catch (error) {
       showStatus(error.message, 'error');
     } finally {

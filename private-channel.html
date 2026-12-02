@@ -9,7 +9,7 @@
   <script>
     window.PUSH_SERVER_URL = window.PUSH_SERVER_URL || 'https://secret-messenger-push.onrender.com';
   </script>
-  <script src="private-channel.js?v=12" defer></script>
+  <script src="private-channel.js?v=13" defer></script>
 </head>
 <body>
   <main class="shell">
@@ -80,6 +80,7 @@
           <input id="setupOtp" type="hidden">
           <button class="primary-button" type="submit">Verify code</button>
         </form>
+        <button id="resendSetupCodeButton" class="link-button" type="button">Resend code</button>
         <button class="link-button" data-show="setupPanel" type="button">Back</button>
       </div>
 
@@ -105,6 +106,7 @@
           <input id="recoveryOtp" type="hidden">
           <button class="primary-button" type="submit">Verify code</button>
         </form>
+        <button id="resendRecoveryCodeButton" class="link-button" type="button">Resend code</button>
         <button class="link-button" data-show="forgotPanel" type="button">Back</button>
       </div>
 
