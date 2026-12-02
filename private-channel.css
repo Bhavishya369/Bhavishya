@@ -123,3 +123,76 @@ footer { margin-top: auto; padding: 14px 0 2px; color: #77829b; text-align: cent
   .gate-card { margin: 28px auto; padding: 22px; }
   .chat-card { padding: 15px; }
 }
+
+/* Apple-inspired frosted glass treatment for the private channel experience. */
+:root {
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  background: #edf2fa;
+  color: #172033;
+}
+
+body {
+  background:
+    radial-gradient(ellipse at 12% 5%, rgba(104, 137, 255, .2), transparent 42%),
+    radial-gradient(ellipse at 92% 22%, rgba(187, 219, 255, .62), transparent 38%),
+    linear-gradient(145deg, #f7f9fd, #e8eef8 58%, #f6f8fc);
+  background-attachment: fixed;
+}
+
+.topbar { border-bottom-color: rgba(94, 110, 139, .18); }
+.brand { color: #3157c8; }
+.room-heading h1 { color: #182238; }
+.eyebrow { color: #6f7e9b; }
+.quiet-button { color: #3558bd; }
+.quiet-button:hover, .link-button:hover { color: #203f9d; }
+
+.card {
+  border: 1px solid rgba(255, 255, 255, .8);
+  background: rgba(255, 255, 255, .66);
+  box-shadow: 0 24px 70px rgba(57, 75, 111, .14), inset 0 1px rgba(255, 255, 255, .9);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
+}
+
+.gate-card { border-radius: 24px; }
+.gate-card h2, .chat-summary h2 { color: #172033; letter-spacing: -.025em; }
+.gate-card p, .chat-summary p, .muted { color: #63708a; }
+.form-stack label { color: #34415a; }
+.form-stack input, .message-form textarea {
+  border-color: rgba(112, 129, 160, .28);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, .78);
+  color: #172033;
+  box-shadow: inset 0 1px 2px rgba(28, 45, 78, .04);
+}
+.form-stack input:focus, .message-form textarea:focus {
+  border-color: #5578ed;
+  box-shadow: 0 0 0 4px rgba(85, 120, 237, .14);
+}
+.primary-button {
+  border-radius: 13px;
+  background: linear-gradient(180deg, #6685f2, #4d6de1);
+  box-shadow: 0 7px 16px rgba(67, 96, 205, .2), inset 0 1px rgba(255,255,255,.28);
+}
+.primary-button:hover:not(:disabled) { background: linear-gradient(180deg, #7793f5, #5b78e8); }
+.secondary-button {
+  border-radius: 13px;
+  background: rgba(83, 106, 167, .12);
+  color: #3152ae;
+}
+.link-button { color: #3565d4; }
+.divider, .chat-summary { border-color: rgba(94, 110, 139, .17); }
+.divider { background: rgba(94, 110, 139, .17); }
+.warning { border-left-color: #e5a52e; background: rgba(255, 204, 102, .18); color: #664a12; }
+.recovery-key { background: rgba(42, 58, 91, .08); color: #263c79; }
+.check-row { color: #34415a; }
+.username-badge, .message-name { color: #63708a; }
+.message { border: 1px solid rgba(104, 122, 158, .1); background: rgba(225, 232, 246, .82); color: #1e2a41; }
+.message.own { border-color: rgba(77, 109, 225, .2); background: rgba(94, 125, 231, .18); }
+.message-time { color: #53627f; }
+.empty-state, footer { color: #74819a; }
+
+@media (prefers-reduced-transparency: reduce) {
+  .card { background: #fff; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

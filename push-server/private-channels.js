@@ -257,6 +257,7 @@ function registerPrivateChannelRoutes(app, config) {
     try {
       const channel = await getChannel(channelId, 'password_salt');
       return res.json({
+        configured: Boolean(channel),
         salt: channel?.password_salt || crypto.createHmac('sha256', tokenSecret)
           .update(`private-channel-challenge:${channelId}`)
           .digest()

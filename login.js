@@ -9535,6 +9535,12 @@ async function populateRecentChatsList() {
     return snapshot.val() || {};
   }
 
+  // Begin the chat read as soon as its query is ready so it can overlap with
+  // settings, cache decryption, and other startup work below.
+  const initialChatMessagesPromise = loadInitialChatMessages()
+    .then(messages => ({ messages }))
+    .catch(error => ({ error }));
+
   async function prefetchProfileImagesForMessages(entries) {
     const senderNames = new Set(
       entries
@@ -9597,8 +9603,9 @@ async function populateRecentChatsList() {
   }
 
   updateAppLoaderProgress(20, 'Loading profile and online-user updates');
+  const encryptedChatCachePromise = readEncryptedChatCache();
   await Promise.all([settingsReady, onlineUsersReady]);
-  cachedMessageValues = await readEncryptedChatCache();
+  cachedMessageValues = await encryptedChatCachePromise;
 
   function cacheChatMessage(key, message) {
     if (!key || !message) return;
@@ -9752,9 +9759,9 @@ async function populateRecentChatsList() {
     deferredHistoryEntries = orderedCacheEntries.slice(0, -INITIAL_CHAT_RENDER_LIMIT);
     deferredHistoryMessages = storedCacheMessages;
     cachedMessageValues = Object.fromEntries(visibleMessageEntries);
-    await saveEncryptedChatCache(cachedMessageValues);
+    void saveEncryptedChatCache(cachedMessageValues);
     if (visibleMessageEntries.length) {
-      await prefetchProfileImagesForMessages(visibleMessageEntries);
+      void prefetchProfileImagesForMessages(visibleMessageEntries);
       await appendInitialMessages(storedCacheMessages, {
         startPercent: 25,
         endPercent: 60,
@@ -9844,7 +9851,8 @@ async function populateRecentChatsList() {
     renderedFromCache ? 65 : 25,
     renderedFromCache ? 'Checking Firebase for new messages' : 'Fetching messages from Firebase'
   );
-  loadInitialChatMessages().then(async (messages) => {
+  initialChatMessagesPromise.then(async ({ messages, error }) => {
+    if (error) throw error;
     updateAppLoaderProgress(
       renderedFromCache ? 72 : 30,
       renderedFromCache ? 'Comparing cached messages with Firebase' : 'Messages received; preparing chat'
@@ -9869,7 +9877,7 @@ async function populateRecentChatsList() {
     }
     const firebaseVisibleEntries = initialPage.entries.slice(-INITIAL_CHAT_RENDER_LIMIT);
     const firebaseHistoryEntries = initialPage.entries.slice(0, -INITIAL_CHAT_RENDER_LIMIT);
-    await prefetchProfileImagesForMessages(firebaseVisibleEntries);
+    void prefetchProfileImagesForMessages(firebaseVisibleEntries);
     const cacheLatestMatchesFirebase = renderedFromCache &&
       cachedMessagesMatchSnapshot(
         cachedMessageValues,

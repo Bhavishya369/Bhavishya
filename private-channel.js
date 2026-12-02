@@ -581,7 +581,7 @@
     window.location.href = 'login.html';
   });
 
-  function initialize() {
+  async function initialize() {
     if (!/^p-\d{3}$/.test(channelId)) {
       showStatus('Invalid private channel code.', 'error');
       byId('leaveRoomButton').textContent = 'Return to login';
@@ -600,13 +600,24 @@
     byId('currentUsername').textContent = username;
 
     try {
+      const challenge = await api('/private-channels/challenge', {
+        method: 'POST',
+        body: { channelId }
+      });
+      if (!challenge.configured) {
+        sessionStorage.removeItem(`${sessionPrefix}token`);
+        sessionStorage.removeItem(`${sessionPrefix}key`);
+        showPanel('setupPanel');
+        return;
+      }
       if (restoreRoomSession()) {
         startChat().catch(error => showStatus(error.message, 'error'));
       } else {
         showPanel('enterPanel');
       }
     } catch (error) {
-      showStatus('This browser does not support secure private channels.', 'error');
+      showPanel('enterPanel');
+      showStatus(error.message || 'This browser does not support secure private channels.', 'error');
     }
   }
 
