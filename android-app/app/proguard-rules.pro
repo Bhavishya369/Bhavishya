@@ -1,0 +1,4 @@
+-keepattributes Signature,InnerClasses,EnclosingMethod
+-keep class com.bhavishya.messenger.data.model.** { *; }
+-dontwarn com.google.firebase.**
+-dontwarn com.onesignal.**

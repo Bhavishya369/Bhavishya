@@ -29,6 +29,45 @@
   const byId = id => document.getElementById(id);
   const statusElement = byId('statusMessage');
 
+  function renderLinkedMessageText(element, value) {
+    const messageText = typeof value === 'string' ? value : '';
+    const urlPattern = /https?:\/\/[^\s<>"']+|www\.[^\s<>"']+/gi;
+    const fragment = document.createDocumentFragment();
+    let cursor = 0;
+
+    for (const match of messageText.matchAll(urlPattern)) {
+      const matchedUrl = match[0];
+      const trailingPunctuation = matchedUrl.match(/[.,!?;:]+$/)?.[0] || '';
+      const linkText = matchedUrl.slice(0, matchedUrl.length - trailingPunctuation.length);
+      const start = match.index;
+      fragment.appendChild(document.createTextNode(messageText.slice(cursor, start)));
+
+      const href = /^www\./i.test(linkText) ? `https://${linkText}` : linkText;
+      let parsedUrl;
+      try {
+        parsedUrl = new URL(href);
+      } catch (error) {
+        parsedUrl = null;
+      }
+
+      if (parsedUrl && (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:')) {
+        const link = document.createElement('a');
+        link.href = parsedUrl.href;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = linkText;
+        fragment.appendChild(link);
+      } else {
+        fragment.appendChild(document.createTextNode(linkText));
+      }
+      if (trailingPunctuation) fragment.appendChild(document.createTextNode(trailingPunctuation));
+      cursor = start + matchedUrl.length;
+    }
+
+    fragment.appendChild(document.createTextNode(messageText.slice(cursor)));
+    element.replaceChildren(fragment);
+  }
+
   function showStatus(message, kind = '') {
     statusElement.textContent = message;
     statusElement.dataset.kind = kind;
@@ -289,7 +328,7 @@
     sender.textContent = message.name || 'Member';
     const text = document.createElement('div');
     text.className = 'message-text';
-    text.textContent = message.text || '';
+    renderLinkedMessageText(text, message.text || '');
     const time = document.createElement('div');
     time.className = 'message-time';
     time.textContent = new Date(Number(message.timestamp) || Date.now()).toLocaleString([], {

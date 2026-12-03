@@ -2183,6 +2183,45 @@ function sortMessagesByTimestampAndKey() {
   });
 }
 
+function renderLinkedMessageText(element, value) {
+  const messageText = typeof value === 'string' ? value : '';
+  const urlPattern = /https?:\/\/[^\s<>"']+|www\.[^\s<>"']+/gi;
+  const fragment = document.createDocumentFragment();
+  let cursor = 0;
+
+  for (const match of messageText.matchAll(urlPattern)) {
+    const matchedUrl = match[0];
+    const trailingPunctuation = matchedUrl.match(/[.,!?;:]+$/)?.[0] || '';
+    const linkText = matchedUrl.slice(0, matchedUrl.length - trailingPunctuation.length);
+    const start = match.index;
+    fragment.appendChild(document.createTextNode(messageText.slice(cursor, start)));
+
+    const href = /^www\./i.test(linkText) ? `https://${linkText}` : linkText;
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(href);
+    } catch (error) {
+      parsedUrl = null;
+    }
+
+    if (parsedUrl && (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:')) {
+      const link = document.createElement('a');
+      link.href = parsedUrl.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = linkText;
+      fragment.appendChild(link);
+    } else {
+      fragment.appendChild(document.createTextNode(linkText));
+    }
+    if (trailingPunctuation) fragment.appendChild(document.createTextNode(trailingPunctuation));
+    cursor = start + matchedUrl.length;
+  }
+
+  fragment.appendChild(document.createTextNode(messageText.slice(cursor)));
+  element.replaceChildren(fragment);
+}
+
 function createChatMessageElement(msg, key, showAvatar, profileImage, renderedTime) {
   const isOwnMessage = normalizeName(msg.name) === normalizeName(username);
   const canEditDelete = isOwnMessage || isAdmin;
@@ -2354,7 +2393,7 @@ function createChatMessageElement(msg, key, showAvatar, profileImage, renderedTi
 
   const contentDiv = messageDiv.querySelector('.message__content');
   const messageText = msg.text || '';
-  contentDiv.textContent = messageText;
+  renderLinkedMessageText(contentDiv, messageText);
   
   // Add edited badge if message was edited
   if (msg.edited) {
@@ -5451,6 +5490,7 @@ async function initializeChatApp() {
   const menuChangeUsername = document.getElementById('menuChangeUsername');
   const menuAdminPanel = document.getElementById('menuAdminPanel');
   const menuExportChat = document.getElementById('menuExportChat');
+  const menuDownloadApk = document.getElementById('menuDownloadApk');
   const menuSwitchChannel = document.getElementById('menuSwitchChannel');
   const menuUsers = document.getElementById('menuUsers');
   const menuMediaGallery = document.getElementById('menuMediaGallery');
@@ -9189,7 +9229,7 @@ async function populateRecentChatsList() {
 
     const content = document.createElement('div');
     content.className = 'message__content';
-    content.textContent = text;
+    renderLinkedMessageText(content, text);
 
     const metadata = document.createElement('div');
     metadata.className = 'message__metadata-row';
@@ -9772,7 +9812,7 @@ async function populateRecentChatsList() {
         const msg = rawMessage;
         if (currentMessages[key]) {
           const content = currentMessages[key].querySelector('.message__content');
-          if (content && content.textContent !== msg.text) content.textContent = msg.text || '';
+          if (content && content.textContent !== msg.text) renderLinkedMessageText(content, msg.text || '');
           const metadataRow = currentMessages[key].querySelector('.message__metadata-row');
           if (msg.edited && metadataRow && !currentMessages[key].querySelector('.message__edited-badge')) {
             const badge = document.createElement('span');
@@ -10433,7 +10473,7 @@ async function populateRecentChatsList() {
     if (messageDiv) {
       const contentDiv = messageDiv.querySelector('.message__content');
       if (contentDiv) {
-        contentDiv.textContent = msg.text;
+        renderLinkedMessageText(contentDiv, msg.text || '');
       }
       const timeSpan = messageDiv.querySelector('.message__time');
       if (timeSpan) {
@@ -10506,7 +10546,7 @@ async function populateRecentChatsList() {
           const contentDiv = messageDiv.querySelector('.message__content');
           const timeSpan = messageDiv.querySelector('.message__time');
           if (contentDiv) {
-            contentDiv.textContent = newText;
+            renderLinkedMessageText(contentDiv, newText);
           }
           if (timeSpan) {
             timeSpan.textContent = updates.time;
@@ -12091,6 +12131,19 @@ async function populateRecentChatsList() {
     if (menuOverlay) {
       menuOverlay.style.display = 'block';
     }
+  });
+
+  menuDownloadApk?.addEventListener('click', () => {
+    closeOpenMenus();
+    const apkUrl = new URL('android-app/Bhavishya-Messenger.apk', window.location.href).href;
+    const link = document.createElement('a');
+    link.href = apkUrl;
+    link.download = 'Bhavishya-Messenger.apk';
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    showNotification('Starting Android APK download...');
   });
 
   menuSwitchChannel.addEventListener('click', () => {
