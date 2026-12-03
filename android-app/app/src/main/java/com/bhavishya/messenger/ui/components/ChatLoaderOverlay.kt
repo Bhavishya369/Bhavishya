@@ -185,17 +185,20 @@ fun ChatLoaderOverlay(
                         center = Offset(cx + 18.dp.toPx(), cy + ch * 0.5f)
                     )
                     val label = if (idx % 2 == 0) "hahaha" else "secret..."
-                    drawText(
-                        textMeasurer = textMeasurer,
-                        text = label,
-                        topLeft = Offset(cx + 36.dp.toPx(), cy + 13.dp.toPx()),
-                        style = TextStyle(
-                            color = inkColor.copy(alpha = alpha * 1.5f),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = LatoFontFamily
+                    val labelTopLeft = Offset(cx + 36.dp.toPx(), cy + 13.dp.toPx())
+                    if (labelTopLeft.x in 0f..w && labelTopLeft.y in 0f..h) {
+                        drawText(
+                            textMeasurer = textMeasurer,
+                            text = label,
+                            topLeft = labelTopLeft,
+                            style = TextStyle(
+                                color = inkColor.copy(alpha = alpha * 1.5f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = LatoFontFamily
+                            )
                         )
-                    )
+                    }
                 }
             }
 
@@ -305,16 +308,19 @@ fun ChatLoaderOverlay(
             noteOffsets.forEachIndexed { i, (nx, ny, glyph) ->
                 val bob = sin(phase + i * 1.4f) * 8.dp.toPx()
                 val alpha = 0.5f + 0.45f * ((sin(phase + i) + 1f) * 0.5f)
-                drawText(
-                    textMeasurer = textMeasurer,
-                    text = glyph,
-                    topLeft = Offset(centerX + nx, bTop + ny + bob),
-                    style = TextStyle(
-                        color = inkColor.copy(alpha = alpha),
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold
+                val noteTopLeft = Offset(centerX + nx, bTop + ny + bob)
+                if (noteTopLeft.x in 0f..w && noteTopLeft.y in 0f..h) {
+                    drawText(
+                        textMeasurer = textMeasurer,
+                        text = glyph,
+                        topLeft = noteTopLeft,
+                        style = TextStyle(
+                            color = inkColor.copy(alpha = alpha),
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     )
-                )
+                }
             }
 
             // Rising Balloon on curtain reveal
