@@ -1,4 +1,4 @@
-const SITE_CACHE_NAME = 'bhavishya-site-assets-v5';
+const SITE_CACHE_NAME = 'bhavishya-site-assets-v6';
 const MAX_IMAGE_CACHE_BYTES = 2 * 1024 * 1024;
 const MAX_ASSET_CACHE_BYTES = 5 * 1024 * 1024;
 const MEDIA_FILE_PATTERN = /\.(?:mp4|webm|mov|avi|mkv|mpeg|mpg|m4v|3gp|wmv|mp3|wav|ogg|m4a|aac|flac|aiff?|opus)(?:$|[?#])/i;
@@ -71,7 +71,7 @@ self.addEventListener('fetch', (event) => {
 
     if (request.mode === 'navigate') {
       try {
-        const response = await fetch(request);
+        const response = await fetch(request, { cache: 'no-cache' });
         await saveToSiteCache(cache, request, response.clone());
         return response;
       } catch (error) {

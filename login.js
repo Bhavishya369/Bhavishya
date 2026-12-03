@@ -5490,7 +5490,19 @@ async function initializeChatApp() {
   const menuChangeUsername = document.getElementById('menuChangeUsername');
   const menuAdminPanel = document.getElementById('menuAdminPanel');
   const menuExportChat = document.getElementById('menuExportChat');
-  const menuDownloadApk = document.getElementById('menuDownloadApk');
+  let menuDownloadApk = document.getElementById('menuDownloadApk');
+  if (!menuDownloadApk && menuContainer) {
+    menuDownloadApk = document.createElement('div');
+    menuDownloadApk.className = 'menu-item';
+    menuDownloadApk.id = 'menuDownloadApk';
+    menuDownloadApk.innerHTML = '<i class="fas fa-download"></i><span>Download App (APK)</span>';
+    const menuHeader = menuContainer.querySelector('.menu-header');
+    if (menuHeader && menuHeader.nextSibling) {
+      menuContainer.insertBefore(menuDownloadApk, menuHeader.nextSibling);
+    } else {
+      menuContainer.prepend(menuDownloadApk);
+    }
+  }
   const menuSwitchChannel = document.getElementById('menuSwitchChannel');
   const menuUsers = document.getElementById('menuUsers');
   const menuMediaGallery = document.getElementById('menuMediaGallery');

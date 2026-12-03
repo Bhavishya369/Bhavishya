@@ -5,7 +5,7 @@
   }
 
   const siteRoot = new URL('./', scriptUrl);
-  const cacheName = 'bhavishya-site-assets-v5';
+  const cacheName = 'bhavishya-site-assets-v6';
   const mediaPattern = /\.(?:mp4|webm|mov|avi|mkv|mpeg|mpg|m4v|3gp|wmv|mp3|wav|ogg|m4a|aac|flac|aiff?|opus)(?:$|[?#])/i;
   const imagePattern = /\.(?:avif|gif|jpe?g|png|svg|webp|ico)(?:$|[?#])/i;
   const staticPattern = /\.(?:html?|css|js|mjs|json|xml|txt|avif|gif|jpe?g|png|svg|webp|ico|woff2?|ttf|otf|eot)(?:$|[?#])/i;
