@@ -107,7 +107,7 @@ function registerPrivateChannelRoutes(app, config) {
   const supabaseServiceRoleKey = config.supabaseServiceRoleKey || '';
   const checkPasswordRate = createRateLimiter(15 * 60 * 1000, 10);
   const checkOtpRate = createRateLimiter(15 * 60 * 1000, 10);
-  const requestOtpRate = createRateLimiter(15 * 60 * 1000, 3);
+  const requestOtpRate = createRateLimiter(15 * 60 * 1000, 8);
   const challengeRate = createRateLimiter(15 * 60 * 1000, 30);
 
   function isConfigured() {
@@ -219,6 +219,7 @@ function registerPrivateChannelRoutes(app, config) {
     if (!response.ok) {
       const error = new Error(body.error || `Hatchable OTP request failed (${response.status}).`);
       error.status = response.status;
+      error.retryAfterSeconds = Number(body.retryAfterSeconds) || 0;
       throw error;
     }
     return body;
@@ -383,13 +384,16 @@ function registerPrivateChannelRoutes(app, config) {
       return res.status(400).json({ error: 'Enter a valid email address.' });
     }
     if (!requestOtpRate(getClientIp(req))) {
-      return res.status(429).json({ error: 'Too many OTP requests. Try again later.' });
+      return res.status(429).json({ error: 'Too many OTP requests. Try again later.', retryAfterSeconds: 900 });
     }
 
     try {
       await sendOtp(channelId, email, 'setup');
       return res.json({ ok: true });
     } catch (error) {
+      if (error.status === 429) {
+        return res.status(429).json({ error: error.message, retryAfterSeconds: error.retryAfterSeconds });
+      }
       console.error('Unable to send private channel setup OTP:', error.message);
       return res.status(502).json({ error: 'Unable to send the verification email.' });
     }
@@ -402,7 +406,7 @@ function registerPrivateChannelRoutes(app, config) {
       return res.status(400).json({ error: 'Invalid private channel code.' });
     }
     if (!requestOtpRate(getClientIp(req))) {
-      return res.status(429).json({ error: 'Too many OTP requests. Try again later.' });
+      return res.status(429).json({ error: 'Too many OTP requests. Try again later.', retryAfterSeconds: 900 });
     }
 
     try {
@@ -410,6 +414,9 @@ function registerPrivateChannelRoutes(app, config) {
       if (channel) await sendOtp(channelId, channel.email, 'recovery');
       return res.json({ ok: true });
     } catch (error) {
+      if (error.status === 429) {
+        return res.status(429).json({ error: error.message, retryAfterSeconds: error.retryAfterSeconds });
+      }
       console.error('Unable to request private channel recovery:', error.message);
       return res.status(500).json({ error: 'Unable to request password recovery.' });
     }

@@ -104,6 +104,49 @@
 
   const setupOtpBoxes = bindOtpBoxes('setupOtpBoxes', 'setupOtp');
   const recoveryOtpBoxes = bindOtpBoxes('recoveryOtpBoxes', 'recoveryOtp');
+  const resendTimers = new WeakMap();
+
+  function startResendCountdown(button, purpose, seconds = 120) {
+    const label = button.querySelector('[data-resend-label]');
+    const storageKey = `${sessionPrefix}${purpose}_otp_resend_until`;
+    const requestedDeadline = Date.now() + Math.max(0, Number(seconds) || 0) * 1000;
+    let deadline = requestedDeadline;
+    try {
+      deadline = Math.max(deadline, Number(localStorage.getItem(storageKey)) || 0);
+      localStorage.setItem(storageKey, String(deadline));
+    } catch (error) {}
+
+    const previousTimer = resendTimers.get(button);
+    if (previousTimer) clearInterval(previousTimer);
+
+    let timer = null;
+    const update = () => {
+      const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      button.disabled = remaining > 0;
+      if (label) {
+        const minutes = Math.floor(remaining / 60);
+        const secondsLeft = String(remaining % 60).padStart(2, '0');
+        label.textContent = remaining ? `Resend code in ${minutes}:${secondsLeft}` : 'Resend code';
+      }
+      button.setAttribute('aria-label', remaining
+        ? `Resend code available in ${remaining} seconds`
+        : 'Resend verification code');
+      if (!remaining) {
+        if (timer) clearInterval(timer);
+        resendTimers.delete(button);
+        delete button.dataset.resendCooldown;
+        try { localStorage.removeItem(storageKey); } catch (error) {}
+      } else {
+        button.dataset.resendCooldown = 'true';
+      }
+    };
+
+    update();
+    if (button.disabled) {
+      timer = setInterval(update, 1000);
+      resendTimers.set(button, timer);
+    }
+  }
 
   function bytesToBase64Url(bytes) {
     let binary = '';
@@ -185,7 +228,11 @@
     } catch (error) {
       if (response.ok) throw new Error('Private channel service returned an invalid response.');
     }
-    if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
+    if (!response.ok) {
+      const error = new Error(result.error || `Request failed (${response.status}).`);
+      error.retryAfterSeconds = Number(result.retryAfterSeconds) || 0;
+      throw error;
+    }
     return result;
   }
 
@@ -389,6 +436,7 @@
       pendingSetup = { email, password };
       setupOtpBoxes.clear();
       showPanel('setupOtpPanel');
+      startResendCountdown(byId('resendSetupCodeButton'), 'setup');
       showStatus('Verification code sent. Check your email.', 'success');
     } catch (error) {
       showStatus(error.message, 'error');
@@ -463,11 +511,13 @@
         body: { channelId, email: pendingSetup.email }
       });
       setupOtpBoxes.clear();
+      startResendCountdown(button, 'setup', 120);
       showStatus('A new code was sent. Use the latest email; older codes no longer work.', 'success');
     } catch (error) {
+      if (error.retryAfterSeconds > 0) startResendCountdown(button, 'setup', error.retryAfterSeconds);
       showStatus(error.message, 'error');
     } finally {
-      button.disabled = false;
+      if (button.dataset.resendCooldown !== 'true') button.disabled = false;
     }
   });
 
@@ -489,6 +539,7 @@
       });
       recoveryOtpBoxes.clear();
       showPanel('recoveryOtpPanel');
+      startResendCountdown(byId('resendRecoveryCodeButton'), 'recovery');
       showStatus('If the channel is set up, a verification code has been sent to its recovery email.', 'success');
     } catch (error) {
       showStatus(error.message, 'error');
@@ -531,11 +582,13 @@
         body: { channelId }
       });
       recoveryOtpBoxes.clear();
+      startResendCountdown(button, 'recovery', 120);
       showStatus('A new code was sent. Use the latest email; older codes no longer work.', 'success');
     } catch (error) {
+      if (error.retryAfterSeconds > 0) startResendCountdown(button, 'recovery', error.retryAfterSeconds);
       showStatus(error.message, 'error');
     } finally {
-      button.disabled = false;
+      if (button.dataset.resendCooldown !== 'true') button.disabled = false;
     }
   });
 
