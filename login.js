@@ -2265,7 +2265,7 @@ function createChatMessageElement(msg, key, showAvatar, profileImage, renderedTi
     mediaHtml = `
       <div class="media-message" data-media-url="${escapeHTML(msg.mediaUrl)}" data-media-type="audio" data-file-name="audio_${msg.timestamp}.mp3">
         <audio controls preload="none">
-          <source src="${escapeHTML(msg.mediaUrl)}" type="audio/mpeg">
+          <source src="${escapeHTML(msg.mediaUrl)}" type="${escapeHTML(msg.mediaMimeType || 'audio/mpeg')}">
         </audio>
       </div>
     `;
@@ -2530,7 +2530,7 @@ async function appendInitialMessages(snapshot, progressOptions = {}, orderedEntr
     fragment.appendChild(messageDiv);
     collectNode(messageDiv);
     currentMessages[key] = messageDiv;
-    renderMessageReactions(key, allMessageReactions[key] || {}, messageDiv);
+    renderMessageReactions(key, msg.reactions || allMessageReactions[key] || {}, messageDiv);
     startupMessageRenderIndex += 1;
     batchCount += 1;
     if (!progressOptions.silent && startupMessageRenderIndex % renderBatchSize === 0) {
@@ -4154,6 +4154,11 @@ function cancelVoiceRecording() {
 
 // Send voice message
 async function sendVoiceMessage(audioBlob) {
+  if (/^p-\d{3}$/.test(userChannel)) {
+    if (!window.privateChannelSendVoice) showNotification('Private voice messages are unavailable.', true);
+    else window.privateChannelSendVoice(audioBlob);
+    return;
+  }
   try {
     // Convert blob to file
     const audioFile = new File([audioBlob], `voice_${Date.now()}.webm`, {
@@ -4846,6 +4851,11 @@ function toggleReaction(messageKey, messageId, emoji) {
     return;
   }
 
+  if (/^p-\d{3}$/.test(userChannel)) {
+    window.privateChannelToggleReaction?.(messageKey, emoji);
+    return;
+  }
+
   const reactionsRef = db.ref(`reactions/${messageKey}`);
   const currentUserReaction = `${username}:${userId}`;
 
@@ -5043,6 +5053,11 @@ function applyBetterUi(enabled) {
 
 // Load reactions when messages load
 function loadMessageReactions(messageKey) {
+  if (/^p-\d{3}$/.test(userChannel)) {
+    const message = window.privateChannelMessageCache?.get(messageKey);
+    renderMessageReactions(messageKey, message?.reactions || {});
+    return;
+  }
   setTimeout(() => {
     displayMessageReactions(messageKey);
   }, 100);
@@ -5108,6 +5123,189 @@ async function initializeChatApp() {
   const menuBtn = document.getElementById('menuBtn');
   const closeEmojiBtn = document.getElementById('closeEmojiBtn');
   const chatBackBtn = document.getElementById('chatBackBtn');
+  const isPrivateChannel = /^p-\d{3}$/.test(userChannel);
+  const privateSessionPrefix = `private_channel_${userChannel}_`;
+  const privateRoomToken = isPrivateChannel ? sessionStorage.getItem(`${privateSessionPrefix}token`) : '';
+  const privateRoomKeyEncoded = isPrivateChannel ? sessionStorage.getItem(`${privateSessionPrefix}key`) : '';
+  let privateRoomKey = null;
+  let privatePollTimer = null;
+  let privateReconcileTimer = null;
+  let privateLatestCreatedAt = '';
+  let privateSyncInProgress = false;
+  const privateSeenMessageIds = new Set();
+  const privateMessageCache = new Map();
+  const privateBlobUrls = new Set();
+  window.privateChannelMessageCache = privateMessageCache;
+  const privateEncoder = new TextEncoder();
+  const privateDecoder = new TextDecoder();
+  const privateBase64UrlToBytes = value => {
+    const normalized = String(value || '').replace(/-/g, '+').replace(/_/g, '/');
+    const binary = atob(normalized + '='.repeat((4 - normalized.length % 4) % 4));
+    return Uint8Array.from(binary, character => character.charCodeAt(0));
+  };
+  const privateBytesToBase64Url = value => {
+    let binary = '';
+    new Uint8Array(value).forEach(byte => { binary += String.fromCharCode(byte); });
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  };
+  if (isPrivateChannel && privateRoomToken && privateRoomKeyEncoded) {
+    privateRoomKey = privateBase64UrlToBytes(privateRoomKeyEncoded);
+  }
+  async function privateApi(path, { method = 'GET', body } = {}) {
+    const base = String(window.PUSH_SERVER_URL || '').replace(/\/+$/, '');
+    if (!base || !privateRoomToken) throw new Error('Private channel session expired. Enter the channel password again.');
+    const response = await fetch(`${base}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${privateRoomToken}`,
+        ...(body ? { 'Content-Type': 'application/json' } : {})
+      },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(result.error || `Private channel request failed (${response.status}).`);
+      error.status = response.status;
+      throw error;
+    }
+    return result;
+  }
+  async function encryptPrivateMessage(message) {
+    if (!privateRoomKey || privateRoomKey.length !== 32) throw new Error('Private channel key is missing. Unlock the channel again.');
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await crypto.subtle.importKey('raw', privateRoomKey, { name: 'AES-GCM' }, false, ['encrypt']);
+    const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, privateEncoder.encode(JSON.stringify(message)));
+    return { iv: privateBytesToBase64Url(iv), ciphertext: privateBytesToBase64Url(ciphertext) };
+  }
+  async function decryptPrivateRecord(record) {
+    const key = await crypto.subtle.importKey('raw', privateRoomKey, { name: 'AES-GCM' }, false, ['decrypt']);
+    const plaintext = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: privateBase64UrlToBytes(record.iv) },
+      key,
+      privateBase64UrlToBytes(record.ciphertext)
+    );
+    return JSON.parse(privateDecoder.decode(plaintext));
+  }
+  async function persistPrivateMessage(message) {
+    const encrypted = await encryptPrivateMessage(message);
+    const messageId = String(message.id || `msg_${Date.now()}_${userId}`)
+      .replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120);
+    await privateApi('/private-channels/messages', {
+      method: 'POST',
+      body: { channelId: userChannel, messageId, ...encrypted }
+    });
+    await syncPrivateMessages();
+  }
+  async function encryptPrivateFile(file) {
+    if (!privateRoomKey || privateRoomKey.length !== 32) throw new Error('Private channel key is missing. Unlock the channel again.');
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await crypto.subtle.importKey('raw', privateRoomKey, { name: 'AES-GCM' }, false, ['encrypt']);
+    const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, await file.arrayBuffer());
+    return { iv: privateBytesToBase64Url(iv), ciphertext };
+  }
+  async function decryptPrivateFile(url, iv, mimeType) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Unable to download encrypted media (${response.status}).`);
+    const key = await crypto.subtle.importKey('raw', privateRoomKey, { name: 'AES-GCM' }, false, ['decrypt']);
+    const plaintext = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: privateBase64UrlToBytes(iv) },
+      key,
+      await response.arrayBuffer()
+    );
+    const objectUrl = URL.createObjectURL(new Blob([plaintext], { type: mimeType || 'application/octet-stream' }));
+    privateBlobUrls.add(objectUrl);
+    return objectUrl;
+  }
+  async function hydratePrivateMessage(message) {
+    const hydrated = { ...message };
+    try {
+      if (hydrated.voiceMessage?.url && hydrated.voiceEncryptionIv) {
+        hydrated.voiceMessage = {
+          ...hydrated.voiceMessage,
+          url: await decryptPrivateFile(hydrated.voiceMessage.url, hydrated.voiceEncryptionIv, hydrated.voiceMimeType)
+        };
+      } else if (hydrated.fileData?.url && hydrated.fileData.encryptionIv) {
+        hydrated.fileData = {
+          ...hydrated.fileData,
+          url: await decryptPrivateFile(hydrated.fileData.url, hydrated.fileData.encryptionIv, hydrated.fileData.type)
+        };
+      } else if (hydrated.mediaUrl && hydrated.mediaEncryptionIv) {
+        hydrated.mediaUrl = await decryptPrivateFile(hydrated.mediaUrl, hydrated.mediaEncryptionIv, hydrated.mediaMimeType);
+      }
+    } catch (error) {
+      console.error('Unable to decrypt private media:', error);
+      hydrated.text = hydrated.text || 'Unable to decrypt this attachment.';
+    }
+    return hydrated;
+  }
+  async function fetchPrivateMessages(fullHistory = false) {
+    const after = fullHistory ? '' : privateLatestCreatedAt;
+    const path = `/private-channels/messages?channelId=${encodeURIComponent(userChannel)}&after=${encodeURIComponent(after)}`;
+    const result = await privateApi(path);
+    const messages = {};
+    const presentIds = new Set();
+    for (const record of result.messages || []) {
+      const recordId = record.message_id;
+      if (!recordId) continue;
+      presentIds.add(recordId);
+      const message = await decryptPrivateRecord(record);
+      message.channel = userChannel;
+      message.timestamp = Number(message.timestamp) || Date.parse(record.created_at) || Date.now();
+      message.id = message.id || recordId;
+      messages[recordId] = message;
+      privateMessageCache.set(recordId, message);
+      privateSeenMessageIds.add(recordId);
+      if (record.created_at && (!privateLatestCreatedAt || record.created_at > privateLatestCreatedAt)) {
+        privateLatestCreatedAt = record.created_at;
+      }
+    }
+    if (fullHistory) {
+      for (const oldId of privateSeenMessageIds) {
+        if (presentIds.has(oldId)) continue;
+        privateMessageCache.delete(oldId);
+        const oldElement = currentMessages[oldId];
+        if (oldElement) oldElement.remove();
+        delete currentMessages[oldId];
+        privateSeenMessageIds.delete(oldId);
+      }
+    }
+    presentIds.forEach(id => privateSeenMessageIds.add(id));
+    return messages;
+  }
+  window.privateChannelToggleReaction = async (messageKey, emoji) => {
+    const message = privateMessageCache.get(messageKey);
+    if (!message || !emoji) return;
+    const reactions = { ...(message.reactions || {}) };
+    const users = Array.isArray(reactions[emoji]) ? [...reactions[emoji]] : [];
+    const identity = `${username}:${userId}`;
+    const index = users.indexOf(identity);
+    if (index >= 0) users.splice(index, 1);
+    else users.push(identity);
+    if (users.length) reactions[emoji] = users;
+    else delete reactions[emoji];
+    const updatedMessage = { ...message, reactions };
+    try {
+      const encrypted = await encryptPrivateMessage(updatedMessage);
+      await privateApi(`/private-channels/messages/${encodeURIComponent(messageKey)}`, {
+        method: 'PUT',
+        body: { channelId: userChannel, ...encrypted }
+      });
+      privateMessageCache.set(messageKey, updatedMessage);
+      renderMessageReactions(messageKey, reactions, currentMessages[messageKey]);
+      saveRecentReaction(emoji);
+    } catch (error) {
+      showNotification(error.message || 'Failed to save reaction.', true);
+    }
+  };
+  window.privateChannelSendVoice = async audioBlob => {
+    try {
+      const duration = await getAudioDurationFromBlob(audioBlob).catch(() => 0);
+      const file = new File([audioBlob], `voice_${Date.now()}.webm`, { type: audioBlob.type || 'audio/webm' });
+      await shareChatFile(file, { voiceDuration: duration });
+    } catch (error) {
+      showNotification(error.message || 'Unable to send the private voice message.', true);
+    }
+  };
   
   // CRITICAL: Completely clear DOM from any previous user's styling
   // This must happen BEFORE resetting variables to ensure clean state
@@ -5277,7 +5475,7 @@ async function initializeChatApp() {
     chatTitle.textContent = 'Admin Panel';
     welcomeMessage.textContent = 'Welcome Admin! You have access to all channels.';
   } else {
-    chatTitle.textContent = 'Private Messenger';
+    chatTitle.textContent = isPrivateChannel ? `Private Channel ${userChannel.slice(1).toUpperCase()}` : 'Private Messenger';
     welcomeMessage.textContent = 'Welcome to Private Messenger! Your messages are encrypted and secure.';
   }
 
@@ -6272,11 +6470,14 @@ async function initializeChatApp() {
 
   // Typing indicator
   const typingRef = db.ref(`typing/${userId}_${userChannel}`);
-  typingRef.onDisconnect().remove();
-  typingRef.remove();
+  if (!isPrivateChannel) {
+    typingRef.onDisconnect().remove();
+    typingRef.remove();
+  }
 
   function updateTypingStatus(isUserTyping) {
     isTyping = isUserTyping;
+    if (isPrivateChannel) return;
     typingRef.set(isTyping ? { username, timestamp: Date.now() } : null);
   }
 
@@ -6295,10 +6496,14 @@ async function initializeChatApp() {
   });
 
   // Listen for reactions changes in real-time
-  db.ref('reactions').on('value', (snapshot) => {
+  if (!isPrivateChannel) db.ref('reactions').on('value', (snapshot) => {
     allMessageReactions = snapshot.val() || {};
     document.querySelectorAll('.message[data-key]').forEach((messageDiv) => {
-      renderMessageReactions(messageDiv.dataset.key, allMessageReactions[messageDiv.dataset.key] || {});
+      const messageKey = messageDiv.dataset.key;
+      const reactions = isPrivateChannel
+        ? privateMessageCache.get(messageKey)?.reactions || {}
+        : allMessageReactions[messageKey] || {};
+      renderMessageReactions(messageKey, reactions);
     });
   });
 
@@ -8662,6 +8867,7 @@ async function populateRecentChatsList() {
     completeHistory = false,
     preload = false
   } = {}) {
+    if (/^p-\d{3}$/.test(userChannel)) return;
     if (bugGhostQuestionRequestStarted) {
       if (force) {
         bugGhostQuestionRefreshPending = true;
@@ -9394,6 +9600,11 @@ async function populateRecentChatsList() {
         clearTimeout(bugGhostQuestionRefreshTimer);
         bugGhostQuestionRefreshTimer = null;
       }
+      if (isPrivateChannel) {
+        showNotification('AI chat-history tools are not available in private channels.', true);
+        isSending = false;
+        return;
+      }
       showNotification('Sending complete chat history to AI...');
       requestBugGhostQuestions({ force: true, completeHistory: true });
       return;
@@ -9420,6 +9631,11 @@ async function populateRecentChatsList() {
     
     // Handle /clear chat command
     if (text === '/clear chat') {
+      if (isPrivateChannel) {
+        showNotification('Clear chat is not available in private channels yet.', true);
+        isSending = false;
+        return;
+      }
       clearChatModal.style.display = 'flex';
       chatInput.value = '';
       autoResizeTextarea();
@@ -9466,7 +9682,11 @@ async function populateRecentChatsList() {
           message.linkPreview = linkPreviewData;
         }
 
-        await db.ref('chat').push(message);
+        if (isPrivateChannel) {
+          await persistPrivateMessage(message);
+        } else {
+          await db.ref('chat').push(message);
+        }
         chatInput.value = '';
         replyToMessage = null;
         hideReplyPreview();
@@ -9516,11 +9736,18 @@ async function populateRecentChatsList() {
     return entries;
   }
 
-  const query = userChannel === 'general' || userChannel === 'admin'
+  const query = isPrivateChannel ? null : userChannel === 'general' || userChannel === 'admin'
     ? db.ref('chat')
     : db.ref('chat').orderByChild('channel').equalTo(userChannel);
 
   async function loadInitialChatMessages() {
+    if (isPrivateChannel) {
+      const messages = await fetchPrivateMessages();
+      await Promise.all(Object.keys(messages).map(async key => {
+        messages[key] = await hydratePrivateMessage(messages[key]);
+      }));
+      return messages;
+    }
     if (userChannel === 'general') {
       const snapshots = await Promise.all([
         db.ref('chat').orderByChild('channel').equalTo('general').once('value'),
@@ -9533,6 +9760,52 @@ async function populateRecentChatsList() {
 
     const snapshot = await query.once('value');
     return snapshot.val() || {};
+  }
+
+  async function syncPrivateMessages(fullHistory = false) {
+    if (!isPrivateChannel || !privateRoomToken || !privateRoomKey || privateSyncInProgress) return;
+    privateSyncInProgress = true;
+    try {
+      const messages = await fetchPrivateMessages(fullHistory);
+      const entries = await sortChatEntries(Object.entries(messages));
+      for (const [key, rawMessage] of entries) {
+        const msg = rawMessage;
+        if (currentMessages[key]) {
+          const content = currentMessages[key].querySelector('.message__content');
+          if (content && content.textContent !== msg.text) content.textContent = msg.text || '';
+          const metadataRow = currentMessages[key].querySelector('.message__metadata-row');
+          if (msg.edited && metadataRow && !currentMessages[key].querySelector('.message__edited-badge')) {
+            const badge = document.createElement('span');
+            badge.className = 'message__edited-badge';
+            badge.textContent = 'edited';
+            metadataRow.appendChild(badge);
+          }
+        renderMessageReactions(key, msg.reactions || {}, currentMessages[key]);
+          continue;
+        }
+        const hydratedMessage = await hydratePrivateMessage(rawMessage);
+        const isOwnMessage = normalizeName(msg.name) === normalizeName(username);
+        const previousEntry = Object.entries(currentMessages)
+          .map(([previousKey, element]) => [previousKey, Number(element.dataset.timestamp || 0)])
+          .sort((a, b) => b[1] - a[1])[0];
+        const previousMessage = previousEntry ? currentMessages[previousEntry[0]] : null;
+        const previousSender = previousMessage?.dataset.sender || previousMessage?.querySelector('.message__sender')?.textContent;
+        const previousType = previousMessage?.dataset.type || (previousMessage?.classList.contains('sent') ? 'sent' : 'received');
+        const sameSenderAsPrev = previousMessage && normalizeName(previousSender) === normalizeName(msg.name) && previousType === (isOwnMessage ? 'sent' : 'received');
+        const profileImage = msg.name === username && userProfileImage ? userProfileImage : profileImageCache.get(msg.name) || null;
+        const renderedTime = msg.timestamp ? formatMessageTime(msg.timestamp) : msg.time || '';
+        const messageDiv = createChatMessageElement(hydratedMessage, key, !isOwnMessage && !sameSenderAsPrev, profileImage, renderedTime);
+        if (!loaderAnimationDone) messageDiv.classList.add('message--initial-render');
+        insertMessageByFirebaseOrder(messageDiv, msg, previousEntry?.[0] || null, true);
+        currentMessages[key] = messageDiv;
+        if (!isOwnMessage) markMessageAsSeen(key, msg.name);
+        if (isOwnMessage || isAtBottom) {
+          requestAnimationFrame(() => { if (messagesDiv) messagesDiv.scrollTop = messagesDiv.scrollHeight; });
+        }
+      }
+    } finally {
+      privateSyncInProgress = false;
+    }
   }
 
   // Begin the chat read as soon as its query is ready so it can overlap with
@@ -9608,11 +9881,12 @@ async function populateRecentChatsList() {
   cachedMessageValues = await encryptedChatCachePromise;
 
   function cacheChatMessage(key, message) {
+    if (isPrivateChannel) return;
     if (!key || !message) return;
     cachedMessageValues = cachedMessageValues || {};
     cachedMessageValues[key] = message;
     cachedMessageValues = getLatestChatCacheMessages(cachedMessageValues);
-    saveEncryptedChatCache(cachedMessageValues);
+    if (!isPrivateChannel) saveEncryptedChatCache(cachedMessageValues);
   }
 
   function removeCachedChatMessage(key) {
@@ -9749,7 +10023,7 @@ async function populateRecentChatsList() {
     scheduleDeferredHistoryRender();
   }, { once: true });
 
-  if (cachedMessageValues) {
+  if (!isPrivateChannel && cachedMessageValues) {
     const storedCacheMessages = cachedMessageValues;
     const orderedCacheEntries = await sortChatEntriesWithWorker(
       Object.entries(storedCacheMessages)
@@ -9929,7 +10203,8 @@ async function populateRecentChatsList() {
         {
           startPercent: 30,
           endPercent: 75,
-          label: 'Loading latest messages from Firebase'
+          label: isPrivateChannel ? 'Decrypting private messages' : 'Loading latest messages from Firebase',
+          markSeen: !isPrivateChannel
         },
         firebaseVisibleEntries
       );
@@ -9950,11 +10225,13 @@ async function populateRecentChatsList() {
     }
     deferredHistoryEntries = firebaseHistoryEntries;
     deferredHistoryMessages = initialPage.messages;
-    cachedMessageValues = getLatestChatCacheMessages(initialPage.messages);
-    saveEncryptedChatCache(cachedMessageValues);
+    if (!isPrivateChannel) {
+      cachedMessageValues = getLatestChatCacheMessages(initialPage.messages);
+      saveEncryptedChatCache(cachedMessageValues);
+    }
     const chatAppEl = document.getElementById('chat-app');
     if (chatAppEl) chatAppEl.style.display = 'flex';
-    await seedRecentChatsFromMessages(Object.fromEntries(firebaseVisibleEntries));
+    if (!isPrivateChannel) await seedRecentChatsFromMessages(Object.fromEntries(firebaseVisibleEntries));
     markStartupCheckpoint('messages', 'Latest messages loaded');
     markStartupCheckpoint('recent', 'Recent chats loaded');
     scheduleDeferredHistoryRender();
@@ -9967,7 +10244,14 @@ async function populateRecentChatsList() {
     }
 
     initialLoadComplete = true;
-    requestBugGhostQuestions({ preload: true });
+    if (isPrivateChannel) {
+      initialPage.entries.slice(-20).forEach(([key, message]) => {
+        if (normalizeName(message.name) !== normalizeName(username)) {
+          markMessageAsSeen(key, message.name);
+        }
+      });
+    }
+    if (!isPrivateChannel) requestBugGhostQuestions({ preload: true });
     lastDateSeparator = '';
     if (!renderedFromCache) scrollMessagesToBottom();
     // Load the local emoji dataset after initial UI is ready.
@@ -9981,6 +10265,30 @@ async function populateRecentChatsList() {
           '<div class="emoji-loading">Unable to load emoji data.</div>';
       });
     }, 400);
+
+    if (isPrivateChannel) {
+      updateAppLoaderProgress(92, 'Connecting private channel updates');
+      privatePollTimer = window.setInterval(() => {
+        syncPrivateMessages().catch(error => {
+          console.error('Unable to sync private channel messages:', error);
+          if (error.status === 401) {
+            sessionStorage.removeItem(`${privateSessionPrefix}token`);
+            sessionStorage.removeItem(`${privateSessionPrefix}key`);
+            window.location.replace(`private-channel.html?channel=${encodeURIComponent(userChannel)}`);
+            return;
+          }
+          showNotification(error.message || 'Unable to refresh private messages.', true);
+        });
+      }, 3000);
+      privateReconcileTimer = window.setInterval(() => {
+        syncPrivateMessages(true).catch(error => {
+          console.error('Unable to reconcile private channel messages:', error);
+        });
+      }, 30000);
+      markStartupCheckpoint('sync', 'Private message updates ready');
+      markStartupCheckpoint('ready', 'Ready');
+      return;
+    }
 
     let realtimeQuery = query;
     if (userChannel === 'general' || userChannel === 'admin') {
@@ -10101,7 +10409,7 @@ async function populateRecentChatsList() {
   });
 
   // Listen for message updates (for editing)
-  db.ref('chat').on('child_changed', (snapshot) => {
+  if (!isPrivateChannel) db.ref('chat').on('child_changed', (snapshot) => {
     const msg = snapshot.val();
     const key = snapshot.key;
     if (!msg) return;
@@ -10146,7 +10454,7 @@ async function populateRecentChatsList() {
   });
 
   // Listen for message deletions
-  db.ref('chat').on('child_removed', (snapshot) => {
+  if (!isPrivateChannel) db.ref('chat').on('child_removed', (snapshot) => {
     const key = snapshot.key;
     removeCachedChatMessage(key);
     const messageDiv = document.querySelector(`[data-key="${key}"]`);
@@ -10178,8 +10486,20 @@ async function populateRecentChatsList() {
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
 
-      // Update the message in Firebase
-      db.ref(`chat/${key}`).update(updates)
+      const saveEdit = isPrivateChannel
+        ? (async () => {
+            const privateMessage = privateMessageCache.get(key);
+            if (!privateMessage) throw new Error('Private message is no longer available. Refresh the channel and try again.');
+            const updatedMessage = { ...privateMessage, ...updates };
+            const encrypted = await encryptPrivateMessage(updatedMessage);
+            await privateApi(`/private-channels/messages/${encodeURIComponent(key)}`, {
+              method: 'PUT',
+              body: { channelId: userChannel, ...encrypted }
+            });
+            privateMessageCache.set(key, updatedMessage);
+          })()
+        : db.ref(`chat/${key}`).update(updates);
+      saveEdit
         .then(() => {
           console.log('Message edited successfully');
           updateCachedChatMessage(key, updates);
@@ -10215,8 +10535,20 @@ async function populateRecentChatsList() {
       'Delete Message',
       'Are you sure you want to delete this message?',
       () => {
-        db.ref(`chat/${key}`).remove()
+        const removeMessage = isPrivateChannel
+          ? privateApi(`/private-channels/messages/${encodeURIComponent(key)}?channelId=${encodeURIComponent(userChannel)}`, { method: 'DELETE' })
+          : db.ref(`chat/${key}`).remove();
+        removeMessage
           .then(() => {
+            if (isPrivateChannel) {
+              privateSeenMessageIds.delete(key);
+              privateMessageCache.delete(key);
+              const element = currentMessages[key];
+              if (element) element.remove();
+              delete currentMessages[key];
+              showNotification('Private message deleted');
+              return;
+            }
             removeCachedChatMessage(key);
             showNotification('Message deleted successfully');
           })
@@ -10233,7 +10565,10 @@ async function populateRecentChatsList() {
     const content = messageDiv.querySelector('.message__content').textContent;
     
     // Find the original message data
-    db.ref(`chat/${key}`).once('value').then((snapshot) => {
+    const loadMessage = isPrivateChannel
+      ? Promise.resolve({ val: () => privateMessageCache.get(key) })
+      : db.ref(`chat/${key}`).once('value');
+    loadMessage.then((snapshot) => {
       const msg = snapshot.val();
       if (msg) {
         const previewText = msg.text ||
@@ -10281,6 +10616,24 @@ async function populateRecentChatsList() {
     if (!messageKey || !senderName) return;
     if (seenMessagesMarked.has(messageKey)) return;
     seenMessagesMarked.add(messageKey);
+    if (isPrivateChannel) {
+      const message = privateMessageCache.get(messageKey);
+      if (!message) return;
+      const safeKey = getFirebaseSafeUserKey(username);
+      const updatedMessage = {
+        ...message,
+        seenBy: {
+          ...(message.seenBy || {}),
+          [safeKey]: { name: username, seenAt: Date.now() }
+        }
+      };
+      privateMessageCache.set(messageKey, updatedMessage);
+      encryptPrivateMessage(updatedMessage).then(encrypted => privateApi(
+        `/private-channels/messages/${encodeURIComponent(messageKey)}`,
+        { method: 'PUT', body: { channelId: userChannel, ...encrypted } }
+      )).catch(error => console.warn('Unable to save private message receipt:', error));
+      return;
+    }
     const safeKey = getFirebaseSafeUserKey(username);
     const seenPath = `chat/${messageKey}/seenBy/${safeKey}`;
     db.ref(seenPath).set({
@@ -10300,8 +10653,9 @@ async function populateRecentChatsList() {
   async function showSeenByModal(messageKey, messageDiv) {
     if (!messageKey) return;
     try {
-      const snapshot = await db.ref(`chat/${messageKey}/seenBy`).once('value');
-      const seenData = snapshot.val() || {};
+      const seenData = isPrivateChannel
+        ? privateMessageCache.get(messageKey)?.seenBy || {}
+        : (await db.ref(`chat/${messageKey}/seenBy`).once('value')).val() || {};
       const entries = Object.values(seenData).filter(item => item && item.name);
       const modalItems = entries.length > 0
         ? entries.map(item => `<div class="seen-by-row"><span>${escapeHTML(item.name)}</span><span>${escapeHTML(formatSeenTime(item.seenAt))}</span></div>`).join('')
@@ -12854,8 +13208,21 @@ async function populateRecentChatsList() {
 
   confirmClearBtn.addEventListener('click', () => {
     const isAllChannels = document.querySelector('#clearChatModal .modal-header').textContent.includes('All Channels');
-    
-    if (isAllChannels && isAdmin) {
+
+    if (isPrivateChannel && !isAllChannels) {
+      privateApi(`/private-channels/messages?channelId=${encodeURIComponent(userChannel)}`, { method: 'DELETE' })
+        .then(() => {
+          messagesDiv.querySelectorAll('.message:not(.welcome), .date-separator').forEach(node => node.remove());
+          currentMessages = {};
+          privateSeenMessageIds.clear();
+          privateMessageCache.clear();
+          privateBlobUrls.forEach(url => URL.revokeObjectURL(url));
+          privateBlobUrls.clear();
+          clearChatModal.style.display = 'none';
+          showNotification('Private channel messages cleared.');
+        })
+        .catch(error => showNotification(error.message || 'Failed to clear private messages.', true));
+    } else if (isAllChannels && isAdmin) {
       // Clear all channels
       db.ref('chat').remove()
         .then(() => {
@@ -12936,7 +13303,62 @@ async function populateRecentChatsList() {
     switchChannelModal.style.display = 'none';
   });
 
-  async function shareChatFile(file) {
+  async function shareChatFile(file, { voiceDuration = null } = {}) {
+    if (isPrivateChannel) {
+      const encrypted = await encryptPrivateFile(file);
+      const encryptedFile = new File(
+        [encrypted.ciphertext],
+        `private-${crypto.randomUUID()}.bin`,
+        { type: 'application/octet-stream' }
+      );
+      const uploadResult = await uploadToCloudinary(encryptedFile);
+      const storageUrl = uploadResult.secure_url;
+      if (!storageUrl) throw new Error('Encrypted media upload did not return a file URL.');
+      const timestamp = Date.now();
+      const message = {
+        id: `msg_${timestamp}_${userId}`,
+        name: username,
+        userId,
+        text: '',
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp,
+        channel: userChannel
+      };
+      if (voiceDuration !== null) {
+        message.voiceMessage = { url: storageUrl, duration: voiceDuration, deviceSent: true };
+        message.voiceEncryptionIv = encrypted.iv;
+        message.voiceMimeType = file.type || 'audio/webm';
+      } else if (file.type.startsWith('image/') || isImageFile(file.name)) {
+        message.mediaType = 'image';
+        message.mediaUrl = storageUrl;
+        message.mediaEncryptionIv = encrypted.iv;
+        message.mediaMimeType = file.type || 'image/jpeg';
+      } else if (file.type.startsWith('video/') || isVideoFile(file.name)) {
+        message.mediaType = 'video';
+        message.mediaUrl = storageUrl;
+        message.mediaEncryptionIv = encrypted.iv;
+        message.mediaMimeType = file.type || 'video/mp4';
+      } else if (file.type.startsWith('audio/') || isAudioFile(file.name)) {
+        message.mediaType = 'audio';
+        message.mediaUrl = storageUrl;
+        message.mediaEncryptionIv = encrypted.iv;
+        message.mediaMimeType = file.type || 'audio/mpeg';
+      } else {
+        message.text = `Shared a file: ${file.name}`;
+        message.fileData = {
+          name: file.name,
+          size: file.size,
+          url: storageUrl,
+          type: file.type || 'application/octet-stream',
+          encryptionIv: encrypted.iv,
+          storage: 'cloudinary-encrypted',
+          resourceType: 'raw'
+        };
+      }
+      await persistPrivateMessage(message);
+      showNotification(voiceDuration === null ? 'Private attachment sent.' : 'Private voice message sent.');
+      return;
+    }
     const isRaw = /\.(pdf|docx?|xlsx?|pptx?|txt|csv|zip|rar|7z)$/i.test(file.name);
     const timestamp = Date.now();
     const safeFileName = file.name.replace(/[\\/#?%*:|"<>]/g, '_').replace(/\s+/g, '_');
@@ -13037,7 +13459,7 @@ async function populateRecentChatsList() {
         await shareChatFile(file);
       } catch (error) {
         console.error('Error sharing file:', error);
-        showNotification('Failed to upload file.', true);
+        showNotification(error.message || 'Failed to upload file.', true);
       }
     };
     input.click();
@@ -13055,6 +13477,14 @@ async function populateRecentChatsList() {
 
     sessionStorage.removeItem(getChatCacheSessionKey());
     chatCacheKey = null;
+    if (isPrivateChannel) {
+      sessionStorage.removeItem(`${privateSessionPrefix}token`);
+      sessionStorage.removeItem(`${privateSessionPrefix}key`);
+      if (privatePollTimer) clearInterval(privatePollTimer);
+      if (privateReconcileTimer) clearInterval(privateReconcileTimer);
+      privateBlobUrls.forEach(url => URL.revokeObjectURL(url));
+      privateBlobUrls.clear();
+    }
 
     // Clear session when going back to login
     localStorage.removeItem('chat_username');
@@ -13266,9 +13696,16 @@ window.addEventListener("DOMContentLoaded", async () => {
     }
 
     if (/^p-\d{3}$/.test(userChannel)) {
-      markPageReload();
-      window.location.replace(`private-channel.html?channel=${encodeURIComponent(userChannel)}`);
-      return;
+      const privatePrefix = `private_channel_${userChannel}_`;
+      const hasUnlockedPrivateSession = Boolean(
+        sessionStorage.getItem(`${privatePrefix}token`) &&
+        sessionStorage.getItem(`${privatePrefix}key`)
+      );
+      if (!hasUnlockedPrivateSession) {
+        markPageReload();
+        window.location.replace(`private-channel.html?channel=${encodeURIComponent(userChannel)}`);
+        return;
+      }
     }
     
     if (!await showAppLoader()) return;

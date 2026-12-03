@@ -564,16 +564,72 @@ function registerPrivateChannelRoutes(app, config) {
     }
 
     try {
-      const messageRef = getPrivateMessagesRef(body.channelId).push();
-      await messageRef.set({
+      const messageRef = getPrivateMessagesRef(body.channelId).child(body.messageId);
+      const result = await messageRef.transaction(current => current ? undefined : {
         iv: body.iv,
         ciphertext: body.ciphertext,
         createdAt: firebaseTimestamp || Date.now()
       });
+      if (!result.committed) return res.status(409).json({ error: 'A message with this id already exists.' });
       return res.status(201).json({ ok: true });
     } catch (error) {
       console.error('Unable to save private channel message:', error.message);
       return res.status(500).json({ error: 'Unable to send the private message.' });
+    }
+  });
+
+  app.put('/private-channels/messages/:messageId', async (req, res) => {
+    if (!requireConfig(res)) return;
+    const channelId = String(req.body?.channelId || '');
+    const messageId = String(req.params.messageId || '');
+    if (!requireRoomToken(req, res, channelId)) return;
+    if (!/^[A-Za-z0-9_-]{1,120}$/.test(messageId) ||
+      !isBase64Url(req.body?.iv, 16, 32) ||
+      !isBase64Url(req.body?.ciphertext, 1, 90000)) {
+      return res.status(400).json({ error: 'Invalid encrypted message.' });
+    }
+    try {
+      const messageRef = getPrivateMessagesRef(channelId).child(messageId);
+      const existing = await messageRef.once('value');
+      if (!existing.exists()) return res.status(404).json({ error: 'Private message not found.' });
+      await messageRef.update({ iv: req.body.iv, ciphertext: req.body.ciphertext });
+      return res.json({ ok: true });
+    } catch (error) {
+      console.error('Unable to edit private channel message:', error.message);
+      return res.status(500).json({ error: 'Unable to update the private message.' });
+    }
+  });
+
+  app.delete('/private-channels/messages/:messageId', async (req, res) => {
+    if (!requireConfig(res)) return;
+    const channelId = String(req.query.channelId || '');
+    const messageId = String(req.params.messageId || '');
+    if (!requireRoomToken(req, res, channelId)) return;
+    if (!/^[A-Za-z0-9_-]{1,120}$/.test(messageId)) {
+      return res.status(400).json({ error: 'Invalid private message id.' });
+    }
+    try {
+      const messageRef = getPrivateMessagesRef(channelId).child(messageId);
+      const existing = await messageRef.once('value');
+      if (!existing.exists()) return res.status(404).json({ error: 'Private message not found.' });
+      await messageRef.remove();
+      return res.json({ ok: true });
+    } catch (error) {
+      console.error('Unable to delete private channel message:', error.message);
+      return res.status(500).json({ error: 'Unable to delete the private message.' });
+    }
+  });
+
+  app.delete('/private-channels/messages', async (req, res) => {
+    if (!requireConfig(res)) return;
+    const channelId = String(req.query.channelId || '');
+    if (!requireRoomToken(req, res, channelId)) return;
+    try {
+      await getPrivateMessagesRef(channelId).remove();
+      return res.json({ ok: true });
+    } catch (error) {
+      console.error('Unable to clear private channel messages:', error.message);
+      return res.status(500).json({ error: 'Unable to clear private channel messages.' });
     }
   });
 }

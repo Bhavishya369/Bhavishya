@@ -252,6 +252,12 @@
     return true;
   }
 
+  function returnToMessenger() {
+    // Prevent the setup page's pagehide handler from clearing a valid unlock.
+    showPanel('enterPanel');
+    window.location.replace('login.html?private-channel=1');
+  }
+
   async function openRoom(token, wrappedRoomKey, passwordKey) {
     const unlockedKey = await unwrapKey(wrappedRoomKey, passwordKey);
     saveRoomSession(token, unlockedKey);
@@ -266,8 +272,8 @@
       console.error('Unable to save private channel recovery key:', error.message);
       escrowWarning = 'This channel opened, but email password recovery could not be enabled.';
     }
-    await startChat();
-    if (escrowWarning) showStatus(escrowWarning, 'error');
+    if (escrowWarning) sessionStorage.setItem('private_channel_escrow_warning', escrowWarning);
+    returnToMessenger();
   }
 
   function renderMessage(message) {
@@ -404,7 +410,14 @@
       const input = byId(button.dataset.togglePassword);
       const showing = input.type === 'password';
       input.type = showing ? 'text' : 'password';
-      button.setAttribute('aria-label', `${showing ? 'Hide' : 'Show'} ${input.id === 'setupPassword' ? 'channel password' : 'password confirmation'}`);
+      const passwordLabel = input.id === 'roomPassword' || input.id === 'setupPassword'
+        ? 'channel password'
+        : input.id === 'newRoomPassword'
+          ? 'new channel password'
+          : input.id === 'newRoomPasswordConfirm'
+            ? 'new password confirmation'
+            : 'password confirmation';
+      button.setAttribute('aria-label', `${showing ? 'Hide' : 'Show'} ${passwordLabel}`);
       button.title = `${showing ? 'Hide' : 'Show'} password`;
       button.innerHTML = showing
         ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>'
@@ -523,7 +536,7 @@
 
   async function startAfterSetup(token, key) {
     saveRoomSession(token, key);
-    await startChat();
+    returnToMessenger();
   }
 
   byId('forgotPasswordButton').addEventListener('click', () => showPanel('forgotPanel'));
@@ -741,7 +754,7 @@
         return;
       }
       if (restoreRoomSession()) {
-        startChat().catch(error => showStatus(error.message, 'error'));
+        returnToMessenger();
       } else {
         showPanel('enterPanel');
       }

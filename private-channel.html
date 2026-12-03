@@ -9,7 +9,7 @@
   <script>
     window.PUSH_SERVER_URL = window.PUSH_SERVER_URL || 'https://secret-messenger-push.onrender.com';
   </script>
-  <script src="private-channel.js?v=15" defer></script>
+  <script src="private-channel.js?v=16" defer></script>
 </head>
 <body>
   <main class="shell">
@@ -30,7 +30,12 @@
         <p>Enter the channel password to unlock its encrypted messages.</p>
         <form id="enterForm" class="form-stack">
           <label for="roomPassword">Channel password</label>
-          <input id="roomPassword" type="password" autocomplete="current-password" required>
+          <div class="password-input-wrap">
+            <input id="roomPassword" type="password" autocomplete="current-password" required>
+            <button class="password-visibility-button" type="button" data-toggle-password="roomPassword" aria-label="Show channel password" title="Show password">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a15.7 15.7 0 0 1-3.1 3.8M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7a10 10 0 0 0 4-.8"/></svg>
+            </button>
+          </div>
           <button class="primary-button" type="submit">Unlock channel</button>
         </form>
         <button id="forgotPasswordButton" class="link-button" type="button">Forgot password?</button>
@@ -115,9 +120,19 @@
         <p>Your email is verified. Choose a new password to restore access to this channel’s messages.</p>
         <form id="resetForm" class="form-stack">
           <label for="newRoomPassword">New channel password</label>
-          <input id="newRoomPassword" type="password" autocomplete="new-password" minlength="8" required>
+          <div class="password-input-wrap">
+            <input id="newRoomPassword" type="password" autocomplete="new-password" minlength="8" required>
+            <button class="password-visibility-button" type="button" data-toggle-password="newRoomPassword" aria-label="Show new channel password" title="Show password">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a15.7 15.7 0 0 1-3.1 3.8M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7a10 10 0 0 0 4-.8"/></svg>
+            </button>
+          </div>
           <label for="newRoomPasswordConfirm">Confirm new password</label>
-          <input id="newRoomPasswordConfirm" type="password" autocomplete="new-password" minlength="8" required>
+          <div class="password-input-wrap">
+            <input id="newRoomPasswordConfirm" type="password" autocomplete="new-password" minlength="8" required>
+            <button class="password-visibility-button" type="button" data-toggle-password="newRoomPasswordConfirm" aria-label="Show new password confirmation" title="Show password">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a15.7 15.7 0 0 1-3.1 3.8M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7a10 10 0 0 0 4-.8"/></svg>
+            </button>
+          </div>
           <button class="primary-button" type="submit">Reset password</button>
         </form>
       </div>
