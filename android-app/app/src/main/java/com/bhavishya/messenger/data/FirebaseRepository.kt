@@ -20,13 +20,19 @@ import com.bhavishya.messenger.data.model.VoiceMessageData
 import com.google.firebase.database.ChildEventListener
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.DatabaseReference
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.MutableData
 import com.google.firebase.database.Query
 import com.google.firebase.database.ServerValue
 import com.google.firebase.database.Transaction
 import com.google.firebase.database.ValueEventListener
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -51,13 +57,19 @@ class FirebaseRepository {
     private var statusListener: ValueEventListener? = null
     private var connectedListener: ValueEventListener? = null
     private var offsetListener: ValueEventListener? = null
+    private var settingsRef: DatabaseReference? = null
     private var settingsListener: ValueEventListener? = null
+    private var devicesRef: DatabaseReference? = null
     private var devicesListener: ValueEventListener? = null
     private var crazyUsersListener: ValueEventListener? = null
+    private val profileImageListeners = mutableMapOf<String, Pair<DatabaseReference, ValueEventListener>>()
 
     @Volatile
     var serverTimeOffsetMs: Long = 0L
         private set
+
+    @Volatile
+    var lastLocalSettingsWriteAt: Long = 0L
 
     fun approxServerNow(): Long = System.currentTimeMillis() + serverTimeOffsetMs
 
@@ -86,12 +98,18 @@ class FirebaseRepository {
         var passwordValid = false
         if (!isAdminLogin) {
             val safeKey = StringNormalizer.getFirebaseSafeUserKey(input.username)
-            val credSnap = runCatching { db.getReference("users/$safeKey/loginCredential").get().await() }.getOrNull()
-            val salt = credSnap?.child("salt")?.value?.toString()
-            val passwordHash = credSnap?.child("passwordHash")?.value?.toString()
-            if (!salt.isNullOrBlank() && !passwordHash.isNullOrBlank()) {
+            try {
+                val credSnap = db.getReference("users/$safeKey/loginCredential").get().await()
+                val salt = credSnap.child("salt").value?.toString()
+                val passwordHash = credSnap.child("passwordHash").value?.toString()
+                if (!salt.isNullOrBlank() && !passwordHash.isNullOrBlank()) {
+                    configured = true
+                    passwordValid = CryptoManager.hashUserPassword(input.password, salt) == passwordHash
+                }
+            } catch (_: Exception) {
+                // Fail closed on read error, matching login.js:2041
                 configured = true
-                passwordValid = CryptoManager.hashUserPassword(input.password, salt) == passwordHash
+                passwordValid = false
             }
         }
 
@@ -193,27 +211,56 @@ class FirebaseRepository {
             }
         }
 
+        val inlineReactionsRaw = map["reactions"] as? Map<*, *>
+        val inlineReactions = buildMap<String, List<String>> {
+            inlineReactionsRaw?.forEach { (emojiKey, usersVal) ->
+                val emoji = emojiKey?.toString()
+                val users = (usersVal as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
+                if (!emoji.isNullOrBlank() && users.isNotEmpty()) {
+                    put(emoji, users)
+                }
+            }
+        }
+
+        val rawMediaUrl = map["mediaUrl"]?.toString()?.takeIf { it.isNotBlank() }
+        val rawMediaMime = map["mediaMimeType"]?.toString()?.takeIf { it.isNotBlank() }
+        val rawMediaType = map["mediaType"]?.toString()?.takeIf { it.isNotBlank() }
+        val resolvedMediaType = rawMediaType ?: rawMediaUrl?.let { url ->
+            val lower = url.lowercase(Locale.ROOT)
+            when {
+                rawMediaMime?.startsWith("video/") == true || Regex("\\.(mp4|webm|mov|mkv|avi)(\\?|$)").containsMatchIn(lower) -> "video"
+                rawMediaMime?.startsWith("audio/") == true || Regex("\\.(mp3|wav|ogg|m4a|aac)(\\?|$)").containsMatchIn(lower) -> "audio"
+                rawMediaMime?.startsWith("image/") == true || lower.startsWith("data:image/") || Regex("\\.(jpg|jpeg|png|gif|webp|bmp|svg)(\\?|$)").containsMatchIn(lower) -> "image"
+                else -> null
+            }
+        }
+        val rawTime = map["time"]?.toString().orEmpty().ifBlank {
+            if (timestamp > 0L) SimpleDateFormat("hh:mm a", Locale.US).format(Date(timestamp)) else ""
+        }
+
         return ChatMessage(
             key = key,
             id = map["id"]?.toString() ?: key,
             name = map["name"]?.toString() ?: "Unknown",
             userId = map["userId"]?.toString().orEmpty(),
             text = map["text"]?.toString().orEmpty(),
-            time = map["time"]?.toString().orEmpty(),
+            time = rawTime,
             timestamp = timestamp,
             edited = map["edited"] as? Boolean ?: false,
             channel = (map["channel"]?.toString() ?: "general").ifBlank { "general" },
             replyTo = replyTo,
             linkPreview = linkPreview,
             voiceMessage = voiceMessage,
-            mediaType = map["mediaType"]?.toString(),
-            mediaUrl = map["mediaUrl"]?.toString(),
+            mediaType = resolvedMediaType,
+            mediaUrl = rawMediaUrl,
+            mediaMimeType = rawMediaMime,
             storage = map["storage"]?.toString(),
             storagePath = map["storagePath"]?.toString(),
             publicId = map["publicId"]?.toString(),
             resourceType = map["resourceType"]?.toString(),
             fileData = fileData,
-            seenBy = seenMap
+            seenBy = seenMap,
+            reactions = inlineReactions
         )
     }
 
@@ -223,15 +270,40 @@ class FirebaseRepository {
     }
 
     suspend fun loadInitialChatMessages(isAdmin: Boolean, userChannel: String): List<ChatMessage> {
+        val collected = mutableListOf<ChatMessage>()
         val snap = db.getReference("chat")
             .orderByChild("timestamp")
-            .limitToLast(200)
+            .limitToLast(250)
             .get()
             .await()
-        return snap.children
-            .mapNotNull { parseSnapshotToMessage(it) }
-            .filter { messageMatchesChannel(it, isAdmin, userChannel) }
-            .sortedBy { it.timestamp }
+        var batch = withContext(Dispatchers.Default) {
+            snap.children.mapNotNull { parseSnapshotToMessage(it) }
+        }
+        collected.addAll(batch.filter { messageMatchesChannel(it, isAdmin, userChannel) })
+
+        var passes = 0
+        while (collected.size < 40 && batch.size >= 250 && passes < 4) {
+            passes++
+            val minTs = batch.minOfOrNull { it.timestamp } ?: break
+            val olderSnap = db.getReference("chat")
+                .orderByChild("timestamp")
+                .endAt((minTs - 1).toDouble())
+                .limitToLast(250)
+                .get()
+                .await()
+            val nextBatch = withContext(Dispatchers.Default) {
+                olderSnap.children.mapNotNull { parseSnapshotToMessage(it) }
+            }
+            if (nextBatch.isEmpty()) break
+            val nextMin = nextBatch.minOfOrNull { it.timestamp } ?: break
+            collected.addAll(nextBatch.filter { messageMatchesChannel(it, isAdmin, userChannel) })
+            batch = nextBatch
+            if (nextMin >= minTs) break
+        }
+
+        return withContext(Dispatchers.Default) {
+            collected.distinctBy { it.key }.sortedBy { it.timestamp }
+        }
     }
 
     suspend fun loadOlderChatHistory(
@@ -252,7 +324,9 @@ class FirebaseRepository {
                 .limitToLast(400)
                 .get()
                 .await()
-            val batch = snap.children.mapNotNull { parseSnapshotToMessage(it) }
+            val batch = withContext(Dispatchers.Default) {
+                snap.children.mapNotNull { parseSnapshotToMessage(it) }
+            }
             if (batch.isEmpty()) {
                 onProgress(100)
                 break
@@ -267,7 +341,9 @@ class FirebaseRepository {
             cursorTs = minTs
         }
         onProgress(100)
-        return collected.sortedBy { it.timestamp }
+        return withContext(Dispatchers.Default) {
+            collected.sortedBy { it.timestamp }
+        }
     }
 
     fun attachRealtimeChatListener(
@@ -365,8 +441,9 @@ class FirebaseRepository {
     }
 
     suspend fun editMessage(key: String, newText: String) {
+        val formattedTime = SimpleDateFormat("hh:mm a", Locale.US).format(Date())
         db.getReference("chat/$key").updateChildren(
-            mapOf("text" to newText, "edited" to true)
+            mapOf("text" to newText, "edited" to true, "time" to formattedTime)
         ).await()
     }
 
@@ -695,12 +772,14 @@ class FirebaseRepository {
                     db.getReference("status").updateChildren(staleKeys)
                 }
 
+                val adminMap = grouped.values.associateBy { it.username }
                 val crazyList = crazyMap.map { (uname, ids) ->
                     CrazyOnlineUserItem(
                         username = uname,
                         userKey = StringNormalizer.getCrazyModeUserKey(uname),
                         deviceCount = ids.size,
-                        active = false
+                        active = false,
+                        isAdmin = adminMap[uname]?.isAdmin == true
                     )
                 }
                 onStatusSnapshot(grouped.values.toList(), rawList, crazyList)
@@ -716,33 +795,63 @@ class FirebaseRepository {
         val normTarget = StringNormalizer.normalizeName(targetUsername)
         val statusSnap = db.getReference("status").get().await()
         val updates = hashMapOf<String, Any?>()
+        val targetUserIds = HashSet<String>()
         statusSnap.children.forEach { child ->
             val uname = child.child("username").value?.toString().orEmpty()
             if (StringNormalizer.normalizeName(uname) == normTarget || uname == targetUsername) {
                 child.key?.let { updates["status/$it"] = null }
+                child.child("userId").value?.toString()?.takeIf { it.isNotBlank() }?.let { targetUserIds.add(it) }
+            }
+        }
+        val chatSnap = db.getReference("chat").get().await()
+        chatSnap.children.forEach { child ->
+            val name = child.child("name").value?.toString().orEmpty()
+            val uid = child.child("userId").value?.toString().orEmpty()
+            if (StringNormalizer.normalizeName(name) == normTarget || name == targetUsername || (uid.isNotBlank() && targetUserIds.contains(uid))) {
+                val key = child.key ?: return@forEach
+                updates["chat/$key"] = null
+                updates["reactions/$key"] = null
             }
         }
         if (updates.isNotEmpty()) db.reference.updateChildren(updates).await()
-        deleteAllMessagesFromUser(targetUsername)
+    }
+
+    suspend fun discoverChannelsFromRecentChat(): List<String> {
+        val snap = runCatching {
+            db.getReference("chat").orderByChild("timestamp").limitToLast(200).get().await()
+        }.getOrNull() ?: return listOf("general", "admin")
+        val set = LinkedHashSet<String>()
+        set.add("general")
+        set.add("admin")
+        snap.children.forEach { child ->
+            val ch = child.child("channel").value?.toString()?.trim()
+            if (!ch.isNullOrBlank()) set.add(ch)
+        }
+        return set.toList()
     }
 
     // ---- User Settings, Profiles, Devices & Users List ----
 
     private fun parseBetterUi(raw: Map<*, *>?): BetterUiConfig {
         if (raw == null) return BetterUiConfig()
-        return BetterUiConfig(
+        val rawCfg = BetterUiConfig(
             enabled = raw["enabled"] as? Boolean ?: false,
             transparency = ((raw["transparency"] as? Number)?.toInt() ?: 4).coerceIn(0, 100),
             magnification = ((raw["magnification"] as? Number)?.toInt() ?: 0).coerceIn(0, 100),
             blur = ((raw["blur"] as? Number)?.toInt() ?: 20).coerceIn(0, 60),
             tintIntensity = ((raw["tintIntensity"] as? Number)?.toInt() ?: 18).coerceIn(0, 100),
             border = raw["border"] as? Boolean ?: true,
-            shadowStyle = raw["shadowStyle"]?.toString() ?: "soft",
+            shadowStyle = raw["shadowStyle"]?.toString() ?: "none",
             shadowIntensity = ((raw["shadowIntensity"] as? Number)?.toInt() ?: 100).coerceIn(0, 100),
-            shadowColor = raw["shadowColor"]?.toString() ?: "white",
-            tintColor = raw["tintColor"]?.toString() ?: "light",
-            dynamicTint = raw["dynamicTint"] as? Boolean ?: true,
-            interfaceTintMode = raw["interfaceTintMode"]?.toString() ?: "auto"
+            shadowColor = if (raw["shadowColor"]?.toString() == "black") "black" else "white",
+            tintColor = raw["tintColor"]?.toString() ?: "white",
+            dynamicTint = raw["dynamicTint"] as? Boolean ?: false,
+            interfaceTintMode = raw["interfaceTintMode"]?.toString() ?: "match"
+        )
+        return rawCfg.copy(
+            shadowStyle = rawCfg.normalizedShadowStyle(),
+            tintColor = rawCfg.normalizedTintColor(),
+            interfaceTintMode = rawCfg.normalizedInterfaceTintMode()
         )
     }
 
@@ -771,20 +880,26 @@ class FirebaseRepository {
     fun observeUserSettings(username: String, onUpdate: (UserSettingsData) -> Unit) {
         val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
         val ref = db.getReference("users/$safeKey/settings")
-        settingsListener?.let { ref.removeEventListener(it) }
+        settingsListener?.let { settingsRef?.removeEventListener(it) }
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
+                if (System.currentTimeMillis() - lastLocalSettingsWriteAt <= 2000L) return
                 if (snapshot.exists()) onUpdate(parseUserSettings(snapshot))
             }
 
             override fun onCancelled(error: DatabaseError) {}
         }
         ref.addValueEventListener(listener)
+        settingsRef = ref
         settingsListener = listener
     }
 
     suspend fun saveUserSettings(username: String, settings: UserSettingsData) {
+        lastLocalSettingsWriteAt = System.currentTimeMillis()
         val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
+        val normShadow = settings.betterUi.normalizedShadowStyle()
+        val normTint = settings.betterUi.normalizedTintColor()
+        val normInterfaceTint = settings.betterUi.normalizedInterfaceTintMode()
         val payload = mapOf(
             "profileImage" to settings.profileImage,
             "chatBackground" to settings.chatBackground,
@@ -798,12 +913,13 @@ class FirebaseRepository {
                 "blur" to settings.betterUi.blur,
                 "tintIntensity" to settings.betterUi.tintIntensity,
                 "border" to settings.betterUi.border,
-                "shadowStyle" to settings.betterUi.shadowStyle,
+                "shadowStyle" to normShadow,
                 "shadowIntensity" to settings.betterUi.shadowIntensity,
                 "shadowColor" to settings.betterUi.shadowColor,
-                "tintColor" to settings.betterUi.tintColor,
+                "tintColor" to normTint,
                 "dynamicTint" to settings.betterUi.dynamicTint,
-                "interfaceTintMode" to settings.betterUi.interfaceTintMode
+                "interfaceTintMode" to normInterfaceTint,
+                "tintMode" to settings.theme
             ),
             "theme" to settings.theme,
             "loadingThemeDynamic" to settings.loadingThemeDynamic,
@@ -816,7 +932,7 @@ class FirebaseRepository {
     fun observeDeviceNotifications(username: String, onUpdate: (List<DeviceNotificationEntry>) -> Unit) {
         val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
         val ref = db.getReference("users/$safeKey/devices")
-        devicesListener?.let { ref.removeEventListener(it) }
+        devicesListener?.let { devicesRef?.removeEventListener(it) }
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 val out = snapshot.children.mapNotNull { child ->
@@ -837,6 +953,7 @@ class FirebaseRepository {
             override fun onCancelled(error: DatabaseError) {}
         }
         ref.addValueEventListener(listener)
+        devicesRef = ref
         devicesListener = listener
     }
 
@@ -886,15 +1003,44 @@ class FirebaseRepository {
         }.sortedByDescending { it.lastUpdated }
     }
 
-    suspend fun fetchProfileImageMap(usernames: List<String>): Map<String, String> {
-        val result = HashMap<String, String>()
-        usernames.distinct().forEach { name ->
-            val safeKey = StringNormalizer.getFirebaseSafeUserKey(name)
-            val snap = runCatching { db.getReference("users/$safeKey/settings/profileImage").get().await() }.getOrNull()
-            val url = snap?.value?.toString()?.takeIf { it.isNotBlank() }
-            if (url != null) result[name] = url
+    suspend fun fetchProfileImageMap(usernames: List<String>): Map<String, String> = coroutineScope {
+        val pairs = usernames.distinct().map { name ->
+            async {
+                val safeKey = StringNormalizer.getFirebaseSafeUserKey(name)
+                val snap = runCatching { db.getReference("users/$safeKey/settings/profileImage").get().await() }.getOrNull()
+                val url = snap?.value?.toString()?.takeIf { it.isNotBlank() }
+                if (url != null) name to url else null
+            }
+        }.awaitAll()
+        buildMap {
+            pairs.forEach { pair ->
+                if (pair != null) put(pair.first, pair.second)
+            }
         }
-        return result
+    }
+
+    fun observeProfileImage(
+        username: String,
+        onUpdate: (String?) -> Unit,
+        onError: (Exception) -> Unit
+    ) {
+        val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
+        if (profileImageListeners.containsKey(safeKey)) return
+
+        val ref = db.getReference("users/$safeKey/settings/profileImage")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                onUpdate(snapshot.value?.toString()?.takeIf { it.isNotBlank() })
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                ref.removeEventListener(this)
+                profileImageListeners.remove(safeKey)
+                onError(error.toException())
+            }
+        }
+        profileImageListeners[safeKey] = ref to listener
+        ref.addValueEventListener(listener)
     }
 
     // ---- Activity Register ----
@@ -1034,16 +1180,22 @@ class FirebaseRepository {
         statusListener?.let { db.getReference("status").removeEventListener(it) }
         connectedListener?.let { db.getReference(".info/connected").removeEventListener(it) }
         offsetListener?.let { db.getReference(".info/serverTimeOffset").removeEventListener(it) }
-        settingsListener?.let { db.reference.removeEventListener(it) }
-        devicesListener?.let { db.reference.removeEventListener(it) }
+        settingsListener?.let { settingsRef?.removeEventListener(it) }
+        devicesListener?.let { devicesRef?.removeEventListener(it) }
         crazyUsersListener?.let { db.getReference("crazyMode/users").removeEventListener(it) }
         reactionsListener = null
         typingListener = null
         statusListener = null
         connectedListener = null
         offsetListener = null
+        settingsRef = null
         settingsListener = null
+        devicesRef = null
         devicesListener = null
         crazyUsersListener = null
+        profileImageListeners.values.forEach { (ref, listener) ->
+            ref.removeEventListener(listener)
+        }
+        profileImageListeners.clear()
     }
 }

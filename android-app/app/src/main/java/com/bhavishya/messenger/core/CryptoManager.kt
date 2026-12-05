@@ -49,6 +49,20 @@ object CryptoManager {
         return bytesToHex(digest)
     }
 
+    fun sha256Hex(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return bytesToHex(digest)
+    }
+
+    fun exportChatCacheKey(key: SecretKey): String = toBase64Standard(key.encoded)
+
+    fun importChatCacheKey(encoded: String): SecretKey? {
+        return runCatching {
+            val bytes = fromBase64Standard(encoded)
+            if (bytes.size != 32) null else SecretKeySpec(bytes, "AES")
+        }.getOrNull()
+    }
+
     // ---- Base64 / Base64URL helpers ----
 
     fun toBase64Url(bytes: ByteArray): String {

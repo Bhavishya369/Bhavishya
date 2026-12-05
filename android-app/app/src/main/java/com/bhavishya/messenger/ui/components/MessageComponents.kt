@@ -2,20 +2,24 @@ package com.bhavishya.messenger.ui.components
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,51 +27,59 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.ClickableText
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AddReaction
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Backspace
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,21 +87,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -97,16 +110,18 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import com.bhavishya.messenger.core.MorseCodeEngine
-import com.bhavishya.messenger.data.EmojiCategoryMeta
 import com.bhavishya.messenger.data.EmojiRepository
 import com.bhavishya.messenger.data.NetworkRepository
 import com.bhavishya.messenger.data.model.ChatMessage
 import com.bhavishya.messenger.data.model.EmojiEntry
+import com.bhavishya.messenger.data.model.FileAttachmentData
 import com.bhavishya.messenger.data.model.GiphyItem
+import com.bhavishya.messenger.data.model.LinkPreviewData
 import com.bhavishya.messenger.ui.theme.LatoFontFamily
+import com.bhavishya.messenger.ui.theme.LocalBetterUi
 import com.bhavishya.messenger.ui.theme.LocalMessengerColors
-import com.bhavishya.messenger.ui.theme.NightcoreFontFamily
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -114,38 +129,34 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.sin
+
+private val EmeraldProgress = Color(0xFF34D399)
 
 fun formatDateSeparator(timestampMs: Long): String {
-    val msgCal = Calendar.getInstance().apply { timeInMillis = timestampMs }
-    val todayCal = Calendar.getInstance()
-    val yestCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
-
-    fun sameDay(a: Calendar, b: Calendar): Boolean =
-        a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
-
+    if (timestampMs <= 0L) return "Today"
+    val cal = Calendar.getInstance()
+    val todayYear = cal.get(Calendar.YEAR)
+    val todayDay = cal.get(Calendar.DAY_OF_YEAR)
+    cal.timeInMillis = timestampMs
+    val y = cal.get(Calendar.YEAR)
+    val d = cal.get(Calendar.DAY_OF_YEAR)
     return when {
-        sameDay(msgCal, todayCal) -> "Today"
-        sameDay(msgCal, yestCal) -> "Yesterday"
-        else -> {
-            val diffDays = ((todayCal.timeInMillis - msgCal.timeInMillis) / (1000L * 60 * 60 * 24)).toInt()
-            when {
-                diffDays in 0..6 -> SimpleDateFormat("EEEE", Locale.US).format(Date(timestampMs))
-                msgCal.get(Calendar.YEAR) == todayCal.get(Calendar.YEAR) ->
-                    SimpleDateFormat("MMMM d", Locale.US).format(Date(timestampMs))
-                else -> SimpleDateFormat("MMMM d, yyyy", Locale.US).format(Date(timestampMs))
-            }
-        }
+        y == todayYear && d == todayDay -> "Today"
+        y == todayYear && d == todayDay - 1 -> "Yesterday"
+        else -> SimpleDateFormat("MMMM d, yyyy", Locale.US).format(Date(timestampMs))
     }
 }
 
 fun formatFileSize(bytes: Long): String {
     if (bytes <= 0L) return "0 B"
-    val kb = bytes / 1024.0
-    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
-    val mb = kb / 1024.0
-    if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
-    return String.format(Locale.US, "%.2f GB", mb / 1024.0)
+    val units = arrayOf("B", "KB", "MB", "GB")
+    var value = bytes.toDouble()
+    var idx = 0
+    while (value >= 1024.0 && idx < units.lastIndex) {
+        value /= 1024.0
+        idx++
+    }
+    return if (idx == 0) "${value.roundToInt()} B" else String.format(Locale.US, "%.1f %s", value, units[idx])
 }
 
 @Composable
@@ -157,59 +168,121 @@ fun DateSeparatorPill(label: String) {
             .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            color = colors.textSecondary,
-            fontFamily = LatoFontFamily,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
+        Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(colors.secondaryBg.copy(alpha = 0.85f))
-                .border(1.dp, colors.border.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                .padding(horizontal = 12.dp, vertical = 4.dp)
-        )
+                .betterUiGlass(
+                    shape = RoundedCornerShape(16.dp),
+                    fallbackColor = colors.dateSeparatorBg,
+                    fallbackBorderColor = null,
+                    role = BetterUiSurfaceRole.SOFT
+                )
+                .padding(horizontal = 14.dp, vertical = 5.dp)
+        ) {
+            Text(
+                text = label,
+                color = colors.textPrimary,
+                fontFamily = LatoFontFamily,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
     }
 }
 
 @Composable
 fun WelcomeSystemCard(text: String) {
     val colors = LocalMessengerColors.current
-    Box(
+    val betterUi = LocalBetterUi.current
+    val fontScale = (1f + (betterUi.magnification.coerceIn(0, 100) / 200f)).coerceIn(1f, 1.5f)
+    val todayLabel = remember { formatDateSeparator(System.currentTimeMillis()) }
+    val timeLabel = remember { SimpleDateFormat("h:mm a", Locale.US).format(Date()) }
+    val systemShape = RoundedCornerShape(topStart = 0.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 18.dp)
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        contentAlignment = Alignment.Center
+            .padding(top = 4.dp, bottom = 6.dp)
     ) {
-        Text(
-            text = text,
-            color = colors.textSecondary,
-            fontFamily = LatoFontFamily,
-            fontSize = 12.sp,
+        DateSeparatorPill(label = todayLabel)
+        Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.secondaryBg.copy(alpha = 0.78f))
-                .border(1.dp, colors.border.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                .padding(horizontal = 14.dp, vertical = 8.dp)
-        )
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.Start,
+            verticalAlignment = Alignment.Top
+        ) {
+            UserAvatarView(username = "System", profileUrl = null, size = 40.dp)
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 360.dp)
+                    .betterUiGlass(
+                        shape = systemShape,
+                        fallbackColor = colors.messageBg,
+                        role = BetterUiSurfaceRole.MESSAGE_RECEIVED
+                    )
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = "System",
+                    color = colors.accent,
+                    fontFamily = LatoFontFamily,
+                    fontSize = (13f * fontScale).sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = text,
+                    color = colors.textPrimary,
+                    fontFamily = LatoFontFamily,
+                    fontSize = (15f * fontScale).sp,
+                    lineHeight = (20f * fontScale).sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.align(Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = timeLabel,
+                        color = colors.textSecondary,
+                        fontFamily = LatoFontFamily,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
     }
 }
 
 @Composable
 fun UserAvatarView(
     username: String,
-    profileImageUrl: String?,
-    sizeDp: Int,
+    profileUrl: String?,
+    size: Dp = 40.dp,
+    modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
     val colors = LocalMessengerColors.current
-    val initial = username.trim().firstOrNull()?.uppercase() ?: "U"
+    val context = LocalContext.current
+    val initial = username.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    val gradientBrush = remember(colors.accent) {
+        Brush.linearGradient(
+            colors = listOf(colors.accent, Color(0xFFA855F7)),
+            start = Offset.Zero,
+            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+        )
+    }
+    var imageFailed by remember(profileUrl) { mutableStateOf(false) }
+
+    val baseMod = modifier
+        .size(size)
+        .clip(CircleShape)
+        .background(gradientBrush, CircleShape)
+        .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+
     Box(
-        modifier = Modifier
-            .size(sizeDp.dp)
-            .clip(CircleShape)
-            .background(colors.accent)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        modifier = baseMod,
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -217,30 +290,39 @@ fun UserAvatarView(
             color = Color.White,
             fontFamily = LatoFontFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = (sizeDp * 0.44f).sp
+            fontSize = (size.value * 0.42f).sp
         )
-        if (!profileImageUrl.isNullOrBlank()) {
+        if (!profileUrl.isNullOrBlank() && !imageFailed) {
+            val req = remember(profileUrl, context) {
+                ImageRequest.Builder(context)
+                    .data(profileUrl)
+                    .size(200, 200)
+                    .build()
+            }
             AsyncImage(
-                model = profileImageUrl,
-                contentDescription = "$username avatar",
+                model = req,
+                contentDescription = username,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                onError = { imageFailed = true },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
             )
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubbleItem(
     message: ChatMessage,
     isOwn: Boolean,
     isFirstInGroup: Boolean,
-    isLastInGroup: Boolean,
+    @Suppress("UNUSED_PARAMETER") isLastInGroup: Boolean,
     showChannelBadge: Boolean,
     isAdminViewer: Boolean,
-    currentUsername: String,
-    currentUserId: String,
+    @Suppress("UNUSED_PARAMETER") currentUsername: String,
+    @Suppress("UNUSED_PARAMETER") currentUserId: String,
     senderProfileUrl: String?,
     reactionsMap: Map<String, List<String>>,
     ghostReaction: String?,
@@ -257,69 +339,84 @@ fun MessageBubbleItem(
     onOpenSeenBy: () -> Unit,
     onEditMessage: () -> Unit,
     onDeleteMessage: () -> Unit,
-    onTapReactionChip: (emoji: String) -> Unit
+    onTapReactionChip: (emoji: String) -> Unit,
+    onOpenProfile: (username: String) -> Unit = {},
+    onOpenReactionPicker: () -> Unit = { onLongPressMessage() },
+    modifier: Modifier = Modifier
 ) {
     val colors = LocalMessengerColors.current
+    val betterUi = LocalBetterUi.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val compact = LocalConfiguration.current.screenWidthDp < 480
+    val fontScale = (1f + (betterUi.magnification.coerceIn(0, 100) / 200f)).coerceIn(1f, 1.5f)
 
     var swipeOffsetX by remember { mutableFloatStateOf(0f) }
     var swipeTriggered by remember { mutableStateOf(false) }
 
-    val highlightColor by animateColorAsState(
-        targetValue = if (highlighted) colors.accent.copy(alpha = 0.35f) else Color.Transparent,
-        animationSpec = tween(400),
+    val highlightOverlayColor by animateColorAsState(
+        targetValue = if (highlighted) colors.accent.copy(alpha = 0.24f) else Color.Transparent,
+        animationSpec = tween(260),
         label = "msgHighlight"
     )
+    val activeShift by animateDpAsState(
+        targetValue = if (actionsExpanded) (if (isOwn) (-6).dp else 6.dp) else 0.dp,
+        animationSpec = tween(160),
+        label = "msgActiveShift"
+    )
 
-    val bubbleShape = if (isOwn) {
-        RoundedCornerShape(
-            topStart = 18.dp,
-            topEnd = if (isFirstInGroup) 4.dp else 18.dp,
-            bottomStart = 18.dp,
-            bottomEnd = 18.dp
-        )
-    } else {
-        RoundedCornerShape(
-            topStart = if (isFirstInGroup) 4.dp else 18.dp,
-            topEnd = 18.dp,
-            bottomStart = 18.dp,
-            bottomEnd = 18.dp
-        )
+    val bubbleShape = when {
+        isOwn -> RoundedCornerShape(18.dp)
+        isFirstInGroup -> RoundedCornerShape(topStart = 0.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 18.dp)
+        else -> RoundedCornerShape(18.dp)
     }
 
-    val bubbleBg = when {
-        message.isGhost -> Color(0xFF1A1024).copy(alpha = 0.88f)
-        isOwn -> colors.ownMessageBg
-        else -> colors.messageBg
+    val textColor = if (isOwn) Color.White else colors.textPrimary
+    val secondaryColor = if (isOwn) Color.White.copy(alpha = 0.78f) else colors.textSecondary
+    val isGhost = message.isGhost
+
+    val combinedReactions = remember(reactionsMap, ghostReaction) {
+        if (ghostReaction.isNullOrBlank()) {
+            reactionsMap
+        } else {
+            val map = reactionsMap.toMutableMap()
+            val cur = map[ghostReaction].orEmpty()
+            if ("Bug" !in cur && "Toroshia" !in cur) {
+                map[ghostReaction] = cur + "Toroshia"
+            }
+            map
+        }
     }
-    val bubbleTextColor = if (isOwn && !colors.isDark) Color.White else colors.textPrimary
-    val bubbleSecondaryTextColor = if (isOwn && !colors.isDark) Color.White.copy(alpha = 0.82f) else colors.textSecondary
+
+    val canEdit = !isGhost && (isOwn || isAdminViewer) && message.text.isNotBlank()
+    val canDelete = !isGhost && (isOwn || isAdminViewer)
+    val canSeenBy = !isGhost && isOwn
+    val downloadInfo: Pair<String, String>? = when {
+        !message.mediaUrl.isNullOrBlank() -> {
+            val ext = if (message.mediaType == "video") "mp4" else if (message.mediaType == "audio") "m4a" else "jpg"
+            message.mediaUrl to "media_${message.timestamp}.$ext"
+        }
+        message.fileData != null && message.fileData.url.isNotBlank() -> {
+            message.fileData.url to message.fileData.name.ifBlank { "file_${message.timestamp}" }
+        }
+        else -> null
+    }
+    val copyPayload = message.text.ifBlank { message.linkPreview?.url.orEmpty() }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .background(highlightColor, RoundedCornerShape(12.dp))
+            .background(highlightOverlayColor, RoundedCornerShape(12.dp))
             .padding(
-                top = if (isFirstInGroup) 6.dp else 2.dp,
-                bottom = if (isLastInGroup) 4.dp else 1.dp,
-                start = 10.dp,
-                end = 10.dp
+                horizontal = if (compact) 4.dp else 8.dp,
+                vertical = if (isFirstInGroup) 4.dp else 2.dp
             )
-            .offset { IntOffset(swipeOffsetX.roundToInt(), 0) }
-            .pointerInput(message.key) {
+            .offset { IntOffset((swipeOffsetX * 0.45f).roundToInt(), 0) }
+            .pointerInput(message.key, isGhost) {
+                if (isGhost) return@pointerInput
                 detectHorizontalDragGestures(
-                    onHorizontalDrag = { _, dragAmount ->
-                        if (dragAmount > 0 || swipeOffsetX > 0f) {
-                            swipeOffsetX = (swipeOffsetX + dragAmount).coerceIn(0f, 110f)
-                            if (swipeOffsetX > 80f && !swipeTriggered) {
-                                swipeTriggered = true
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            }
-                        }
-                    },
                     onDragEnd = {
-                        if (swipeTriggered && !message.isGhost) {
+                        if (swipeTriggered) {
                             onSwipeReply()
                         }
                         swipeOffsetX = 0f
@@ -329,400 +426,382 @@ fun MessageBubbleItem(
                         swipeOffsetX = 0f
                         swipeTriggered = false
                     }
-                )
+                ) { _, dragAmount ->
+                    val maxPx = 72.dp.toPx()
+                    val next = (swipeOffsetX + dragAmount).let {
+                        if (isOwn) it.coerceIn(-maxPx, 0f) else it.coerceIn(0f, maxPx)
+                    }
+                    swipeOffsetX = next
+                    if (!swipeTriggered && abs(next) > 48.dp.toPx()) {
+                        swipeTriggered = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                }
             },
         horizontalAlignment = if (isOwn) Alignment.End else Alignment.Start
     ) {
         Row(
-            verticalAlignment = Alignment.Top,
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset(x = activeShift),
             horizontalArrangement = if (isOwn) Arrangement.End else Arrangement.Start,
-            modifier = Modifier.fillMaxWidth()
+            verticalAlignment = Alignment.Top
         ) {
             if (!isOwn) {
                 if (isFirstInGroup) {
-                    UserAvatarView(username = message.name, profileImageUrl = senderProfileUrl, sizeDp = 30)
+                    UserAvatarView(
+                        username = message.name,
+                        profileUrl = senderProfileUrl,
+                        size = 40.dp,
+                        onClick = { onOpenProfile(message.name) }
+                    )
                 } else {
-                    Spacer(Modifier.width(30.dp))
+                    Spacer(modifier = Modifier.width(40.dp))
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(8.dp))
             }
 
             Column(
                 horizontalAlignment = if (isOwn) Alignment.End else Alignment.Start,
-                modifier = Modifier.widthIn(max = 295.dp)
+                modifier = Modifier.widthIn(max = if (compact) 304.dp else 440.dp)
             ) {
-                Column(
+                Box(
                     modifier = Modifier
                         .betterUiGlass(
                             shape = bubbleShape,
-                            fallbackColor = bubbleBg,
-                            fallbackBorderColor = if (message.isGhost) Color(0xFFFF4D8D).copy(alpha = 0.6f) else null
+                            fallbackColor = if (isOwn) colors.ownMessageBg else colors.messageBg,
+                            role = if (isOwn) BetterUiSurfaceRole.MESSAGE_SENT else BetterUiSurfaceRole.MESSAGE_RECEIVED
                         )
                         .combinedClickable(
-                            onClick = { if (!message.isGhost) onTapMessage() },
+                            onClick = { if (!isGhost) onTapMessage() },
                             onLongClick = {
-                                if (!message.isGhost) {
+                                if (!isGhost) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onLongPressMessage()
                                 }
                             }
                         )
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    // Sender Header (only first in group for received messages, or ghost)
-                    if ((!isOwn && isFirstInGroup) || message.isGhost) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // 1. Sender header
+                        if ((!isOwn && isFirstInGroup) || showChannelBadge) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (!isOwn && isFirstInGroup) {
+                                    Text(
+                                        text = message.name,
+                                        color = colors.accent,
+                                        fontFamily = LatoFontFamily,
+                                        fontSize = (13f * fontScale).sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable { onOpenProfile(message.name) }
+                                    )
+                                }
+                                if (showChannelBadge && message.channel.isNotBlank()) {
+                                    Text(
+                                        text = "#${message.channel}",
+                                        color = secondaryColor,
+                                        fontFamily = LatoFontFamily,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier
+                                            .background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // 2. Reply quote
+                        message.replyTo?.let { reply ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(colors.replyBg, RoundedCornerShape(8.dp))
+                                    .clickable { onJumpToMessageId(reply.id) }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(28.dp)
+                                        .background(colors.accent, RoundedCornerShape(2.dp))
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = reply.sender.ifBlank { "Message" },
+                                        color = if (isOwn) Color.White else colors.accent,
+                                        fontFamily = LatoFontFamily,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = reply.text.ifBlank { "Attachment" },
+                                        color = secondaryColor,
+                                        fontFamily = LatoFontFamily,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        // 3. Message text with #4D7C3AED search match highlight
+                        if (message.text.isNotBlank()) {
+                            val highlightedAnnotated = remember(message.text, searchQuery) {
+                                buildHighlightedText(message.text, searchQuery)
+                            }
+                            Text(
+                                text = highlightedAnnotated,
+                                color = textColor,
+                                fontFamily = LatoFontFamily,
+                                fontSize = (15f * fontScale).sp,
+                                lineHeight = (20f * fontScale).sp
+                            )
+                        }
+
+                        // 4. Link Preview (max 300dp, edge-to-edge 150dp image, Title -> Description -> Accent Domain)
+                        message.linkPreview?.let { preview ->
+                            MessageLinkPreviewCard(
+                                preview = preview,
+                                textColor = textColor,
+                                secondaryColor = secondaryColor,
+                                accentColor = if (isOwn) Color(0xFFD8B4FE) else colors.accent,
+                                onOpenUrl = { url ->
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    }
+                                }
+                            )
+                        }
+
+                        // 5. Voice Message (25dp pill, 36dp accent circle, 40 bars, #34D399 seekable bar)
+                        message.voiceMessage?.let { voice ->
+                            VoiceMessageBubblePlayer(
+                                url = voice.url,
+                                durationSec = voice.duration,
+                                accentColor = colors.accent,
+                                textColor = textColor,
+                                secondaryColor = secondaryColor
+                            )
+                        }
+
+                        // 6. File Attachment Card
+                        message.fileData?.let { file ->
+                            FileAttachmentBubbleCard(
+                                file = file,
+                                accentColor = colors.accent,
+                                textColor = textColor,
+                                secondaryColor = secondaryColor,
+                                onOpenMedia = { isVideo -> onOpenMedia(file.url, isVideo, file.name) },
+                                onDownload = { onDownloadMedia(file.url, file.name) }
+                            )
+                        }
+
+                        // 7. Media Image / Video / Audio
+                        if (!message.mediaUrl.isNullOrBlank()) {
+                            val mUrl = message.mediaUrl
+                            when (message.mediaType) {
+                                "audio" -> {
+                                    VoiceMessageBubblePlayer(
+                                        url = mUrl,
+                                        durationSec = 0.0,
+                                        accentColor = colors.accent,
+                                        textColor = textColor,
+                                        secondaryColor = secondaryColor
+                                    )
+                                }
+                                "video" -> {
+                                    val thumbUrl = remember(mUrl) {
+                                        NetworkRepository.getCloudinaryThumbUrl(mUrl, isVideo = true)
+                                    }
+                                    val playableUrl = remember(mUrl) {
+                                        NetworkRepository.getPlayableCloudinaryVideoUrl(mUrl)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .widthIn(min = 180.dp, max = 250.dp)
+                                            .heightIn(min = 120.dp, max = 250.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFF0E131D))
+                                            .clickable {
+                                                onOpenMedia(playableUrl, true, "video_${message.timestamp}.mp4")
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (!thumbUrl.isNullOrBlank()) {
+                                            val req = remember(thumbUrl, context) {
+                                                ImageRequest.Builder(context)
+                                                    .data(thumbUrl)
+                                                    .size(640, 640)
+                                                    .build()
+                                            }
+                                            AsyncImage(
+                                                model = req,
+                                                contentDescription = "Video thumbnail",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .widthIn(max = 250.dp)
+                                                    .heightIn(min = 120.dp, max = 250.dp)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .background(Color.Black.copy(alpha = 0.62f), CircleShape)
+                                                .border(1.5.dp, Color.White.copy(alpha = 0.8f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.PlayArrow,
+                                                contentDescription = "Play video",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(28.dp)
+                                            )
+                                        }
+                                        if (thumbUrl.isNullOrBlank()) {
+                                            Text(
+                                                text = "Video",
+                                                color = Color.White.copy(alpha = 0.78f),
+                                                fontSize = 11.sp,
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(8.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    val req = remember(mUrl, context) {
+                                        ImageRequest.Builder(context)
+                                            .data(mUrl)
+                                            .size(720, 720)
+                                            .build()
+                                    }
+                                    AsyncImage(
+                                        model = req,
+                                        contentDescription = "Image",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .widthIn(min = 80.dp, max = 250.dp)
+                                            .heightIn(min = 70.dp, max = 300.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                onOpenMedia(mUrl, false, "image_${message.timestamp}.jpg")
+                                            }
+                                    )
+                                }
+                            }
+                        }
+
+                        // 8. Metadata row: time + subtle 4dp-rounded "edited" pill after time (no inline eye)
                         Row(
+                            modifier = Modifier.align(Alignment.End),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
-                                text = message.name,
-                                color = if (message.isGhost) Color(0xFFFF4D8D) else colors.accent,
-                                fontFamily = if (message.isGhost) NightcoreFontFamily else LatoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = if (message.isGhost) 15.sp else 12.sp
+                                text = message.time,
+                                color = secondaryColor,
+                                fontFamily = LatoFontFamily,
+                                fontSize = 11.sp
                             )
-                            if (showChannelBadge && message.channel != "general") {
+                            if (message.edited) {
                                 Text(
-                                    text = "CH-${message.channel}",
-                                    color = Color.White,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    text = "edited",
+                                    color = secondaryColor,
+                                    fontFamily = LatoFontFamily,
+                                    fontSize = 10.sp,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(colors.accent.copy(alpha = 0.85f))
+                                        .background(
+                                            color = if (isOwn) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(4.dp)
+                                        )
                                         .padding(horizontal = 5.dp, vertical = 1.dp)
                                 )
                             }
                         }
                     }
 
-                    // Reply Quote Block
-                    if (message.replyTo != null && message.replyTo.id.isNotBlank()) {
+                    // Overlaid top-right .message__actions floating pill (zero height shift)
+                    if (actionsExpanded && !isGhost) {
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.Black.copy(alpha = if (colors.isDark || isOwn) 0.24f else 0.06f))
-                                .clickable { onJumpToMessageId(message.replyTo.id) }
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .align(Alignment.TopEnd)
+                                .offset(x = 8.dp, y = (-6).dp)
+                                .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(20.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
+                                .padding(horizontal = 4.dp, vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(3.dp)
-                                    .height(30.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isOwn && !colors.isDark) Color.White else colors.accent)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = message.replyTo.sender,
-                                    color = if (isOwn && !colors.isDark) Color.White else colors.accent,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = LatoFontFamily
-                                )
-                                Text(
-                                    text = message.replyTo.text,
-                                    color = bubbleSecondaryTextColor,
-                                    fontSize = 12.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontFamily = LatoFontFamily
-                                )
+                            MessageActionCircle(Icons.Default.AddReaction, "React") { onOpenReactionPicker() }
+                            if (copyPayload.isNotBlank()) {
+                                MessageActionCircle(Icons.Default.ContentCopy, "Copy") { onCopyText(copyPayload) }
                             }
-                        }
-                    }
-
-                    // Voice Message Bubble
-                    if (message.voiceMessage != null && message.voiceMessage.url.isNotBlank()) {
-                        VoiceMessageBubblePlayer(
-                            url = message.voiceMessage.url,
-                            durationSec = message.voiceMessage.duration,
-                            accentColor = if (isOwn && !colors.isDark) Color.White else colors.accent,
-                            textColor = bubbleTextColor,
-                            secondaryColor = bubbleSecondaryTextColor
-                        )
-                    }
-
-                    // Image / Video / Audio Media
-                    val mediaUrl = message.mediaUrl
-                    val mediaType = message.mediaType
-                    if (!mediaUrl.isNullOrBlank() && !mediaType.isNullOrBlank()) {
-                        when (mediaType) {
-                            "image" -> {
-                                AsyncImage(
-                                    model = mediaUrl,
-                                    contentDescription = "Shared image",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(210.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onOpenMedia(mediaUrl, false, "image") }
-                                )
-                            }
-                            "video" -> {
-                                val thumb = if (mediaUrl.startsWith("http")) {
-                                    NetworkRepository.getCloudinaryThumbUrl(mediaUrl, true)
-                                } else mediaUrl
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(200.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color.Black)
-                                        .clickable { onOpenMedia(mediaUrl, true, "video") },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    AsyncImage(
-                                        model = thumb,
-                                        contentDescription = "Video thumbnail",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.6f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Default.PlayArrow, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(30.dp))
-                                    }
+                            MessageActionCircle(Icons.AutoMirrored.Filled.Reply, "Reply") { onSwipeReply() }
+                            if (downloadInfo != null) {
+                                MessageActionCircle(Icons.Default.Download, "Download") {
+                                    onDownloadMedia(downloadInfo.first, downloadInfo.second)
                                 }
                             }
-                            "audio" -> {
-                                VoiceMessageBubblePlayer(
-                                    url = mediaUrl,
-                                    durationSec = 0.0,
-                                    accentColor = if (isOwn && !colors.isDark) Color.White else colors.accent,
-                                    textColor = bubbleTextColor,
-                                    secondaryColor = bubbleSecondaryTextColor
-                                )
+                            if (canSeenBy) {
+                                MessageActionCircle(Icons.Default.Visibility, "Seen by") { onOpenSeenBy() }
                             }
-                        }
-                    }
-
-                    // File Attachment Card
-                    if (message.fileData != null && message.fileData.url.isNotBlank()) {
-                        val f = message.fileData
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.Black.copy(alpha = if (colors.isDark || isOwn) 0.2f else 0.07f))
-                                .clickable { onDownloadMedia(f.url, f.name.ifBlank { "attachment" }) }
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Description,
-                                contentDescription = null,
-                                tint = if (isOwn && !colors.isDark) Color.White else colors.accent,
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = f.name,
-                                    color = bubbleTextColor,
-                                    fontFamily = LatoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = formatFileSize(f.size),
-                                    color = bubbleSecondaryTextColor,
-                                    fontFamily = LatoFontFamily,
-                                    fontSize = 11.sp
-                                )
+                            if (canEdit) {
+                                MessageActionCircle(Icons.Default.Edit, "Edit") { onEditMessage() }
                             }
-                            Icon(
-                                imageVector = Icons.Default.Download,
-                                contentDescription = "Download file",
-                                tint = bubbleTextColor,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    // Link Preview Card
-                    if (message.linkPreview != null && message.linkPreview.url.isNotBlank()) {
-                        val lp = message.linkPreview
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.Black.copy(alpha = if (colors.isDark || isOwn) 0.22f else 0.06f))
-                                .border(1.dp, colors.border.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                                .clickable {
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(lp.url)))
-                                    }
-                                }
-                                .padding(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (lp.image.isNotBlank()) {
-                                AsyncImage(
-                                    model = lp.image,
-                                    contentDescription = lp.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(110.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                )
-                            }
-                            if (lp.siteName.isNotBlank()) {
-                                Text(lp.siteName.uppercase(), color = bubbleSecondaryTextColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                            if (lp.title.isNotBlank()) {
-                                Text(lp.title, color = bubbleTextColor, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (lp.description.isNotBlank()) {
-                                Text(lp.description, color = bubbleSecondaryTextColor, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-
-                    // Auto-linked Message Text with Search Term Highlighting
-                    if (message.text.isNotBlank()) {
-                        LinkedMessageText(
-                            text = message.text,
-                            textColor = bubbleTextColor,
-                            linkColor = if (isOwn && !colors.isDark) Color(0xFFD6E9FF) else Color(0xFF60A5FA),
-                            searchQuery = searchQuery,
-                            onUrlClick = { url ->
-                                val normalized = if (url.startsWith("http", ignoreCase = true)) url else "https://$url"
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
-                                }
-                            }
-                        )
-                    }
-
-                    // Time + Edited + Seen indicator footer
-                    Row(
-                        modifier = Modifier.align(Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (message.edited) {
-                            Text(
-                                text = "edited",
-                                color = bubbleSecondaryTextColor,
-                                fontSize = 10.sp,
-                                fontStyle = FontStyle.Italic
-                            )
-                        }
-                        Text(
-                            text = message.time,
-                            color = bubbleSecondaryTextColor,
-                            fontSize = 10.sp,
-                            fontFamily = LatoFontFamily
-                        )
-                        if (isOwn && message.seenBy.isNotEmpty() && !message.isGhost) {
-                            val seenOthersCount = message.seenBy.values.count { it.name != currentUsername }
-                            if (seenOthersCount > 0) {
-                                Icon(
-                                    imageVector = Icons.Default.Visibility,
-                                    contentDescription = "Seen",
-                                    tint = if (isOwn && !colors.isDark) Color.White else Color(0xFF60A5FA),
-                                    modifier = Modifier
-                                        .size(13.dp)
-                                        .clickable(onClick = onOpenSeenBy)
-                                )
+                            if (canDelete) {
+                                MessageActionCircle(Icons.Default.Delete, "Delete") { onDeleteMessage() }
                             }
                         }
                     }
                 }
 
-                // Reaction Badges Row + Ghost Reaction
-                val effectiveReactions = remember(reactionsMap, ghostReaction) {
-                    val m = reactionsMap.toMutableMap()
-                    if (!ghostReaction.isNullOrBlank() && !m.containsKey(ghostReaction)) {
-                        m[ghostReaction] = listOf("Toroshia:ghost")
-                    }
-                    m
-                }
-                if (effectiveReactions.isNotEmpty()) {
-                    val selfIdentity = "$currentUsername:$currentUserId"
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(top = 4.dp)
-                    ) {
-                        effectiveReactions.forEach { (emoji, users) ->
-                            val isMine = users.contains(selfIdentity) || users.any { it.startsWith("$currentUsername:") }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (isMine) colors.accent.copy(alpha = 0.28f) else colors.secondaryBg.copy(alpha = 0.9f))
-                                    .border(
-                                        1.dp,
-                                        if (isMine) colors.accent else colors.border,
-                                        RoundedCornerShape(999.dp)
-                                    )
-                                    .clickable { onTapReactionChip(emoji) }
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Text(emoji, fontSize = 13.sp)
-                                Text(
-                                    text = users.size.toString(),
-                                    color = colors.textPrimary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Tap Floating Action Pill (React, Copy, Reply, Download, Seen by, Edit, Delete)
-                AnimatedVisibility(visible = actionsExpanded && !message.isGhost) {
+                // Overlapping bottom reaction badges (hides count when size == 1)
+                if (combinedReactions.isNotEmpty()) {
                     Row(
                         modifier = Modifier
-                            .padding(top = 5.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(colors.secondaryBg.copy(alpha = 0.96f))
-                            .border(1.dp, colors.border, RoundedCornerShape(999.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            .offset(y = (-6).dp)
+                            .padding(horizontal = 8.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ActionPillIcon(Icons.Default.AddReaction, "React", onClick = onLongPressMessage)
-                        if (message.text.isNotBlank()) {
-                            ActionPillIcon(Icons.Default.ContentCopy, "Copy") { onCopyText(message.text) }
-                        }
-                        ActionPillIcon(Icons.AutoMirrored.Filled.Reply, "Reply", onClick = onSwipeReply)
-
-                        val dlUrl = message.mediaUrl ?: message.fileData?.url ?: message.voiceMessage?.url
-                        val dlName = message.fileData?.name ?: when (message.mediaType) {
-                            "image" -> "image_${message.timestamp}.jpg"
-                            "video" -> "video_${message.timestamp}.mp4"
-                            "audio" -> "audio_${message.timestamp}.m4a"
-                            else -> "voice_${message.timestamp}.m4a"
-                        }
-                        if (!dlUrl.isNullOrBlank()) {
-                            ActionPillIcon(Icons.Default.Download, "Download") { onDownloadMedia(dlUrl, dlName) }
-                        }
-
-                        if (isOwn) {
-                            ActionPillIcon(Icons.Default.Visibility, "Seen by", onClick = onOpenSeenBy)
-                        }
-                        if ((isOwn || isAdminViewer) && message.text.isNotBlank()) {
-                            ActionPillIcon(Icons.Default.Edit, "Edit", onClick = onEditMessage)
-                        }
-                        if (isOwn || isAdminViewer) {
-                            ActionPillIcon(Icons.Default.Delete, "Delete", tint = colors.danger, onClick = onDeleteMessage)
+                        combinedReactions.entries.forEach { (emoji, users) ->
+                            if (users.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .betterUiGlass(
+                                            shape = RoundedCornerShape(12.dp),
+                                            fallbackColor = colors.secondaryBg.copy(alpha = 0.96f),
+                                            fallbackBorderColor = colors.border,
+                                            role = BetterUiSurfaceRole.SOFT
+                                        )
+                                        .clickable { onTapReactionChip(emoji) }
+                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(text = emoji, fontSize = 12.sp)
+                                    if (users.size > 1) {
+                                        Text(
+                                            text = users.size.toString(),
+                                            color = colors.textPrimary,
+                                            fontFamily = LatoFontFamily,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -732,77 +811,262 @@ fun MessageBubbleItem(
 }
 
 @Composable
-private fun ActionPillIcon(
-    icon: ImageVector,
-    label: String,
-    tint: Color? = null,
+private fun MessageActionCircle(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
     onClick: () -> Unit
 ) {
-    val colors = LocalMessengerColors.current
-    IconButton(onClick = onClick, modifier = Modifier.size(32.dp)) {
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.14f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
         Icon(
             imageVector = icon,
-            contentDescription = label,
-            tint = tint ?: colors.textPrimary,
-            modifier = Modifier.size(17.dp)
+            contentDescription = description,
+            tint = Color.White,
+            modifier = Modifier.size(15.dp)
         )
     }
 }
 
-@Suppress("DEPRECATION")
 @Composable
-private fun LinkedMessageText(
-    text: String,
+private fun MessageLinkPreviewCard(
+    preview: LinkPreviewData,
     textColor: Color,
-    linkColor: Color,
-    searchQuery: String,
-    onUrlClick: (String) -> Unit
+    secondaryColor: Color,
+    accentColor: Color,
+    onOpenUrl: (String) -> Unit
 ) {
-    val urlPattern = remember {
-        Regex("""((https?://|www\.)[^\s<>"']+)""", RegexOption.IGNORE_CASE)
-    }
-    val annotated = remember(text, searchQuery, textColor, linkColor) {
-        buildAnnotatedString {
-            append(text)
-            urlPattern.findAll(text).forEach { match ->
-                addStyle(
-                    style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
-                    start = match.range.first,
-                    end = match.range.last + 1
-                )
-                addStringAnnotation(
-                    tag = "URL",
-                    annotation = match.value,
-                    start = match.range.first,
-                    end = match.range.last + 1
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier
+            .widthIn(max = 300.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Black.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+            .clickable { onOpenUrl(preview.url) }
+    ) {
+        if (preview.image.isNotBlank()) {
+            val req = remember(preview.image, context) {
+                ImageRequest.Builder(context)
+                    .data(preview.image)
+                    .size(640, 360)
+                    .build()
+            }
+            AsyncImage(
+                model = req,
+                contentDescription = preview.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(150.dp)
+            )
+        }
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (preview.title.isNotBlank()) {
+                Text(
+                    text = preview.title,
+                    color = textColor,
+                    fontFamily = LatoFontFamily,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            if (searchQuery.isNotBlank()) {
-                var idx = text.indexOf(searchQuery, ignoreCase = true)
-                while (idx >= 0) {
-                    addStyle(
-                        style = SpanStyle(background = Color(0xFFFACC15), color = Color.Black),
-                        start = idx,
-                        end = idx + searchQuery.length
+            if (preview.description.isNotBlank()) {
+                Text(
+                    text = preview.description,
+                    color = secondaryColor,
+                    fontFamily = LatoFontFamily,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            val domain = preview.siteName.ifBlank {
+                runCatching { Uri.parse(preview.url).host.orEmpty() }.getOrDefault("")
+            }
+            if (domain.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Link,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(12.dp)
                     )
-                    idx = text.indexOf(searchQuery, idx + searchQuery.length, ignoreCase = true)
+                    Text(
+                        text = domain,
+                        color = accentColor,
+                        fontFamily = LatoFontFamily,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
     }
-    ClickableText(
-        text = annotated,
-        style = TextStyle(
-            color = textColor,
-            fontFamily = LatoFontFamily,
-            fontSize = 14.5.sp,
-            lineHeight = 20.sp
-        ),
-        onClick = { offset ->
-            annotated.getStringAnnotations(tag = "URL", start = offset, end = offset)
-                .firstOrNull()?.let { onUrlClick(it.item) }
+}
+
+@Composable
+private fun FileAttachmentBubbleCard(
+    file: FileAttachmentData,
+    accentColor: Color,
+    textColor: Color,
+    secondaryColor: Color,
+    onOpenMedia: (isVideo: Boolean) -> Unit,
+    onDownload: () -> Unit
+) {
+    val isImage = file.type.startsWith("image/", ignoreCase = true) ||
+        file.name.matches(Regex(""".*\.(jpg|jpeg|png|gif|webp|bmp)$""", RegexOption.IGNORE_CASE))
+    val isVideo = file.type.startsWith("video/", ignoreCase = true) ||
+        file.name.matches(Regex(""".*\.(mp4|webm|ogg|mov|avi|mkv|flv)$""", RegexOption.IGNORE_CASE))
+    val isAudio = file.type.startsWith("audio/", ignoreCase = true) ||
+        file.name.matches(Regex(""".*\.(mp3|wav|ogg|m4a|aac|flac)$""", RegexOption.IGNORE_CASE))
+
+    val icon = when {
+        isImage -> Icons.Default.Image
+        isVideo -> Icons.Default.VideoFile
+        isAudio -> Icons.Default.AudioFile
+        file.name.endsWith(".pdf", true) -> Icons.Default.PictureAsPdf
+        file.name.matches(Regex(""".*\.(zip|rar|7z|tar|gz)$""", RegexOption.IGNORE_CASE)) -> Icons.Default.FolderZip
+        file.name.matches(Regex(""".*\.(kt|java|js|ts|py|html|css|json|xml)$""", RegexOption.IGNORE_CASE)) -> Icons.Default.Code
+        file.name.matches(Regex(""".*\.(doc|docx|txt|md|csv)$""", RegexOption.IGNORE_CASE)) -> Icons.Default.Description
+        else -> Icons.AutoMirrored.Filled.InsertDriveFile
+    }
+
+    Row(
+        modifier = Modifier
+            .widthIn(min = 210.dp, max = 285.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+            .clickable {
+                when {
+                    isImage -> onOpenMedia(false)
+                    isVideo -> onOpenMedia(true)
+                    isAudio -> onOpenMedia(false)
+                    else -> onDownload()
+                }
+            }
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .background(accentColor, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(22.dp)
+            )
         }
-    )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = file.name.ifBlank { "Attachment" },
+                color = textColor,
+                fontFamily = LatoFontFamily,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = formatFileSize(file.size),
+                color = secondaryColor,
+                fontFamily = LatoFontFamily,
+                fontSize = 11.sp
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(accentColor, CircleShape)
+                .clickable(onClick = onDownload),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Download,
+                contentDescription = "Download",
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+private object SharedVoiceAudioHost {
+    private var activePlayer: ExoPlayer? = null
+    private var activeId: String? = null
+    private var onDeactivatePrevious: (() -> Unit)? = null
+
+    fun acquire(
+        context: android.content.Context,
+        id: String,
+        url: String,
+        onDurationKnown: (Long) -> Unit,
+        onEnded: () -> Unit,
+        onExternalStop: () -> Unit
+    ): ExoPlayer {
+        if (activeId == id && activePlayer != null) {
+            return activePlayer!!
+        }
+        releaseCurrent()
+        val created = ExoPlayer.Builder(context.applicationContext).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.parse(url)))
+            prepare()
+            addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY && duration > 0L) {
+                        onDurationKnown(duration)
+                    }
+                    if (playbackState == Player.STATE_ENDED) {
+                        seekTo(0L)
+                        pause()
+                        onEnded()
+                    }
+                }
+            })
+        }
+        activePlayer = created
+        activeId = id
+        onDeactivatePrevious = onExternalStop
+        return created
+    }
+
+    fun isCurrent(id: String): Boolean = activeId == id
+
+    fun getCurrent(): ExoPlayer? = activePlayer
+
+    fun releaseIfOwner(id: String) {
+        if (activeId == id) {
+            releaseCurrent()
+        }
+    }
+
+    private fun releaseCurrent() {
+        onDeactivatePrevious?.invoke()
+        onDeactivatePrevious = null
+        activePlayer?.release()
+        activePlayer = null
+        activeId = null
+    }
 }
 
 @Composable
@@ -814,113 +1078,213 @@ private fun VoiceMessageBubblePlayer(
     secondaryColor: Color
 ) {
     val context = LocalContext.current
+    val instanceId = remember(url) { "$url#${System.nanoTime()}" }
     var isPlaying by remember { mutableStateOf(false) }
     var totalDurationMs by remember(url, durationSec) {
         mutableLongStateOf((durationSec * 1000).roundToInt().toLong().coerceAtLeast(0L))
     }
-    var currentPosMs by remember(url) { mutableLongStateOf(0L) }
-    var player by remember { mutableStateOf<ExoPlayer?>(null) }
+    var positionMs by remember(url) { mutableLongStateOf(0L) }
 
-    DisposableEffect(url) {
-        onDispose {
-            player?.release()
-            player = null
+    val bars = remember(url) {
+        val seed = url.hashCode()
+        FloatArray(40) { idx ->
+            val v = abs(((seed * (idx + 7)) xor (idx * 31)) % 100) / 100f
+            0.25f + v * 0.72f
         }
     }
 
-    LaunchedEffect(isPlaying) {
+    DisposableEffect(instanceId) {
+        onDispose {
+            SharedVoiceAudioHost.releaseIfOwner(instanceId)
+        }
+    }
+
+    LaunchedEffect(isPlaying, instanceId) {
         while (isPlaying) {
-            val p = player
+            val p = if (SharedVoiceAudioHost.isCurrent(instanceId)) SharedVoiceAudioHost.getCurrent() else null
             if (p != null) {
-                currentPosMs = p.currentPosition
+                positionMs = p.currentPosition.coerceAtLeast(0L)
                 if (p.duration > 0L) totalDurationMs = p.duration
+            } else {
+                isPlaying = false
             }
-            delay(100L)
+            delay(80L)
         }
     }
 
     fun togglePlay() {
-        val existing = player
-        if (existing == null) {
-            val created = ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(Uri.parse(url)))
-                prepare()
-                addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_READY && duration > 0L) {
-                            totalDurationMs = duration
-                        }
-                        if (playbackState == Player.STATE_ENDED) {
-                            isPlaying = false
-                            seekTo(0)
-                            currentPosMs = 0L
-                        }
-                    }
-
-                    override fun onIsPlayingChanged(playing: Boolean) {
-                        isPlaying = playing
-                    }
-                })
-                playWhenReady = true
+        val p = SharedVoiceAudioHost.acquire(
+            context = context,
+            id = instanceId,
+            url = url,
+            onDurationKnown = { totalDurationMs = it },
+            onEnded = {
+                isPlaying = false
+                positionMs = 0L
+            },
+            onExternalStop = {
+                isPlaying = false
             }
-            player = created
+        )
+        if (isPlaying) {
+            p.pause()
+            isPlaying = false
         } else {
-            if (isPlaying) existing.pause() else existing.play()
+            p.play()
+            isPlaying = true
+        }
+    }
+
+    fun seekToFraction(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        val targetMs = (totalDurationMs * clamped).roundToInt().toLong().coerceAtLeast(0L)
+        positionMs = targetMs
+        if (SharedVoiceAudioHost.isCurrent(instanceId)) {
+            SharedVoiceAudioHost.getCurrent()?.seekTo(targetMs)
         }
     }
 
     fun fmt(ms: Long): String {
         val sec = (ms / 1000L).coerceAtLeast(0L)
-        return "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}"
+        return "%d:%02d".format(sec / 60L, sec % 60L)
     }
 
-    val frac = if (totalDurationMs > 0L) (currentPosMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val progress = if (totalDurationMs > 0L) (positionMs.toFloat() / totalDurationMs).coerceIn(0f, 1f) else 0f
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.widthIn(min = 205.dp, max = 250.dp)
+    Column(
+        modifier = Modifier
+            .widthIn(min = 210.dp, max = 270.dp)
+            .background(Color.Black.copy(alpha = 0.16f), RoundedCornerShape(25.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(accentColor.copy(alpha = 0.22f))
-                .clickable { togglePlay() },
-            contentAlignment = Alignment.Center
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = "Play voice message",
-                tint = textColor,
-                modifier = Modifier.size(22.dp)
-            )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            // 40-bar voice waveform visualization matching login.js
-            Canvas(modifier = Modifier.fillMaxWidth().height(24.dp)) {
-                val bars = 32
-                val barW = size.width / (bars * 1.55f)
-                val gap = barW * 0.55f
-                val activeCount = (frac * bars).roundToInt()
-                for (i in 0 until bars) {
-                    val hFrac = (0.3f + 0.65f * abs(sin(i * 0.72f + 0.4f))).coerceIn(0.25f, 1f)
-                    val bh = size.height * hFrac
-                    val x = i * (barW + gap)
-                    val y = (size.height - bh) * 0.5f
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(accentColor, CircleShape)
+                    .clickable { togglePlay() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            // 40-bar waveform
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(24.dp)
+                    .pointerInput(totalDurationMs) {
+                        detectTapGestures { offset ->
+                            if (size.width > 0) {
+                                seekToFraction(offset.x / size.width.toFloat())
+                            }
+                        }
+                    }
+            ) {
+                val barCount = bars.size
+                val slot = size.width / barCount
+                val barW = (slot * 0.56f).coerceAtLeast(1.5f)
+                for (i in 0 until barCount) {
+                    val frac = (i + 0.5f) / barCount
+                    val bh = size.height * bars[i]
+                    val top = (size.height - bh) * 0.5f
                     drawRoundRect(
-                        color = if (i <= activeCount && isPlaying || i < activeCount) accentColor else secondaryColor.copy(alpha = 0.42f),
-                        topLeft = Offset(x, y),
+                        color = if (frac <= progress) EmeraldProgress else textColor.copy(alpha = 0.42f),
+                        topLeft = Offset(i * slot, top),
                         size = Size(barW, bh),
-                        cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f)
+                        cornerRadius = CornerRadius(2f, 2f)
                     )
                 }
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(fmt(if (isPlaying || currentPosMs > 0L) currentPosMs else totalDurationMs), color = secondaryColor, fontSize = 10.sp)
-                Icon(Icons.Default.Mic, contentDescription = null, tint = secondaryColor, modifier = Modifier.size(12.dp))
-            }
+
+            Text(
+                text = if (isPlaying || positionMs > 0L) fmt(positionMs) else fmt(totalDurationMs),
+                color = secondaryColor,
+                fontFamily = LatoFontFamily,
+                fontSize = 11.sp
+            )
         }
+
+        // Seekable #34D399 emerald progress bar
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(14.dp)
+                .padding(horizontal = 4.dp)
+                .pointerInput(totalDurationMs) {
+                    detectTapGestures { offset ->
+                        if (size.width > 0) {
+                            seekToFraction(offset.x / size.width.toFloat())
+                        }
+                    }
+                }
+                .pointerInput(totalDurationMs) {
+                    detectDragGestures { change, _ ->
+                        change.consume()
+                        if (size.width > 0) {
+                            seekToFraction(change.position.x / size.width.toFloat())
+                        }
+                    }
+                }
+        ) {
+            val trackY = size.height * 0.5f
+            val trackH = 3.dp.toPx()
+            drawRoundRect(
+                color = textColor.copy(alpha = 0.22f),
+                topLeft = Offset(0f, trackY - trackH * 0.5f),
+                size = Size(size.width, trackH),
+                cornerRadius = CornerRadius(trackH, trackH)
+            )
+            val fillW = size.width * progress
+            if (fillW > 0f) {
+                drawRoundRect(
+                    color = EmeraldProgress,
+                    topLeft = Offset(0f, trackY - trackH * 0.5f),
+                    size = Size(fillW, trackH),
+                    cornerRadius = CornerRadius(trackH, trackH)
+                )
+            }
+            drawCircle(
+                color = EmeraldProgress,
+                radius = 5.dp.toPx(),
+                center = Offset(fillW.coerceIn(0f, size.width), trackY)
+            )
+        }
+    }
+}
+
+private fun buildHighlightedText(text: String, query: String) = buildAnnotatedString {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) {
+        append(text)
+        return@buildAnnotatedString
+    }
+    val lower = text.lowercase()
+    val q = trimmed.lowercase()
+    var cursor = 0
+    while (cursor < text.length) {
+        val hit = lower.indexOf(q, cursor)
+        if (hit < 0) {
+            append(text.substring(cursor))
+            break
+        }
+        if (hit > cursor) {
+            append(text.substring(cursor, hit))
+        }
+        withStyle(SpanStyle(background = Color(0x4D7C3AED), color = Color.White, fontWeight = FontWeight.SemiBold)) {
+            append(text.substring(hit, hit + q.length))
+        }
+        cursor = hit + q.length
     }
 }
 
@@ -937,57 +1301,105 @@ fun MorseKeyboardPanel(
     onBackspace: () -> Unit
 ) {
     val colors = LocalMessengerColors.current
+    val scope = rememberCoroutineScope()
     val decodedLetter = MorseCodeEngine.decode(morseBuffer)
     val suggestions = remember(currentInputText) { MorseCodeEngine.getNextSuggestions(currentInputText) }
+
+    val dotInteraction = remember { MutableInteractionSource() }
+    val dashInteraction = remember { MutableInteractionSource() }
+    val dotPressed by dotInteraction.collectIsPressedAsState()
+    val dashPressed by dashInteraction.collectIsPressedAsState()
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.secondaryBg)
-            .border(1.dp, colors.border)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .betterUiGlass(
+                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                fallbackColor = colors.menuBg,
+                fallbackBorderColor = colors.border,
+                role = BetterUiSurfaceRole.INTERFACE
+            )
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Buffer / Decoded Letter / Next Suggestion / Audio Toggle Row
+        // Two-card status display from morse-keyboard.css
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .background(colors.inputBg, RoundedCornerShape(10.dp))
+                    .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
                 Text(
-                    text = "Buffer: ${MorseCodeEngine.formatBufferDisplay(morseBuffer).ifEmpty { "—" }}",
-                    color = colors.accent,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    fontFamily = LatoFontFamily
+                    text = "CURRENT BUFFER",
+                    color = colors.textSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Letter: ${decodedLetter ?: if (morseBuffer.isEmpty()) "Waiting" else "?"}",
+                    text = if (morseBuffer.isEmpty()) "—" else MorseCodeEngine.formatBufferDisplay(morseBuffer),
                     color = colors.textPrimary,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    fontFamily = LatoFontFamily
+                    maxLines = 1
                 )
             }
-            IconButton(onClick = onToggleSound, modifier = Modifier.size(28.dp)) {
-                Icon(
-                    imageVector = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                    contentDescription = "Toggle Morse sound",
-                    tint = if (soundEnabled) colors.success else colors.textSecondary,
-                    modifier = Modifier.size(18.dp)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .background(colors.inputBg, RoundedCornerShape(10.dp))
+                    .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "DECODED LETTER",
+                    color = colors.textSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = decodedLetter ?: "—",
+                    color = colors.accent,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
                 )
             }
         }
 
-        Text(
-            text = "Next letter hints: ${suggestions.joinToString("  ")}",
-            color = colors.textSecondary,
-            fontSize = 11.sp,
-            fontFamily = LatoFontFamily
-        )
+        // Next letter suggestions
+        if (suggestions.isNotEmpty()) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Next:",
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                )
+                suggestions.forEach { s ->
+                    Text(
+                        text = s,
+                        color = colors.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .background(colors.accent.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
 
-        // Dot & Dash Keys
+        // Large Dot & Dash keys with green active press state
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -995,67 +1407,69 @@ fun MorseKeyboardPanel(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(62.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(colors.messageBg)
-                    .border(1.dp, colors.border, RoundedCornerShape(14.dp))
-                    .clickable(onClick = onDot),
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (dotPressed) colors.success else colors.accent,
+                        RoundedCornerShape(12.dp)
+                    )
+                    .clickable(interactionSource = dotInteraction, indication = null) {
+                        MorseCodeEngine.playBeep(scope, 90, enabled = soundEnabled)
+                        onDot()
+                    },
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("•", color = colors.textPrimary, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    Text("DOT (.)", color = colors.textSecondary, fontSize = 10.sp)
-                }
+                Text(
+                    text = "· DOT",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(62.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(colors.messageBg)
-                    .border(1.dp, colors.border, RoundedCornerShape(14.dp))
-                    .clickable(onClick = onDash),
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (dashPressed) colors.success else colors.accent,
+                        RoundedCornerShape(12.dp)
+                    )
+                    .clickable(interactionSource = dashInteraction, indication = null) {
+                        MorseCodeEngine.playBeep(scope, 240, enabled = soundEnabled)
+                        onDash()
+                    },
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("—", color = colors.textPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                    Text("DASH (-)", color = colors.textSecondary, fontSize = 10.sp)
-                }
+                Text(
+                    text = "− DASH",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
 
-        // CLR / SPACE (Commit letter) / Backspace
+        // Space / Commit, Backspace, Clear
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(1.4f)
                     .height(42.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(colors.inputBg)
+                    .background(colors.inputBg, RoundedCornerShape(10.dp))
                     .border(1.dp, colors.border, RoundedCornerShape(10.dp))
-                    .clickable(onClick = onClearBuffer),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("CLR", color = colors.textSecondary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            }
-            Box(
-                modifier = Modifier
-                    .weight(3f)
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.accent.copy(alpha = 0.22f))
-                    .border(1.dp, colors.accent, RoundedCornerShape(10.dp))
-                    .clickable(onClick = onSpaceOrCommit),
+                    .clickable { onSpaceOrCommit() },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (morseBuffer.isNotEmpty()) "COMMIT '${decodedLetter ?: "?"}'" else "SPACE",
+                    text = if (morseBuffer.isEmpty()) "Space" else "Commit",
                     color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
             Box(
@@ -1063,13 +1477,62 @@ fun MorseKeyboardPanel(
                     .weight(1f)
                     .height(42.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(colors.inputBg)
+                    .background(colors.inputBg, RoundedCornerShape(10.dp))
                     .border(1.dp, colors.border, RoundedCornerShape(10.dp))
-                    .clickable(onClick = onBackspace),
+                    .clickable { onBackspace() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
+                Icon(
+                    imageVector = Icons.Default.Backspace,
+                    contentDescription = "Backspace",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
             }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.danger.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                    .border(1.dp, colors.danger.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                    .clickable { onClearBuffer() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Clear",
+                    color = colors.danger,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        // Full-width 44.dp sound toggle
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.inputBg, RoundedCornerShape(10.dp))
+                .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                .clickable { onToggleSound() },
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                contentDescription = "Sound toggle",
+                tint = if (soundEnabled) colors.success else colors.textSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (soundEnabled) "Morse Sound: ON" else "Morse Sound: OFF",
+                color = colors.textPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }
@@ -1080,7 +1543,9 @@ fun EmojiGifStickerSheet(
     network: NetworkRepository,
     onSelectEmoji: (String) -> Unit,
     onSelectGifOrSticker: (String) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    isReactionMode: Boolean = false,
+    onShowWarning: ((String) -> Unit)? = null
 ) {
     val colors = LocalMessengerColors.current
     val context = LocalContext.current
@@ -1090,163 +1555,315 @@ fun EmojiGifStickerSheet(
     var selectedCategory by remember { mutableStateOf("recent") }
     var emojis by remember { mutableStateOf<List<EmojiEntry>>(emptyList()) }
     var giphyItems by remember { mutableStateOf<List<GiphyItem>>(emptyList()) }
-    var isLoadingGiphy by remember { mutableStateOf(false) }
+    var giphyLoading by remember { mutableStateOf(false) }
+    var giphyLoadingMore by remember { mutableStateOf(false) }
+    var giphyHasMore by remember { mutableStateOf(true) }
+    var giphyOffset by remember { mutableIntStateOf(0) }
+    val giphyGridState = rememberLazyGridState()
 
     LaunchedEffect(Unit) {
         emojis = EmojiRepository.loadEmojis(context)
     }
 
     LaunchedEffect(activeTab, searchQuery) {
-        if (activeTab == "gifs" || activeTab == "stickers") {
-            delay(320L)
-            isLoadingGiphy = true
-            giphyItems = network.fetchGiphy(isSticker = activeTab == "stickers", query = searchQuery, offset = 0)
-            isLoadingGiphy = false
+        if (activeTab == "emoji" || isReactionMode) return@LaunchedEffect
+        giphyLoading = true
+        giphyOffset = 0
+        giphyHasMore = true
+        val fetched = network.fetchGiphy(
+            isSticker = activeTab == "stickers",
+            query = searchQuery.trim(),
+            offset = 0
+        )
+        giphyItems = fetched
+        giphyHasMore = fetched.size >= 18
+        giphyLoading = false
+    }
+
+    val shouldLoadMoreGiphy by remember {
+        derivedStateOf {
+            val total = giphyGridState.layoutInfo.totalItemsCount
+            val lastVisible = giphyGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            total > 0 && lastVisible >= total - 4
+        }
+    }
+
+    LaunchedEffect(shouldLoadMoreGiphy, activeTab, searchQuery) {
+        if (shouldLoadMoreGiphy && !giphyLoading && !giphyLoadingMore && giphyHasMore && activeTab != "emoji" && !isReactionMode) {
+            giphyLoadingMore = true
+            val nextOffset = giphyItems.size
+            val more = network.fetchGiphy(
+                isSticker = activeTab == "stickers",
+                query = searchQuery.trim(),
+                offset = nextOffset
+            )
+            if (more.isEmpty()) {
+                giphyHasMore = false
+            } else {
+                giphyItems = (giphyItems + more).distinctBy { it.id }
+                giphyOffset = giphyItems.size
+            }
+            giphyLoadingMore = false
+        }
+    }
+
+    val filteredEmojis = remember(emojis, selectedCategory, searchQuery, recentReactions) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isNotEmpty()) {
+            emojis.filter {
+                it.annotation.lowercase().contains(q) ||
+                    it.tags.any { tag -> tag.lowercase().contains(q) } ||
+                    it.emoji == q
+            }.take(160)
+        } else if (selectedCategory == "recent") {
+            recentReactions.map { EmojiEntry(it, "recent", it) }
+        } else {
+            emojis.filter { it.group == selectedCategory }.take(180)
         }
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(310.dp)
-            .background(colors.secondaryBg)
-            .border(1.dp, colors.border)
+            .heightIn(min = 270.dp, max = 355.dp)
+            .betterUiGlass(
+                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                fallbackColor = colors.menuBg,
+                fallbackBorderColor = colors.border,
+                role = BetterUiSurfaceRole.INTERFACE
+            )
     ) {
-        // Tab header
+        // Search row + Close button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("emoji" to "Emoji", "gifs" to "GIFs", "stickers" to "Stickers").forEach { (id, title) ->
-                    val sel = activeTab == id
-                    Text(
-                        text = title,
-                        color = if (sel) Color.White else colors.textSecondary,
-                        fontFamily = LatoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (sel) colors.accent else colors.messageBg)
-                            .clickable { activeTab = id }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .background(colors.emojiSearchBg, RoundedCornerShape(20.dp))
+                    .border(1.dp, colors.border, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = "Search",
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = when (activeTab) {
+                                "gifs" -> "Search GIFs..."
+                                "stickers" -> "Search Stickers..."
+                                else -> "Search emojis..."
+                            },
+                            color = colors.textSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.sp),
+                        cursorBrush = SolidColor(colors.accent),
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
-            Text(
-                text = "Close",
-                color = colors.accent,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                modifier = Modifier.clickable(onClick = onClose).padding(6.dp)
-            )
+            IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Close",
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
 
-        // Search Box
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = {
-                Text(
-                    when (activeTab) {
-                        "gifs" -> "Search GIFs (Giphy)..."
-                        "stickers" -> "Search Stickers (Giphy)..."
-                        else -> "Search emojis..."
-                    },
-                    fontSize = 13.sp
-                )
-            },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 2.dp)
-        )
-
+        // Category strip when on Emoji tab
         if (activeTab == "emoji") {
-            if (searchQuery.isBlank()) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(EmojiRepository.CATEGORIES) { cat: EmojiCategoryMeta ->
-                        val sel = selectedCategory == cat.id
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                CategoryEmojiTab(
+                    icon = "🕒",
+                    selected = selectedCategory == "recent",
+                    accentColor = colors.accent
+                ) { selectedCategory = "recent" }
+
+                EmojiRepository.CATEGORIES.forEach { cat ->
+                    CategoryEmojiTab(
+                        icon = cat.icon,
+                        selected = selectedCategory == cat.id,
+                        accentColor = colors.accent
+                    ) { selectedCategory = cat.id }
+                }
+            }
+        }
+
+        // Content area
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            if (activeTab == "emoji") {
+                if (filteredEmojis.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            text = "${cat.icon} ${cat.label}",
-                            fontSize = 12.sp,
-                            color = if (sel) Color.White else colors.textSecondary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (sel) colors.accent else colors.messageBg)
-                                .clickable { selectedCategory = cat.id }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                            text = if (selectedCategory == "recent") "No recent emojis yet" else "No emojis found",
+                            color = colors.textSecondary,
+                            fontSize = 13.sp
                         )
                     }
-                }
-            }
-            val filteredEmojis = remember(emojis, selectedCategory, searchQuery, recentReactions) {
-                if (searchQuery.isNotBlank()) {
-                    val q = searchQuery.trim().lowercase()
-                    emojis.filter {
-                        it.annotation.lowercase().contains(q) || it.tags.any { t -> t.lowercase().contains(q) }
-                    }.take(160)
-                } else if (selectedCategory == "recent") {
-                    recentReactions.map { EmojiEntry(it, "recent", it) }
                 } else {
-                    emojis.filter { it.group == selectedCategory }.take(200)
-                }
-            }
-
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(8),
-                contentPadding = PaddingValues(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(filteredEmojis) { entry ->
-                    Box(
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onSelectEmoji(entry.emoji) },
-                        contentAlignment = Alignment.Center
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(8),
+                        contentPadding = PaddingValues(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(entry.emoji, fontSize = 24.sp)
+                        items(filteredEmojis, key = { "${selectedCategory}_${it.emoji}_${it.annotation}" }) { entry ->
+                            Box(
+                                modifier = Modifier
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onSelectEmoji(entry.emoji) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(text = entry.emoji, fontSize = 22.sp)
+                            }
+                        }
                     }
                 }
-            }
-        } else {
-            if (isLoadingGiphy) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = colors.accent)
+            } else if (isReactionMode) {
+                Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Reaction mode supports only emoji.",
+                        color = colors.textSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            } else if (giphyLoading && giphyItems.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = colors.accent, modifier = Modifier.size(28.dp))
+                }
+            } else if (giphyItems.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (activeTab == "stickers") "No stickers found" else "No GIFs found",
+                        color = colors.textSecondary,
+                        fontSize = 13.sp
+                    )
                 }
             } else {
                 LazyVerticalGrid(
+                    state = giphyGridState,
                     columns = GridCells.Fixed(3),
                     contentPadding = PaddingValues(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxSize()
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(giphyItems) { item ->
+                    items(giphyItems, key = { it.id }) { item ->
                         AsyncImage(
-                            model = item.previewUrl,
+                            model = item.previewUrl.ifBlank { item.sendUrl },
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.messageBg)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.06f))
                                 .clickable { onSelectGifOrSticker(item.sendUrl) }
                         )
                     }
                 }
             }
         }
+
+        // Bottom footer: Emoji | GIF | Sticker tabs (#emojiPicker footer)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.14f))
+                .border(1.dp, colors.border)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            PickerFooterTab("Emoji", activeTab == "emoji", colors.accent, colors.textSecondary) {
+                activeTab = "emoji"
+            }
+            PickerFooterTab("GIF", activeTab == "gifs", colors.accent, colors.textSecondary) {
+                if (isReactionMode) {
+                    onShowWarning?.invoke("Reaction mode supports only emoji.")
+                } else {
+                    activeTab = "gifs"
+                }
+            }
+            PickerFooterTab("Sticker", activeTab == "stickers", colors.accent, colors.textSecondary) {
+                if (isReactionMode) {
+                    onShowWarning?.invoke("Reaction mode supports only emoji.")
+                } else {
+                    activeTab = "stickers"
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryEmojiTab(
+    icon: String,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) accentColor.copy(alpha = 0.24f) else Color.Transparent)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text = icon, fontSize = 16.sp)
+    }
+}
+
+@Composable
+private fun PickerFooterTab(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    textSecondary: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) accentColor.copy(alpha = 0.20f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) accentColor else textSecondary,
+            fontFamily = LatoFontFamily,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+        )
     }
 }

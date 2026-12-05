@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -12,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +28,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,6 +40,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,11 +68,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -102,7 +111,8 @@ enum class ImageEditorTool { BRUSH, TEXT, ERASER, CROP }
 private data class EditorStroke(
     val points: List<Offset>, // normalized 0..1 relative to image rect
     val color: Color,
-    val widthRatio: Float
+    val widthRatio: Float,
+    val isEraser: Boolean = false
 )
 
 private data class EditorTextAnnotation(
@@ -137,14 +147,17 @@ fun ImageEditorDialog(
 
     var activeTool by remember { mutableStateOf(ImageEditorTool.BRUSH) }
     var selectedColor by remember { mutableStateOf(Color(0xFFFF3B30)) }
-    var brushSize by remember { mutableFloatStateOf(12f) }
+    var brushSize by remember { mutableFloatStateOf(5f) }
     var textDraft by remember { mutableStateOf("") }
+    var showColorPicker by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
     val strokes = remember { mutableStateListOf<EditorStroke>() }
     val texts = remember { mutableStateListOf<EditorTextAnnotation>() }
     val activeStrokePoints = remember { mutableStateListOf<Offset>() }
     val undoStack = remember { mutableStateListOf<EditorSnapshot>() }
     var draggingTextIndex by remember { mutableIntStateOf(-1) }
+    var selectedTextIndex by remember { mutableIntStateOf(-1) }
 
     // Normalized crop rect (0..1)
     var cropRect by remember { mutableStateOf(Rect(0.1f, 0.1f, 0.9f, 0.9f)) }
@@ -219,15 +232,20 @@ fun ImageEditorDialog(
 
     fun renderFinalBitmap(bmp: Bitmap): Bitmap {
         val out = bmp.copy(Bitmap.Config.ARGB_8888, true)
-        val canvas = Canvas(out)
+        val outCanvas = Canvas(out)
         val w = out.width.toFloat()
         val h = out.height.toFloat()
         val refDim = min(w, h)
 
+        val strokeLayer = Bitmap.createBitmap(out.width.coerceAtLeast(1), out.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val strokeCanvas = Canvas(strokeLayer)
+        val clearXfer = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+
         strokes.forEach { st ->
-            if (st.points.size < 2) return@forEach
+            if (st.points.isEmpty()) return@forEach
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = st.color.toArgb()
+                color = if (st.isEraser) android.graphics.Color.TRANSPARENT else st.color.toArgb()
+                if (st.isEraser) xfermode = clearXfer
                 style = Paint.Style.STROKE
                 strokeWidth = st.widthRatio * refDim
                 strokeCap = Paint.Cap.ROUND
@@ -240,16 +258,21 @@ fun ImageEditorDialog(
                 val cur = st.points[i]
                 p.lineTo(cur.x * w, cur.y * h)
             }
-            canvas.drawPath(p, paint)
+            if (st.points.size == 1) {
+                p.lineTo(first.x + 0.5f, first.y)
+            }
+            strokeCanvas.drawPath(p, paint)
         }
+        outCanvas.drawBitmap(strokeLayer, 0f, 0f, null)
 
         texts.forEach { t ->
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = t.color.toArgb()
                 textSize = t.sizeRatio * refDim
+                textAlign = Paint.Align.CENTER
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
-            canvas.drawText(t.text, t.pos.x * w, t.pos.y * h, paint)
+            outCanvas.drawText(t.text, t.pos.x * w, t.pos.y * h, paint)
         }
         return out
     }
@@ -332,11 +355,10 @@ fun ImageEditorDialog(
                             tint = if (undoStack.isNotEmpty()) Color.White else Color.Gray
                         )
                     }
-                    IconButton(onClick = {
-                        pushUndoSnapshot()
-                        strokes.clear()
-                        texts.clear()
-                    }) {
+                    IconButton(
+                        enabled = strokes.isNotEmpty() || texts.isNotEmpty(),
+                        onClick = { showClearConfirm = true }
+                    ) {
                         Icon(Icons.Default.DeleteSweep, contentDescription = "Clear", tint = Color.White)
                     }
                     Button(
@@ -371,12 +393,12 @@ fun ImageEditorDialog(
                 }
             }
 
-            // Canvas Workspace
+            // Canvas Workspace (#1B2436 -> #0B0F18 + #editorStatus pill)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(Color(0xFF0A0C10))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF1B2436), Color(0xFF0B0F18))))
                     .onSizeChanged { canvasSize = it },
                 contentAlignment = Alignment.Center
             ) {
@@ -397,14 +419,38 @@ fun ImageEditorDialog(
                                         if (!rect.contains(tapOffset)) return@detectTapGestures
                                         val norm = toNormalized(tapOffset, rect)
                                         when (activeTool) {
+                                            ImageEditorTool.BRUSH -> {
+                                                pushUndoSnapshot()
+                                                strokes.add(
+                                                    EditorStroke(
+                                                        points = listOf(norm, Offset((norm.x + 0.001f).coerceAtMost(1f), norm.y)),
+                                                        color = selectedColor,
+                                                        widthRatio = brushSize / 600f,
+                                                        isEraser = false
+                                                    )
+                                                )
+                                            }
                                             ImageEditorTool.TEXT -> {
-                                                if (textDraft.isNotBlank()) addTextAnnotation(norm)
+                                                val hitIdx = texts.indexOfLast { hypot(it.pos, norm) < 0.12f }
+                                                if (hitIdx >= 0) {
+                                                    selectedTextIndex = hitIdx
+                                                } else if (textDraft.isNotBlank()) {
+                                                    addTextAnnotation(norm)
+                                                    selectedTextIndex = texts.lastIndex
+                                                }
                                             }
                                             ImageEditorTool.ERASER -> {
                                                 pushUndoSnapshot()
                                                 val threshold = (brushSize * 1.4f) / min(rect.width, rect.height)
                                                 texts.removeAll { hypot(it.pos, norm) < threshold * 2.2f }
-                                                strokes.removeAll { st -> st.points.any { hypot(it, norm) < threshold } }
+                                                strokes.add(
+                                                    EditorStroke(
+                                                        points = listOf(norm, Offset((norm.x + 0.001f).coerceAtMost(1f), norm.y)),
+                                                        color = Color.Transparent,
+                                                        widthRatio = (brushSize * 1.3f) / 600f,
+                                                        isEraser = true
+                                                    )
+                                                )
                                             }
                                             else -> Unit
                                         }
@@ -416,16 +462,14 @@ fun ImageEditorDialog(
                                             val rect = computeImageDisplayRect(bmp, size.width.toFloat(), size.height.toFloat())
                                             val norm = toNormalized(startOffset, rect)
                                             when (activeTool) {
-                                                ImageEditorTool.BRUSH -> {
+                                                ImageEditorTool.BRUSH, ImageEditorTool.ERASER -> {
                                                     pushUndoSnapshot()
                                                     activeStrokePoints.clear()
                                                     activeStrokePoints.add(norm)
                                                 }
-                                                ImageEditorTool.ERASER -> {
-                                                    pushUndoSnapshot()
-                                                }
                                                 ImageEditorTool.TEXT -> {
-                                                    draggingTextIndex = texts.indexOfLast { hypot(it.pos, norm) < 0.12f }
+                                                    draggingTextIndex = texts.indexOfLast { hypot(it.pos, norm) < 0.14f }
+                                                    selectedTextIndex = draggingTextIndex
                                                     if (draggingTextIndex >= 0) pushUndoSnapshot()
                                                 }
                                                 ImageEditorTool.CROP -> {
@@ -448,12 +492,7 @@ fun ImageEditorDialog(
                                             val dx = dragAmount.x / rect.width.coerceAtLeast(1f)
                                             val dy = dragAmount.y / rect.height.coerceAtLeast(1f)
                                             when (activeTool) {
-                                                ImageEditorTool.BRUSH -> activeStrokePoints.add(norm)
-                                                ImageEditorTool.ERASER -> {
-                                                    val threshold = (brushSize * 1.4f) / min(rect.width, rect.height)
-                                                    texts.removeAll { hypot(it.pos, norm) < threshold * 2f }
-                                                    strokes.removeAll { st -> st.points.any { hypot(it, norm) < threshold } }
-                                                }
+                                                ImageEditorTool.BRUSH, ImageEditorTool.ERASER -> activeStrokePoints.add(norm)
                                                 ImageEditorTool.TEXT -> {
                                                     if (draggingTextIndex in texts.indices) {
                                                         val cur = texts[draggingTextIndex]
@@ -497,12 +536,13 @@ fun ImageEditorDialog(
                                             }
                                         },
                                         onDragEnd = {
-                                            if (activeTool == ImageEditorTool.BRUSH && activeStrokePoints.size >= 2) {
+                                            if ((activeTool == ImageEditorTool.BRUSH || activeTool == ImageEditorTool.ERASER) && activeStrokePoints.size >= 2) {
                                                 strokes.add(
                                                     EditorStroke(
                                                         points = activeStrokePoints.toList(),
-                                                        color = selectedColor,
-                                                        widthRatio = brushSize / 600f
+                                                        color = if (activeTool == ImageEditorTool.ERASER) Color.Transparent else selectedColor,
+                                                        widthRatio = if (activeTool == ImageEditorTool.ERASER) (brushSize * 1.3f) / 600f else brushSize / 600f,
+                                                        isEraser = activeTool == ImageEditorTool.ERASER
                                                     )
                                                 )
                                             }
@@ -513,6 +553,26 @@ fun ImageEditorDialog(
                                     )
                                 }
                         ) {
+                            // Checkerboard behind image rect for transparent areas
+                            val tilePx = 14.dp.toPx()
+                            val cols = ((imgRect.width / tilePx).toInt() + 1).coerceAtMost(80)
+                            val rows = ((imgRect.height / tilePx).toInt() + 1).coerceAtMost(80)
+                            for (r in 0 until rows) {
+                                for (c in 0 until cols) {
+                                    val tx = imgRect.left + c * tilePx
+                                    val ty = imgRect.top + r * tilePx
+                                    val tw = min(tilePx, imgRect.right - tx)
+                                    val th = min(tilePx, imgRect.bottom - ty)
+                                    if (tw > 0f && th > 0f) {
+                                        drawRect(
+                                            color = if ((r + c) % 2 == 0) Color(0xFF232836) else Color(0xFF1A1E2A),
+                                            topLeft = Offset(tx, ty),
+                                            size = Size(tw, th)
+                                        )
+                                    }
+                                }
+                            }
+
                             drawImage(
                                 image = bmp.asImageBitmap(),
                                 dstOffset = IntOffset(imgRect.left.roundToInt(), imgRect.top.roundToInt()),
@@ -520,37 +580,61 @@ fun ImageEditorDialog(
                             )
 
                             val allStrokes = if (activeStrokePoints.size >= 2) {
-                                strokes + EditorStroke(activeStrokePoints, selectedColor, brushSize / 600f)
+                                val isEr = activeTool == ImageEditorTool.ERASER
+                                strokes + EditorStroke(
+                                    points = activeStrokePoints,
+                                    color = if (isEr) Color.Transparent else selectedColor,
+                                    widthRatio = if (isEr) (brushSize * 1.3f) / 600f else brushSize / 600f,
+                                    isEraser = isEr
+                                )
                             } else strokes
 
-                            allStrokes.forEach { st ->
-                                val path = Path()
-                                val p0 = fromNormalized(st.points.first(), imgRect)
-                                path.moveTo(p0.x, p0.y)
-                                for (i in 1 until st.points.size) {
-                                    val p = fromNormalized(st.points[i], imgRect)
-                                    path.lineTo(p.x, p.y)
-                                }
-                                drawPath(
-                                    path = path,
-                                    color = st.color,
-                                    style = Stroke(
-                                        width = st.widthRatio * minCanvasDim,
-                                        cap = StrokeCap.Round,
-                                        join = StrokeJoin.Round
+                            // Isolated saveLayer so Eraser uses BlendMode.Clear without punching through image
+                            drawIntoCanvas { canvas ->
+                                canvas.saveLayer(imgRect, androidx.compose.ui.graphics.Paint())
+                                allStrokes.forEach { st ->
+                                    if (st.points.isEmpty()) return@forEach
+                                    val path = Path()
+                                    val p0 = fromNormalized(st.points.first(), imgRect)
+                                    path.moveTo(p0.x, p0.y)
+                                    for (i in 1 until st.points.size) {
+                                        val p = fromNormalized(st.points[i], imgRect)
+                                        path.lineTo(p.x, p.y)
+                                    }
+                                    drawPath(
+                                        path = path,
+                                        color = if (st.isEraser) Color.Black else st.color,
+                                        blendMode = if (st.isEraser) BlendMode.Clear else BlendMode.SrcOver,
+                                        style = Stroke(
+                                            width = st.widthRatio * minCanvasDim,
+                                            cap = StrokeCap.Round,
+                                            join = StrokeJoin.Round
+                                        )
                                     )
-                                )
+                                }
+                                canvas.restore()
                             }
 
-                            texts.forEach { t ->
+                            texts.forEachIndexed { idx, t ->
                                 val pos = fromNormalized(t.pos, imgRect)
                                 val spVal = ((t.sizeRatio * minCanvasDim) / density).coerceIn(12f, 64f).sp
-                                drawText(
-                                    textMeasurer = textMeasurer,
+                                val layout = textMeasurer.measure(
                                     text = t.text,
-                                    topLeft = Offset(pos.x, pos.y - (t.sizeRatio * minCanvasDim)),
                                     style = TextStyle(color = t.color, fontSize = spVal, fontWeight = FontWeight.Bold)
                                 )
+                                val topLeft = Offset(pos.x - layout.size.width * 0.5f, pos.y - layout.size.height * 0.5f)
+                                drawText(textLayoutResult = layout, topLeft = topLeft)
+                                if (activeTool == ImageEditorTool.TEXT && idx == selectedTextIndex) {
+                                    drawRect(
+                                        color = Color(0xFF3B82F6),
+                                        topLeft = Offset(topLeft.x - 6.dp.toPx(), topLeft.y - 4.dp.toPx()),
+                                        size = Size(layout.size.width + 12.dp.toPx(), layout.size.height + 8.dp.toPx()),
+                                        style = Stroke(
+                                            width = 1.5.dp.toPx(),
+                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f)
+                                        )
+                                    )
+                                }
                             }
 
                             if (activeTool == ImageEditorTool.CROP) {
@@ -588,6 +672,24 @@ fun ImageEditorDialog(
                                     drawCircle(color = Color.White, radius = 9.dp.toPx(), center = corner, style = Stroke(2.dp.toPx()))
                                 }
                             }
+                        }
+
+                        // Top #editorStatus pill
+                        val statusLabel = when (activeTool) {
+                            ImageEditorTool.BRUSH -> "Brush • ${brushSize.roundToInt()}px"
+                            ImageEditorTool.ERASER -> "Eraser • Drag over strokes"
+                            ImageEditorTool.TEXT -> "Text • Tap canvas or drag"
+                            ImageEditorTool.CROP -> "Crop • Drag handles then Apply"
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 10.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.Black.copy(alpha = 0.62f))
+                                .padding(horizontal = 14.dp, vertical = 5.dp)
+                        ) {
+                            Text(statusLabel, color = Color.White, fontFamily = LatoFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                         }
 
                         if (activeTool == ImageEditorTool.CROP) {
@@ -645,7 +747,11 @@ fun ImageEditorDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         palette.forEach { c ->
                             Box(
                                 modifier = Modifier
@@ -660,14 +766,30 @@ fun ImageEditorDialog(
                                     .clickable { selectedColor = c }
                             )
                         }
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.sweepGradient(
+                                        listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
+                                    )
+                                )
+                                .border(1.5.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                                .clickable { showColorPicker = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Palette, contentDescription = "Custom color", tint = Color.White, modifier = Modifier.size(14.dp))
+                        }
                     }
+                    Spacer(Modifier.width(8.dp))
                     Text("${brushSize.roundToInt()}px", color = Color.LightGray, fontSize = 12.sp)
                 }
 
                 Slider(
                     value = brushSize,
                     onValueChange = { brushSize = it },
-                    valueRange = 2f..50f,
+                    valueRange = 1f..50f,
                     colors = SliderDefaults.colors(
                         thumbColor = Color(0xFF7C3AED),
                         activeTrackColor = Color(0xFF7C3AED)
@@ -692,6 +814,78 @@ fun ImageEditorDialog(
                     EditorToolChip("Crop", Icons.Default.Crop, activeTool == ImageEditorTool.CROP) {
                         activeTool = ImageEditorTool.CROP
                     }
+                }
+            }
+        }
+    }
+
+    if (showClearConfirm) {
+        Dialog(onDismissRequest = { showClearConfirm = false }) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 320.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF151821))
+                    .border(1.dp, Color(0xFF2D3142), RoundedCornerShape(16.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Clear All Edits?", color = Color.White, fontFamily = LatoFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Remove all brush strokes and text annotations?", color = Color.LightGray, fontSize = 13.sp)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { showClearConfirm = false }) { Text("Cancel", color = Color.Gray) }
+                    Button(
+                        onClick = {
+                            pushUndoSnapshot()
+                            strokes.clear()
+                            texts.clear()
+                            showClearConfirm = false
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
+                    ) { Text("Clear", color = Color.White) }
+                }
+            }
+        }
+    }
+
+    if (showColorPicker) {
+        val hsv = remember(selectedColor) {
+            FloatArray(3).also { android.graphics.Color.colorToHSV(selectedColor.toArgb(), it) }
+        }
+        var hue by remember(showColorPicker) { mutableFloatStateOf(hsv[0]) }
+        var sat by remember(showColorPicker) { mutableFloatStateOf(hsv[1]) }
+        var valBri by remember(showColorPicker) { mutableFloatStateOf(hsv[2]) }
+        val previewColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, valBri)))
+
+        Dialog(onDismissRequest = { showColorPicker = false }) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 330.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF151821))
+                    .border(1.dp, Color(0xFF2D3142), RoundedCornerShape(16.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Custom Color", color = Color.White, fontFamily = LatoFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Box(modifier = Modifier.size(28.dp).clip(CircleShape).background(previewColor).border(1.dp, Color.White, CircleShape))
+                }
+                Text("Hue", color = Color.LightGray, fontSize = 12.sp)
+                Slider(value = hue, onValueChange = { hue = it }, valueRange = 0f..360f)
+                Text("Saturation", color = Color.LightGray, fontSize = 12.sp)
+                Slider(value = sat, onValueChange = { sat = it }, valueRange = 0f..1f)
+                Text("Brightness", color = Color.LightGray, fontSize = 12.sp)
+                Slider(value = valBri, onValueChange = { valBri = it }, valueRange = 0f..1f)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { showColorPicker = false }) { Text("Cancel", color = Color.Gray) }
+                    Button(
+                        onClick = {
+                            selectedColor = previewColor
+                            showColorPicker = false
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED))
+                    ) { Text("Select", color = Color.White) }
                 }
             }
         }

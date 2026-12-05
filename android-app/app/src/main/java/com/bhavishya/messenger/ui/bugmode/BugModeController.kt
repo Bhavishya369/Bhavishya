@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaPlayer
+import com.bhavishya.messenger.core.StringNormalizer
 import com.bhavishya.messenger.data.EmojiRepository
 import com.bhavishya.messenger.data.NetworkRepository
 import com.bhavishya.messenger.data.PreferencesManager
@@ -62,6 +63,8 @@ class BugModeController(
     private var bugLines: List<String> = emptyList()
     private var aiCustomMessages: MutableList<String> = mutableListOf()
     private var aiQuestions: MutableList<String> = mutableListOf()
+    private val injectedGhostKeys = ArrayDeque<String>()
+    private var activeChannel: String = "general"
 
     private var radioPlayer: MediaPlayer? = null
     private var mainLoopJob: Job? = null
@@ -90,24 +93,29 @@ class BugModeController(
             return
         }
 
+        activeChannel = channel
         _state.update { it.copy(active = true, remoteForced = remoteForced) }
         onShowToast(if (remoteForced) "Bug mode activated remotely." else "Bug mode enabled. Type /bug again to exit.")
 
-        val views = prefs.getToroshiaIntroViews(username)
-        if (views < 5) {
-            prefs.incrementToroshiaIntroViews(username)
+        if (!prefs.hasShownToroshiaIntroLifetime(username)) {
+            prefs.markToroshiaIntroShownLifetime(username)
             _state.update { it.copy(showIntroPopup = true, introPart = 1) }
         }
 
         startTerrorRadioLoop()
         startVisualAndDraftChaos(username, channel, recentMessages)
-        ensureDailyToroshiaAi(username, recentMessages, cacheKey, forceRefresh = false)
+        if (!StringNormalizer.isPrivateChannelId(channel)) {
+            ensureDailyToroshiaAi(username, recentMessages, cacheKey, forceRefresh = false)
+        }
     }
 
     fun deactivate(silent: Boolean = false) {
         if (!_state.value.active) return
         mainLoopJob?.cancel(); mainLoopJob = null
         ghostBurstJob?.cancel(); ghostBurstJob = null
+        while (injectedGhostKeys.isNotEmpty()) {
+            onRemoveGhostMessage(injectedGhostKeys.removeFirst())
+        }
         stopTerrorRadioLoop()
         _state.update {
             BugModeUiState(active = false, remoteForced = false)
@@ -132,7 +140,16 @@ class BugModeController(
         _state.update { it.copy(pendingAiQuestion = null) }
     }
 
-    fun forceAiRefresh(username: String, recentMessages: List<ChatMessage>, cacheKey: SecretKey?) {
+    fun forceAiRefresh(
+        username: String,
+        recentMessages: List<ChatMessage>,
+        cacheKey: SecretKey?,
+        channel: String = activeChannel
+    ) {
+        if (StringNormalizer.isPrivateChannelId(channel)) {
+            onShowToast("Toroshia AI is disabled inside private channels.")
+            return
+        }
         onShowToast("Asking Toroshia to study recent messages...")
         ensureDailyToroshiaAi(username, recentMessages, cacheKey, forceRefresh = true)
     }
@@ -214,6 +231,11 @@ class BugModeController(
                     val pool = aiCustomMessages.ifEmpty { bugLines }
                     val line = (pool.randomOrNull() ?: "listening...").replace("{user}", username, ignoreCase = true)
                     val ghostKey = "ghost_${System.currentTimeMillis()}"
+                    while (injectedGhostKeys.size >= 3) {
+                        val oldest = injectedGhostKeys.removeFirst()
+                        onRemoveGhostMessage(oldest)
+                    }
+                    injectedGhostKeys.addLast(ghostKey)
                     onInjectGhostMessage(
                         ChatMessage(
                             key = ghostKey,
@@ -227,10 +249,6 @@ class BugModeController(
                             isGhost = true
                         )
                     )
-                    launch {
-                        delay(5500L)
-                        onRemoveGhostMessage(ghostKey)
-                    }
                 }
 
                 if (tick % 18 == 0) {
@@ -252,6 +270,7 @@ class BugModeController(
         cacheKey: SecretKey?,
         forceRefresh: Boolean
     ) {
+        if (StringNormalizer.isPrivateChannelId(activeChannel)) return
         aiFetchJob?.cancel()
         aiFetchJob = scope.launch {
             val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -370,6 +389,7 @@ class BugModeController(
 
     fun release() {
         deactivate(silent = true)
+        if (StringNormalizer.isPrivateChannelId(activeChannel)) return
         aiFetchJob?.cancel()
     }
 }

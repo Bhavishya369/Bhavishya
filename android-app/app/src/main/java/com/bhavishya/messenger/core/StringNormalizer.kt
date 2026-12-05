@@ -59,8 +59,7 @@ object StringNormalizer {
     }
 
     fun getCrazyModeUserKey(name: String?): String {
-        val normalized = normalizeName(name)
-        return getFirebaseSafeUserKey(normalized.ifEmpty { name ?: "unknown" })
+        return getFirebaseSafeUserKey(name).replace("/", "_")
     }
 
     fun sanitizeChatFileName(name: String): String {

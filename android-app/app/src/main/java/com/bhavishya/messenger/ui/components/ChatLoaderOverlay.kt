@@ -1,41 +1,41 @@
 package com.bhavishya.messenger.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -44,352 +44,626 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bhavishya.messenger.ui.theme.LatoFontFamily
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Pure Jetpack Compose vector Canvas reproduction of `#loader` (`v44`) from `login.html` + `login.css` + `login.js`:
- * - Light (#eef0ff -> #dfe4ff, ink #8d99f0) & Dark (#292537 -> #111215, ink #a98bff) modes
- * - Speech-bubble mascot with blinking eyes, rosy cheeks, striped straw, and juice cup with liquid wave
- * - Floating musical notes, twinkling stars / crescent moon in dark mode, pastel bubbles, scrolling "hahaha" cards
- * - Bottom status pill + percent & rising balloon pulling up the wavy curtain reveal (`revealProgress`)
+ * Pure Jetpack Compose vector Canvas reproduction of `#loader` (`v44`) from `login.html` / `login.css`:
+ * - 430x680 choreographed coordinate stage across 6 acts (sing -> drink/drain -> gate scroll/gaze ->
+ *   "hahaha" giggle -> ribbed balloon pop + ripples + "wooh!" -> wavy cloth hem lift & 8 speed streaks)
+ * - Light & Dark mode palettes + dark-mode top-left crescent moon
+ * - Bottom #loader-status dot + statusText only (no % counter or linear progress bar)
+ * - Zero Path allocations inside Canvas draw pass
  */
 @Composable
 fun ChatLoaderOverlay(
     visible: Boolean,
     isDark: Boolean,
     statusText: String,
-    progressPercent: Int,
-    revealProgress: Float, // 0f = covered, 1f = curtain pulled off screen
+    @Suppress("UNUSED_PARAMETER") progressPercent: Int,
+    revealProgress: Float,
     modifier: Modifier = Modifier
 ) {
     if (!visible && revealProgress >= 0.99f) return
 
-    val animatedProgress by animateFloatAsState(
-        targetValue = progressPercent.coerceIn(0, 100) / 100f,
-        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
-        label = "loaderProgress"
-    )
+    var elapsedMs by remember { mutableFloatStateOf(0f) }
+    var gatePulseSec by remember { mutableFloatStateOf(0f) }
+    val showLoop = visible || revealProgress < 0.99f
 
-    val infinite = rememberInfiniteTransition(label = "chatLoaderAnim")
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
-        label = "phase"
-    )
-    val scrollCardProgress by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), RepeatMode.Restart),
-        label = "cardScroll"
-    )
-    val blinkVal by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(3400, easing = LinearEasing), RepeatMode.Restart),
-        label = "blink"
-    )
+    LaunchedEffect(visible) {
+        if (visible) {
+            elapsedMs = 0f
+        }
+    }
 
+    LaunchedEffect(showLoop) {
+        if (!showLoop) return@LaunchedEffect
+        var prevFrame = withFrameMillis { it }
+        while (true) {
+            val now = withFrameMillis { it }
+            val dt = (now - prevFrame).coerceIn(0L, 64L).toFloat()
+            prevFrame = now
+            gatePulseSec += dt / 1000f
+            if (revealProgress <= 0.01f && visible) {
+                // Advance up to the v44 Gate at 47.74% (~7638ms)
+                elapsedMs = (elapsedMs + dt).coerceAtMost(7638f)
+            }
+        }
+    }
+
+    // Normalized timeline t in 0f..1f
+    val gateFraction = 0.4774f
+    val preGateT = (elapsedMs / 16000f).coerceIn(0f, gateFraction)
+    val postRevealT = revealProgress.coerceIn(0f, 1f)
+    val timelineT = if (postRevealT > 0.005f || !visible) {
+        gateFraction + (1f - gateFraction) * postRevealT
+    } else {
+        preGateT
+    }
+
+    // Wavy curtain lift starts cleanly during final reveal phase
+    val curtainLift = if (revealProgress > 0.45f) {
+        ((revealProgress - 0.45f) / 0.55f).coerceIn(0f, 1f)
+    } else if (!visible) {
+        1f
+    } else {
+        0f
+    }
+
+    // Exact v44 light & dark palettes
     val bgTop = if (isDark) Color(0xFF292537) else Color(0xFFEEF0FF)
     val bgBottom = if (isDark) Color(0xFF111215) else Color(0xFFDFE4FF)
-    val inkColor = if (isDark) Color(0xFFA98BFF) else Color(0xFF8D99F0)
-    val bubbleFill = if (isDark) Color(0xFF24232E) else Color.White
-    val cardBg = if (isDark) Color(0xFF2A2B32) else Color.White
-    val juiceColor = if (isDark) Color(0xFFA98BFF) else Color(0xFFA7B3FF)
-    val cheekColor = Color(0xFFFFB2C1)
-    val textColor = if (isDark) Color(0xFFDFD6FF) else Color(0xFF6B78D6)
+    val ink = if (isDark) Color(0xFFA98BFF) else Color(0xFF8D99F0)
+    val mascotFill = if (isDark) Color(0xFF1E1F26) else Color.White
+    val blushColor = Color(0xFFFFB5C8)
+    val juiceColor = if (isDark) Color(0xFF6D45DC) else Color(0xFF7C5CFA)
+    val cardFill = if (isDark) Color(0xFF2A2B32) else Color.White
+    val cardShadow = if (isDark) Color(0xFF33245F) else Color(0x337C5CFA)
+    val mouthColor = if (isDark) Color(0xFF43297F) else Color(0xFF4930A8)
+    val statusColor = if (isDark) Color(0xFFDECFFF) else Color(0xFF4930A8)
+    val hemFill = if (isDark) Color(0xFF111215) else Color(0xFFF3F2FF)
+    val streakColor = if (isDark) Color(0x99A78BFA) else Color(0x8C6A59E7)
+
+    // Pre-allocated Paths reused on every frame (zero GC pressure)
+    val mascotPath = remember { Path() }
+    val cupPath = remember { Path() }
+    val juicePath = remember { Path() }
+    val hemPath = remember { Path() }
+    val hemStrokePath = remember { Path() }
+    val moonPath = remember { Path() }
+    val moonCutoutPath = remember { Path() }
+    val moonCrescentPath = remember { Path() }
+    var cachedMoonW by remember { mutableFloatStateOf(-1f) }
+    var cachedMoonH by remember { mutableFloatStateOf(-1f) }
+    val starPath = remember { Path() }
+    val balloonPath = remember { Path() }
 
     val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val hahaLayout = remember(statusColor, density) {
+        textMeasurer.measure(
+            text = AnnotatedString("hahaha"),
+            style = TextStyle(
+                color = statusColor,
+                fontFamily = LatoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp
+            )
+        )
+    }
+    val giggleLayout = remember(ink, density) {
+        textMeasurer.measure(
+            text = AnnotatedString("ha ha ha!"),
+            style = TextStyle(
+                color = ink,
+                fontFamily = LatoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+        )
+    }
+    val woohLayout = remember(ink, density) {
+        textMeasurer.measure(
+            text = AnnotatedString("wooh!"),
+            style = TextStyle(
+                color = ink,
+                fontFamily = LatoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 17.sp
+            )
+        )
+    }
+    val noteLayout1 = remember(ink, density) {
+        textMeasurer.measure(
+            text = AnnotatedString("♪"),
+            style = TextStyle(color = ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        )
+    }
+    val noteLayout2 = remember(ink, density) {
+        textMeasurer.measure(
+            text = AnnotatedString("♫"),
+            style = TextStyle(color = ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        )
+    }
+
+    val statusDotAlpha = 0.55f + 0.45f * sin(gatePulseSec * 4.5f)
+    val curtainBrush = remember(bgTop, bgBottom) {
+        Brush.verticalGradient(colors = listOf(bgTop, bgBottom))
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(bottom = 0.dp)
+            .graphicsLayer {
+                translationY = -size.height * curtainLift
+            }
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val curtainShiftY = -h * 1.15f * revealProgress
+            val hemH = 38.dp.toPx()
 
-            // Wavy curtain backdrop path
-            val curtainBottomY = (h + curtainShiftY).coerceAtLeast(-40f)
-            if (curtainBottomY <= 0f) return@Canvas
-
-            val curtainPath = Path().apply {
-                moveTo(0f, 0f)
-                lineTo(w, 0f)
-                lineTo(w, curtainBottomY)
-                if (revealProgress > 0.01f) {
-                    val waves = 6
-                    val segW = w / waves
-                    for (i in waves downTo 1) {
-                        val x2 = (i - 1) * segW
-                        val cx = x2 + segW * 0.5f
-                        val amp = 22f * sin(phase + i * 0.8f)
-                        quadraticTo(cx, curtainBottomY + amp, x2, curtainBottomY)
-                    }
-                } else {
-                    lineTo(0f, curtainBottomY)
-                }
-                close()
-            }
-
-            drawPath(
-                path = curtainPath,
-                brush = Brush.verticalGradient(listOf(bgTop, bgBottom))
+            // Curtain body backdrop
+            drawRect(
+                brush = curtainBrush,
+                size = Size(w, h)
             )
 
-            // Dark mode moon & stars
+            // Dark-mode crescent .moon at (12%, 14%) + subtle stars
             if (isDark) {
-                val starCoords = listOf(
-                    0.12f to 0.14f, 0.28f to 0.09f, 0.75f to 0.11f,
-                    0.88f to 0.22f, 0.18f to 0.34f, 0.83f to 0.38f
-                )
-                starCoords.forEachIndexed { idx, (sx, sy) ->
-                    val alpha = 0.35f + 0.45f * ((sin(phase + idx * 1.3f) + 1f) * 0.5f)
-                    drawCircle(
-                        color = Color(0xFFDCD6FF).copy(alpha = alpha),
-                        radius = 3.5f + (idx % 2) * 2f,
-                        center = Offset(w * sx, h * sy + curtainShiftY)
-                    )
+                if (cachedMoonW != w || cachedMoonH != h) {
+                    cachedMoonW = w
+                    cachedMoonH = h
+                    val mx = w * 0.12f
+                    val my = h * 0.14f
+                    val mr = 20.dp.toPx()
+                    moonPath.reset()
+                    moonPath.addOval(Rect(mx - mr, my - mr, mx + mr, my + mr))
+                    moonCutoutPath.reset()
+                    moonCutoutPath.addOval(Rect(mx - mr * 0.35f, my - mr * 1.1f, mx + mr * 1.25f, my + mr * 0.7f))
+                    moonCrescentPath.reset()
+                    moonCrescentPath.op(moonPath, moonCutoutPath, androidx.compose.ui.graphics.PathOperation.Difference)
                 }
-                val moonCenter = Offset(w * 0.80f, h * 0.16f + curtainShiftY)
-                drawCircle(color = Color(0xFFE9E2FF).copy(alpha = 0.85f), radius = 28f, center = moonCenter)
-                drawCircle(color = bgTop, radius = 24f, center = moonCenter + Offset(10f, -6f))
+                drawPath(moonCrescentPath, color = Color(0xFFE9DDFF))
             }
 
-            // Scrolling "hahaha" cards in background
-            val cardSpecs = listOf(
-                0.08f to 0f,
-                0.70f to 0.42f,
-                0.14f to 0.72f
-            )
-            cardSpecs.forEachIndexed { idx, (xFrac, offsetFrac) ->
-                val yNorm = ((scrollCardProgress + offsetFrac) % 1f)
-                val cy = h * (1.05f - yNorm * 1.15f) + curtainShiftY
-                val cx = w * xFrac
-                val cw = 132.dp.toPx()
-                val ch = 44.dp.toPx()
-                val alpha = (1f - kotlin.math.abs(yNorm - 0.5f) * 1.8f).coerceIn(0f, 0.42f)
-                if (alpha > 0.02f) {
-                    drawRoundRect(
-                        color = cardBg.copy(alpha = alpha),
-                        topLeft = Offset(cx, cy),
-                        size = Size(cw, ch),
-                        cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
-                    )
-                    drawCircle(
-                        color = inkColor.copy(alpha = alpha),
-                        radius = 10.dp.toPx(),
-                        center = Offset(cx + 18.dp.toPx(), cy + ch * 0.5f)
-                    )
-                    val label = if (idx % 2 == 0) "hahaha" else "secret..."
-                    val labelTopLeft = Offset(cx + 36.dp.toPx(), cy + 13.dp.toPx())
-                    if (labelTopLeft.x in 0f..w && labelTopLeft.y in 0f..h) {
-                        drawText(
-                            textMeasurer = textMeasurer,
-                            text = label,
-                            topLeft = labelTopLeft,
-                            style = TextStyle(
-                                color = inkColor.copy(alpha = alpha * 1.5f),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = LatoFontFamily
-                            )
-                        )
-                    }
-                }
-            }
-
-            // Center Mascot Scene
-            val centerX = w * 0.5f
-            val centerY = h * 0.47f + curtainShiftY
-            val floatDy = sin(phase) * 9.dp.toPx()
-
-            // Mascot outer speech-bubble head
-            val bubbleW = 148.dp.toPx()
-            val bubbleH = 126.dp.toPx()
-            val bLeft = centerX - bubbleW * 0.5f
-            val bTop = centerY - bubbleH * 0.55f + floatDy
-
-            val mascotPath = Path().apply {
-                addRoundRect(
-                    androidx.compose.ui.geometry.RoundRect(
-                        left = bLeft,
-                        top = bTop,
-                        right = bLeft + bubbleW,
-                        bottom = bTop + bubbleH,
-                        cornerRadius = CornerRadius(52.dp.toPx(), 52.dp.toPx())
-                    )
-                )
-            }
-            drawPath(mascotPath, color = bubbleFill)
-            drawPath(mascotPath, color = inkColor, style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-
-            // Speech bubble tail
-            val tailPath = Path().apply {
-                moveTo(bLeft + 26.dp.toPx(), bTop + bubbleH - 4.dp.toPx())
-                lineTo(bLeft + 10.dp.toPx(), bTop + bubbleH + 18.dp.toPx())
-                lineTo(bLeft + 46.dp.toPx(), bTop + bubbleH - 2.dp.toPx())
-            }
-            drawPath(tailPath, color = bubbleFill)
-            drawPath(tailPath, color = inkColor, style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-
-            // Eyes (blink near blinkVal in 0.92..0.98)
-            val isBlinking = blinkVal > 0.93f
-            val eyeY = bTop + 48.dp.toPx()
-            val eyeRadius = 7.dp.toPx()
-            listOf(centerX - 24.dp.toPx(), centerX + 24.dp.toPx()).forEach { ex ->
-                if (isBlinking) {
+            // 8 vertical speed streaks during final lift act (t > 0.75)
+            val streakAlpha = ((timelineT - 0.75f) / 0.20f).coerceIn(0f, 1f)
+            if (streakAlpha > 0.01f) {
+                val xFractions = floatArrayOf(0.10f, 0.21f, 0.33f, 0.46f, 0.58f, 0.71f, 0.83f, 0.91f)
+                for (i in xFractions.indices) {
+                    val sx = w * xFractions[i]
+                    val sy = (h * (0.18f + (i % 3) * 0.14f) + streakAlpha * h * 0.25f) % (h * 0.8f)
+                    val len = (64 + (i % 4) * 24).dp.toPx()
                     drawLine(
-                        color = inkColor,
-                        start = Offset(ex - eyeRadius, eyeY),
-                        end = Offset(ex + eyeRadius, eyeY),
-                        strokeWidth = 3.5.dp.toPx(),
+                        color = streakColor.copy(alpha = streakAlpha * 0.55f),
+                        start = Offset(sx, sy),
+                        end = Offset(sx, sy + len),
+                        strokeWidth = 2.dp.toPx(),
                         cap = StrokeCap.Round
                     )
-                } else {
-                    drawCircle(color = inkColor, radius = eyeRadius, center = Offset(ex, eyeY))
-                    drawCircle(color = Color.White, radius = 2.2.dp.toPx(), center = Offset(ex - 2.dp.toPx(), eyeY - 2.dp.toPx()))
                 }
             }
 
-            // Rosy cheeks
-            drawCircle(color = cheekColor.copy(alpha = 0.7f), radius = 8.dp.toPx(), center = Offset(centerX - 38.dp.toPx(), eyeY + 15.dp.toPx()))
-            drawCircle(color = cheekColor.copy(alpha = 0.7f), radius = 8.dp.toPx(), center = Offset(centerX + 38.dp.toPx(), eyeY + 15.dp.toPx()))
-
-            // Little 'o' sipping mouth
-            drawCircle(color = inkColor, radius = 4.5.dp.toPx(), center = Offset(centerX, eyeY + 20.dp.toPx()))
-
-            // Juice Cup in front right
-            val cupW = 48.dp.toPx()
-            val cupH = 56.dp.toPx()
-            val cupLeft = centerX + 30.dp.toPx()
-            val cupTop = bTop + bubbleH - 20.dp.toPx()
-
-            // Straw from mouth to cup
-            drawLine(
-                color = inkColor,
-                start = Offset(centerX + 3.dp.toPx(), eyeY + 21.dp.toPx()),
-                end = Offset(cupLeft + cupW * 0.5f, cupTop + 12.dp.toPx()),
-                strokeWidth = 5.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-
-            // Cup liquid wave
-            val waveY = cupTop + 20.dp.toPx() + sin(phase * 2f) * 3.dp.toPx()
-            drawRoundRect(
-                color = bubbleFill,
-                topLeft = Offset(cupLeft, cupTop),
-                size = Size(cupW, cupH),
-                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
-            )
-            drawRoundRect(
-                color = juiceColor.copy(alpha = 0.78f),
-                topLeft = Offset(cupLeft + 4.dp.toPx(), waveY),
-                size = Size(cupW - 8.dp.toPx(), (cupTop + cupH - waveY - 4.dp.toPx()).coerceAtLeast(8f)),
-                cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-            )
-            drawRoundRect(
-                color = inkColor,
-                topLeft = Offset(cupLeft, cupTop),
-                size = Size(cupW, cupH),
-                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
-                style = Stroke(width = 4.dp.toPx())
-            )
-
-            // Floating Musical Notes
-            val noteOffsets = listOf(
-                Triple(-62.dp.toPx(), -58.dp.toPx(), "♪"),
-                Triple(68.dp.toPx(), -66.dp.toPx(), "♫"),
-                Triple(86.dp.toPx(), -22.dp.toPx(), "♪")
-            )
-            noteOffsets.forEachIndexed { i, (nx, ny, glyph) ->
-                val bob = sin(phase + i * 1.4f) * 8.dp.toPx()
-                val alpha = 0.5f + 0.45f * ((sin(phase + i) + 1f) * 0.5f)
-                val noteTopLeft = Offset(centerX + nx, bTop + ny + bob)
-                if (noteTopLeft.x in 0f..w && noteTopLeft.y in 0f..h) {
-                    drawText(
-                        textMeasurer = textMeasurer,
-                        text = glyph,
-                        topLeft = noteTopLeft,
-                        style = TextStyle(
-                            color = inkColor.copy(alpha = alpha),
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
-                }
+            // 430x680 stage transform: u = min(w/450, h/520) on wide, min(w/430, h/720) on compact
+            val u = if (w < 500.dp.toPx()) {
+                min(w / 430f, h / 720f)
+            } else {
+                min(w / 450f, h / 520f)
             }
+            val stageW = 430f * u
+            val stageH = 680f * u
+            val ox = (w - stageW) * 0.5f
+            val oy = (h - stageH) * 0.46f
 
-            // Rising Balloon on curtain reveal
-            if (revealProgress > 0.01f) {
-                val balloonX = w * 0.5f
-                val balloonY = curtainBottomY + 24.dp.toPx()
-                drawLine(
-                    color = inkColor,
-                    start = Offset(balloonX, balloonY + 18.dp.toPx()),
-                    end = Offset(balloonX, curtainBottomY),
-                    strokeWidth = 2.5.dp.toPx()
-                )
-                drawOval(
-                    color = inkColor,
-                    topLeft = Offset(balloonX - 18.dp.toPx(), balloonY - 22.dp.toPx()),
-                    size = Size(36.dp.toPx(), 44.dp.toPx())
+            // Twinkling stars around stage
+            val starCoords = arrayOf(
+                Offset(ox + 72f * u, oy + 145f * u),
+                Offset(ox + 356f * u, oy + 160f * u),
+                Offset(ox + 85f * u, oy + 475f * u),
+                Offset(ox + 350f * u, oy + 455f * u)
+            )
+            for (i in starCoords.indices) {
+                val sc = 0.6f + 0.4f * abs(sin(gatePulseSec * 2.2f + i * 1.4f))
+                drawFourPointStar(
+                    path = starPath,
+                    center = starCoords[i],
+                    radius = 7f * u * sc,
+                    color = ink.copy(alpha = 0.45f * sc)
                 )
             }
-        }
 
-        // Bottom Status Pill (fades smoothly during curtain reveal)
-        if (revealProgress < 0.35f) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 52.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val pulseAlpha = 0.45f + 0.55f * ((sin(phase * 1.8f) + 1f) * 0.5f)
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(inkColor.copy(alpha = pulseAlpha))
-                    )
-                    Text(
-                        text = "$statusText ${(animatedProgress * 100).toInt()}%",
-                        color = textColor,
-                        fontFamily = LatoFontFamily,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Box(
-                    modifier = Modifier
-                        .size(width = 180.dp, height = 5.dp)
-                        .clip(CircleShape)
-                        .background(inkColor.copy(alpha = 0.22f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Transparent)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(animatedProgress.coerceAtLeast(0.05f))
-                                .height(5.dp)
-                                .clip(CircleShape)
-                                .background(inkColor)
-                        )
+            // Act weights across timelineT
+            val singPhase = ((timelineT - 0f) / 0.22f).coerceIn(0f, 1f)
+            val drinkWeight = smoothPulse(timelineT, 0.18f, 0.26f, 0.40f, 0.46f)
+            val feedWeight = smoothPulse(timelineT, 0.38f, 0.46f, 0.72f, 0.78f)
+            val laughWeight = smoothPulse(timelineT, 0.50f, 0.58f, 0.72f, 0.78f)
+            val balloonWeight = ((timelineT - 0.70f) / 0.30f).coerceIn(0f, 1f)
+
+            // Mascot center shifts left during feed/giggle act
+            val mascotShiftX = -78f * u * feedWeight
+            val bounceY = -10f * u * abs(sin(gatePulseSec * 4.2f)) * (1f - drinkWeight * 0.6f)
+            val mcX = ox + 215f * u + mascotShiftX
+            val mcY = oy + 318f * u + bounceY
+
+            // Act 1 singing musical notes
+            if (timelineT < 0.28f) {
+                val noteAlpha = (1f - (timelineT / 0.28f)).coerceIn(0f, 1f)
+                val n1Y = mcY - 76f * u - ((gatePulseSec * 28f) % 24f) * u
+                val n2Y = mcY - 88f * u - (((gatePulseSec + 0.5f) * 28f) % 24f) * u
+                drawText(
+                    textLayoutResult = noteLayout1,
+                    topLeft = Offset(mcX - 72f * u, n1Y),
+                    alpha = noteAlpha
+                )
+                drawText(
+                    textLayoutResult = noteLayout2,
+                    topLeft = Offset(mcX + 54f * u, n2Y),
+                    alpha = noteAlpha
+                )
+            }
+
+            // Act 3/4 scrolling .feedW skeleton cards + "hahaha" card on right
+            if (feedWeight > 0.02f) {
+                val feedX = ox + 225f * u
+                val feedY = oy + 236f * u
+                val feedW = 148f * u
+                val feedH = 166f * u
+                drawRoundRect(
+                    color = cardShadow.copy(alpha = 0.24f * feedWeight),
+                    topLeft = Offset(feedX + 3f * u, feedY + 5f * u),
+                    size = Size(feedW, feedH),
+                    cornerRadius = CornerRadius(18f * u)
+                )
+                drawRoundRect(
+                    color = cardFill.copy(alpha = 0.96f * feedWeight),
+                    topLeft = Offset(feedX, feedY),
+                    size = Size(feedW, feedH),
+                    cornerRadius = CornerRadius(18f * u)
+                )
+                drawRoundRect(
+                    color = ink.copy(alpha = 0.7f * feedWeight),
+                    topLeft = Offset(feedX, feedY),
+                    size = Size(feedW, feedH),
+                    cornerRadius = CornerRadius(18f * u),
+                    style = Stroke(width = 2.4f * u)
+                )
+
+                val scrollOff = ((gatePulseSec * 42f) % 46f) * u
+                for (row in 0..2) {
+                    val itemY = feedY + 18f * u + row * 46f * u - scrollOff * 0.45f
+                    if (itemY > feedY + 8f * u && itemY + 34f * u < feedY + feedH - 8f * u) {
+                        if (row == 1 && laughWeight > 0.2f) {
+                            drawRoundRect(
+                                color = juiceColor.copy(alpha = 0.16f * laughWeight),
+                                topLeft = Offset(feedX + 12f * u, itemY),
+                                size = Size(feedW - 24f * u, 34f * u),
+                                cornerRadius = CornerRadius(10f * u)
+                            )
+                            drawText(
+                                textLayoutResult = hahaLayout,
+                                topLeft = Offset(feedX + 24f * u, itemY + 6f * u),
+                                alpha = laughWeight
+                            )
+                        } else {
+                            drawRoundRect(
+                                color = ink.copy(alpha = 0.18f * feedWeight),
+                                topLeft = Offset(feedX + 12f * u, itemY),
+                                size = Size(feedW - 24f * u, 32f * u),
+                                cornerRadius = CornerRadius(10f * u)
+                            )
+                            drawRoundRect(
+                                color = ink.copy(alpha = 0.34f * feedWeight),
+                                topLeft = Offset(feedX + 22f * u, itemY + 10f * u),
+                                size = Size((feedW - 44f * u) * 0.72f, 8f * u),
+                                cornerRadius = CornerRadius(4f * u)
+                            )
+                        }
                     }
                 }
             }
+
+            // Speech-bubble mascot body with bottom-left tail
+            val mw = 112f * u
+            val mh = 94f * u
+            val ml = mcX - mw * 0.5f
+            val mt = mcY - mh * 0.5f
+            val mrCorner = 30f * u
+            mascotPath.reset()
+            mascotPath.addRoundRect(
+                androidx.compose.ui.geometry.RoundRect(
+                    rect = Rect(ml, mt, ml + mw, mt + mh),
+                    cornerRadius = CornerRadius(mrCorner, mrCorner)
+                )
+            )
+            // Tail on bottom-left
+            mascotPath.moveTo(ml + 24f * u, mt + mh - 3f * u)
+            mascotPath.lineTo(ml + 10f * u, mt + mh + 16f * u)
+            mascotPath.lineTo(ml + 42f * u, mt + mh - 2f * u)
+            mascotPath.close()
+
+            drawPath(mascotPath, color = cardShadow.copy(alpha = 0.32f))
+            drawPath(mascotPath, color = mascotFill)
+            drawPath(
+                mascotPath,
+                color = ink,
+                style = Stroke(width = 3.6f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+
+            // Cheeks
+            drawCircle(
+                color = blushColor.copy(alpha = 0.72f),
+                radius = 7.5f * u,
+                center = Offset(mcX - 30f * u, mcY + 8f * u)
+            )
+            drawCircle(
+                color = blushColor.copy(alpha = 0.72f),
+                radius = 7.5f * u,
+                center = Offset(mcX + 30f * u, mcY + 8f * u)
+            )
+
+            // Eyes with blink + gaze tracking during feed act
+            val blinkCycle = gatePulseSec % 3.2f
+            val eyeSquash = if (blinkCycle > 3.04f) 0.15f else 1f
+            val gazeX = if (feedWeight > 0.1f) 3.5f * u * feedWeight else 0f
+            val gazeY = if (feedWeight > 0.1f) sin(gatePulseSec * 2.8f) * 3f * u * feedWeight else 0f
+            val eyeL = Offset(mcX - 20f * u + gazeX, mcY - 8f * u + gazeY)
+            val eyeR = Offset(mcX + 20f * u + gazeX, mcY - 8f * u + gazeY)
+            drawOval(
+                color = ink,
+                topLeft = Offset(eyeL.x - 5.5f * u, eyeL.y - 7f * u * eyeSquash),
+                size = Size(11f * u, (14f * u * eyeSquash).coerceAtLeast(2f))
+            )
+            drawOval(
+                color = ink,
+                topLeft = Offset(eyeR.x - 5.5f * u, eyeR.y - 7f * u * eyeSquash),
+                size = Size(11f * u, (14f * u * eyeSquash).coerceAtLeast(2f))
+            )
+            if (eyeSquash > 0.5f) {
+                drawCircle(color = Color.White, radius = 2.2f * u, center = Offset(eyeL.x - 1.5f * u, eyeL.y - 2.5f * u))
+                drawCircle(color = Color.White, radius = 2.2f * u, center = Offset(eyeR.x - 1.5f * u, eyeR.y - 2.5f * u))
+            }
+
+            // Mouth: O-sing in Act 1, sip in Act 2, wide giggle in Act 4, happy smile otherwise
+            when {
+                drinkWeight > 0.25f -> {
+                    drawCircle(color = mouthColor, radius = 5f * u, center = Offset(mcX, mcY + 13f * u))
+                }
+                laughWeight > 0.2f -> {
+                    drawArc(
+                        color = mouthColor,
+                        startAngle = 0f,
+                        sweepAngle = 180f,
+                        useCenter = true,
+                        topLeft = Offset(mcX - 13f * u, mcY + 4f * u),
+                        size = Size(26f * u, 16f * u)
+                    )
+                }
+                singPhase in 0.01f..0.95f -> {
+                    val mRad = (5f + 2.5f * abs(sin(gatePulseSec * 6f))) * u
+                    drawOval(
+                        color = mouthColor,
+                        topLeft = Offset(mcX - mRad * 0.8f, mcY + 6f * u),
+                        size = Size(mRad * 1.6f, mRad * 2f)
+                    )
+                }
+                else -> {
+                    drawArc(
+                        color = ink,
+                        startAngle = 10f,
+                        sweepAngle = 160f,
+                        useCenter = false,
+                        topLeft = Offset(mcX - 11f * u, mcY + 3f * u),
+                        size = Size(22f * u, 12f * u),
+                        style = Stroke(width = 3f * u, cap = StrokeCap.Round)
+                    )
+                }
+            }
+
+            // Giggle "ha ha ha!" above mascot
+            if (laughWeight > 0.1f) {
+                val giggleY = mt - 26f * u - 5f * u * abs(sin(gatePulseSec * 5f))
+                drawText(
+                    textLayoutResult = giggleLayout,
+                    topLeft = Offset(mcX - giggleLayout.size.width * 0.5f, giggleY),
+                    alpha = laughWeight
+                )
+            }
+
+            // Act 2: Cup + diagonal striped straw + draining wavy juice
+            if (drinkWeight > 0.02f) {
+                val cupW = 54f * u
+                val cupH = 66f * u
+                val cupX = mcX + 66f * u
+                val cupY = mcY + 18f * u
+                val drainFraction = ((timelineT - 0.22f) / 0.20f).coerceIn(0f, 1f)
+                val fillRatio = (0.82f * (1f - drainFraction * 0.72f)).coerceIn(0.15f, 0.85f)
+
+                // Striped straw
+                drawLine(
+                    color = ink,
+                    start = Offset(cupX + cupW * 0.55f, cupY + cupH * 0.4f),
+                    end = Offset(mcX + 6f * u, mcY + 13f * u),
+                    strokeWidth = 5.5f * u,
+                    cap = StrokeCap.Round
+                )
+
+                cupPath.reset()
+                cupPath.moveTo(cupX, cupY)
+                cupPath.lineTo(cupX + cupW, cupY)
+                cupPath.lineTo(cupX + cupW * 0.85f, cupY + cupH)
+                cupPath.lineTo(cupX + cupW * 0.15f, cupY + cupH)
+                cupPath.close()
+
+                drawPath(cupPath, color = cardFill.copy(alpha = 0.85f * drinkWeight))
+
+                // Wavy juice inside cup clipped to cupPath
+                clipPath(cupPath) {
+                    val fluidTop = cupY + cupH * (1f - fillRatio)
+                    juicePath.reset()
+                    juicePath.moveTo(cupX, cupY + cupH)
+                    juicePath.lineTo(cupX, fluidTop)
+                    val wAmp = 3.5f * u
+                    juicePath.quadraticBezierTo(
+                        cupX + cupW * 0.25f,
+                        fluidTop + sin(gatePulseSec * 5f) * wAmp,
+                        cupX + cupW * 0.5f,
+                        fluidTop
+                    )
+                    juicePath.quadraticBezierTo(
+                        cupX + cupW * 0.75f,
+                        fluidTop - sin(gatePulseSec * 5f) * wAmp,
+                        cupX + cupW,
+                        fluidTop
+                    )
+                    juicePath.lineTo(cupX + cupW, cupY + cupH)
+                    juicePath.close()
+                    drawPath(juicePath, color = juiceColor.copy(alpha = 0.88f * drinkWeight))
+                }
+                drawPath(
+                    cupPath,
+                    color = ink.copy(alpha = drinkWeight),
+                    style = Stroke(width = 3f * u, join = StrokeJoin.Round)
+                )
+            }
+
+            // Act 5: Mini balloon inflating into ribbed balM balloon + concentric ripples + "wooh!"
+            if (balloonWeight > 0.02f) {
+                val popProgress = ((balloonWeight - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                val bScale = (0.35f + popProgress * 0.78f).coerceAtMost(1.15f)
+                val bx = ox + 215f * u
+                val by = oy + 190f * u - popProgress * 55f * u
+                val brx = 40f * u * bScale
+                val bry = 48f * u * bScale
+
+                // Concentric ripples at peak
+                if (popProgress > 0.35f) {
+                    val rPhase = ((popProgress - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                    for (ring in 1..2) {
+                        val rr = (brx * 1.1f) + (rPhase + ring * 0.25f) * 44f * u
+                        val ra = ((1f - rPhase) * 0.45f).coerceIn(0f, 0.45f)
+                        drawCircle(
+                            color = ink.copy(alpha = ra),
+                            radius = rr,
+                            center = Offset(bx, by),
+                            style = Stroke(width = 2.2f * u)
+                        )
+                    }
+                    drawText(
+                        textLayoutResult = woohLayout,
+                        topLeft = Offset(bx + brx + 12f * u, by - 14f * u),
+                        alpha = (popProgress * 1.4f).coerceIn(0f, 1f)
+                    )
+                }
+
+                // Balloon string
+                drawLine(
+                    color = ink.copy(alpha = balloonWeight),
+                    start = Offset(bx, by + bry),
+                    end = Offset(bx - 4f * u, by + bry + 42f * u),
+                    strokeWidth = 2.4f * u,
+                    cap = StrokeCap.Round
+                )
+
+                // Balloon body (ribbed purple oval)
+                balloonPath.reset()
+                balloonPath.addOval(Rect(bx - brx, by - bry, bx + brx, by + bry))
+                drawPath(balloonPath, color = juiceColor.copy(alpha = balloonWeight))
+                // Center highlight rib
+                drawOval(
+                    color = Color.White.copy(alpha = 0.22f * balloonWeight),
+                    topLeft = Offset(bx - brx * 0.45f, by - bry * 0.92f),
+                    size = Size(brx * 0.90f, bry * 1.84f)
+                )
+                drawPath(
+                    balloonPath,
+                    color = ink.copy(alpha = balloonWeight),
+                    style = Stroke(width = 3f * u)
+                )
+            }
+
+            // Bottom scalloped wavy cloth hem (#curtain .cbg::after)
+            val waveCount = 6
+            val waveStep = w / waveCount
+            val baseY = h - hemH * 0.55f
+            val amp = 14.dp.toPx()
+            hemPath.reset()
+            hemPath.moveTo(0f, h - hemH)
+            hemPath.lineTo(w, h - hemH)
+            hemPath.lineTo(w, baseY)
+            for (i in waveCount - 1 downTo 0) {
+                val xEnd = i * waveStep
+                val xMid = xEnd + waveStep * 0.5f
+                val ctrlY = if (i % 2 == 0) baseY + amp else baseY - amp * 0.7f
+                hemPath.quadraticBezierTo(xMid, ctrlY, xEnd, baseY)
+            }
+            hemPath.close()
+            drawPath(hemPath, color = hemFill)
+
+            hemStrokePath.reset()
+            hemStrokePath.moveTo(0f, baseY)
+            for (i in 0 until waveCount) {
+                val xNext = (i + 1) * waveStep
+                val xMid = i * waveStep + waveStep * 0.5f
+                val ctrlY = if (i % 2 == 0) baseY + amp else baseY - amp * 0.7f
+                hemStrokePath.quadraticBezierTo(xMid, ctrlY, xNext, baseY)
+            }
+            drawPath(
+                hemStrokePath,
+                color = ink,
+                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+            )
         }
+
+        // Exact bottom #loader-status: 4.dp dot + status text only (NO % number, NO bar)
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 22.dp, start = 20.dp, end = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(4.dp)
+                    .background(ink.copy(alpha = statusDotAlpha.coerceIn(0.3f, 1f)), CircleShape)
+            )
+            Text(
+                text = statusText.ifBlank { "Connecting..." },
+                color = statusColor,
+                fontFamily = LatoFontFamily,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawFourPointStar(
+    path: Path,
+    center: Offset,
+    radius: Float,
+    color: Color
+) {
+    val inner = radius * 0.28f
+    path.reset()
+    path.moveTo(center.x, center.y - radius)
+    path.quadraticBezierTo(center.x + inner * 0.35f, center.y - inner * 0.35f, center.x + radius, center.y)
+    path.quadraticBezierTo(center.x + inner * 0.35f, center.y + inner * 0.35f, center.x, center.y + radius)
+    path.quadraticBezierTo(center.x - inner * 0.35f, center.y + inner * 0.35f, center.x - radius, center.y)
+    path.quadraticBezierTo(center.x - inner * 0.35f, center.y - inner * 0.35f, center.x, center.y - radius)
+    path.close()
+    drawPath(path, color = color)
+}
+
+private fun smoothPulse(x: Float, start: Float, fullIn: Float, fullOut: Float, end: Float): Float {
+    return when {
+        x <= start || x >= end -> 0f
+        x < fullIn -> ((x - start) / (fullIn - start)).coerceIn(0f, 1f)
+        x <= fullOut -> 1f
+        else -> ((end - x) / (end - fullOut)).coerceIn(0f, 1f)
     }
 }

@@ -10,11 +10,13 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Firebase, OneSignal, Media3, OkHttp
+# Firebase, OneSignal, Media3, OkHttp, Coil
 -keep class com.google.firebase.** { *; }
 -keep class com.onesignal.** { *; }
+-keep class coil3.** { *; }
 -dontwarn com.google.firebase.**
 -dontwarn com.onesignal.**
+-dontwarn coil3.**
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn org.conscrypt.**

@@ -12,6 +12,7 @@ import com.bhavishya.messenger.data.model.UserSettingsData
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 import java.util.UUID
 import javax.crypto.SecretKey
 
@@ -22,10 +23,13 @@ data class ToroshiaDailyCache(
     val questions: List<String> = emptyList()
 )
 
-class PreferencesManager(context: Context) {
+class PreferencesManager(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("bhavishya_messenger_prefs", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val profileCacheDir: File by lazy {
+        File(context.cacheDir, "profiles").apply { mkdirs() }
+    }
 
     fun getOrCreateDeviceId(): String {
         val existing = prefs.getString("chat_device_id", null)
@@ -97,12 +101,35 @@ class PreferencesManager(context: Context) {
     }
 
     fun clearSession() {
-        prefs.edit()
+        val currentUser = prefs.getString("chat_username", null)
+        val editor = prefs.edit()
             .remove("chat_username")
             .remove("user_is_admin")
             .remove("user_channel")
             .putBoolean("valid_session", false)
-            .apply()
+        if (!currentUser.isNullOrBlank()) {
+            editor.remove("chat_cache_session_key_${StringNormalizer.getFirebaseSafeUserKey(currentUser)}")
+        }
+        editor.apply()
+    }
+
+    fun saveChatCacheSessionKey(username: String, key: SecretKey) {
+        val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
+        prefs.edit().putString("chat_cache_session_key_$safeKey", CryptoManager.exportChatCacheKey(key)).apply()
+    }
+
+    fun getChatCacheSessionKey(username: String): SecretKey? {
+        val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
+        val encoded = prefs.getString("chat_cache_session_key_$safeKey", null) ?: return null
+        return CryptoManager.importChatCacheKey(encoded)
+    }
+
+    fun getPrivateOtpCooldownUntil(channelId: String, purpose: String): Long {
+        return prefs.getLong("private_channel_${channelId}_${purpose}_otp_resend_until", 0L)
+    }
+
+    fun setPrivateOtpCooldownUntil(channelId: String, purpose: String, untilMs: Long) {
+        prefs.edit().putLong("private_channel_${channelId}_${purpose}_otp_resend_until", untilMs).apply()
     }
 
     fun savePrivateChannelSession(session: PrivateChannelSession) {
@@ -138,15 +165,53 @@ class PreferencesManager(context: Context) {
         prefs.edit().putBoolean("current_device_notifications", enabled).apply()
     }
 
-    fun getCachedUserSettings(username: String): UserSettingsData {
-        val key = "user_settings_${StringNormalizer.getFirebaseSafeUserKey(username)}"
-        val raw = prefs.getString(key, null) ?: return UserSettingsData()
-        return runCatching { json.decodeFromString<UserSettingsData>(raw) }.getOrDefault(UserSettingsData())
+    fun saveCachedUserSettings(username: String, settings: UserSettingsData) {
+        val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
+        if (settings.profileImage.isNotBlank()) {
+            saveCachedProfileImage(safeKey, settings.profileImage)
+        }
+        // Keep SharedPreferences XML lean by stripping large inline data URIs (stored in profile cache dir)
+        val compact = if (settings.profileImage.startsWith("data:") && settings.profileImage.length > 4096) {
+            settings.copy(profileImage = "")
+        } else settings
+        prefs.edit().putString("user_settings_$safeKey", json.encodeToString(compact)).apply()
     }
 
-    fun saveCachedUserSettings(username: String, settings: UserSettingsData) {
-        val key = "user_settings_${StringNormalizer.getFirebaseSafeUserKey(username)}"
-        prefs.edit().putString(key, json.encodeToString(settings)).apply()
+    fun getCachedUserSettings(username: String): UserSettingsData {
+        val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
+        val raw = prefs.getString("user_settings_$safeKey", null)
+        val base = if (raw != null) runCatching { json.decodeFromString<UserSettingsData>(raw) }.getOrDefault(UserSettingsData()) else UserSettingsData()
+        val cachedImg = getCachedProfileImage(safeKey)
+        return if (base.profileImage.isBlank() && !cachedImg.isNullOrBlank()) {
+            base.copy(profileImage = cachedImg)
+        } else base
+    }
+
+    fun saveCachedProfileImage(usernameOrSafeKey: String, imageUrlOrData: String?) {
+        val safeKey = StringNormalizer.getFirebaseSafeUserKey(usernameOrSafeKey)
+        val file = File(profileCacheDir, "$safeKey.txt")
+        if (imageUrlOrData.isNullOrBlank()) {
+            runCatching { if (file.exists()) file.delete() }
+            prefs.edit().remove("profile_image_$safeKey").apply()
+            return
+        }
+        if (imageUrlOrData.length > 4096) {
+            runCatching { file.writeText(imageUrlOrData, Charsets.UTF_8) }
+            prefs.edit().putString("profile_image_$safeKey", "__FILE__").apply()
+        } else {
+            runCatching { if (file.exists()) file.delete() }
+            prefs.edit().putString("profile_image_$safeKey", imageUrlOrData).apply()
+        }
+    }
+
+    fun getCachedProfileImage(usernameOrSafeKey: String): String? {
+        val safeKey = StringNormalizer.getFirebaseSafeUserKey(usernameOrSafeKey)
+        val stored = prefs.getString("profile_image_$safeKey", null) ?: return null
+        if (stored == "__FILE__") {
+            val file = File(profileCacheDir, "$safeKey.txt")
+            return runCatching { if (file.exists()) file.readText(Charsets.UTF_8).takeIf { it.isNotBlank() } else null }.getOrNull()
+        }
+        return stored.takeIf { it.isNotBlank() }
     }
 
     fun getRecentReactions(): List<String> {
@@ -223,6 +288,13 @@ class PreferencesManager(context: Context) {
         val next = prefs.getInt(key, 0) + 1
         prefs.edit().putInt(key, next).apply()
         return next
+    }
+
+    fun hasShownToroshiaIntroLifetime(username: String): Boolean =
+        prefs.getBoolean("toroshia_intro_lifetime_v2_${StringNormalizer.getFirebaseSafeUserKey(username)}", false)
+
+    fun markToroshiaIntroShownLifetime(username: String) {
+        prefs.edit().putBoolean("toroshia_intro_lifetime_v2_${StringNormalizer.getFirebaseSafeUserKey(username)}", true).apply()
     }
 
     fun saveToroshiaCache(username: String, cache: ToroshiaDailyCache, key: SecretKey?) {

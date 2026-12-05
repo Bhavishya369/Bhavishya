@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -160,8 +162,8 @@ fun VideoEditorDialog(
     }
 
     fun formatSec(ms: Long): String {
-        val total = (ms / 1000.0)
-        return String.format("%.1fs", total)
+        val total = (ms / 1000L).coerceAtLeast(0L)
+        return "%d:%02d".format(total / 60L, total % 60L)
     }
 
     fun startExport() {
@@ -230,71 +232,58 @@ fun VideoEditorDialog(
         onDismissRequest = { if (!isExporting) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !isExporting)
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF0D0F14))
                 .statusBarsPadding()
-                .navigationBarsPadding()
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.Center
         ) {
-            // Header
-            Row(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF151821))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .widthIn(max = 720.dp)
+                    .fillMaxSize()
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(enabled = !isExporting, onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Cancel", tint = Color.White)
-                    }
-                    Text("Video Editor", color = Color.White, fontFamily = LatoFontFamily, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                }
-                Button(
-                    enabled = durationMs > 0L && !isExporting,
-                    onClick = {
-                        player.pause()
-                        startExport()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
-                    shape = RoundedCornerShape(8.dp)
+                // Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF151821))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(primaryActionLabel, fontFamily = LatoFontFamily, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            // Video Preview Surface
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .background(Color.Black),
-                contentAlignment = Alignment.Center
-            ) {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            this.player = player
-                            useController = false
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(enabled = !isExporting, onClick = onDismiss) {
+                            Icon(Icons.Default.Close, contentDescription = "Cancel", tint = Color.White)
                         }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                        Column {
+                            Text("Edit Video", color = Color.White, fontFamily = LatoFontFamily, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            Text("Duration ${formatSec(durationMs)}", color = Color.LightGray, fontFamily = LatoFontFamily, fontSize = 11.sp)
+                        }
+                    }
+                    Button(
+                        enabled = durationMs > 0L && !isExporting,
+                        onClick = {
+                            player.pause()
+                            startExport()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(primaryActionLabel, fontFamily = LatoFontFamily, fontWeight = FontWeight.Bold)
+                    }
+                }
 
-                // Center Play/Pause Overlay
+                // Video Preview Surface (tap toggles play/pause, auto-hides 72dp circle while playing)
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(Color.Black)
                         .clickable {
                             if (isPlaying) player.pause() else {
                                 if (player.currentPosition < trimStartMs || player.currentPosition >= trimEndMs) {
@@ -305,14 +294,56 @@ fun VideoEditorDialog(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = "Play/Pause",
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp)
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                this.player = player
+                                useController = false
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
                     )
+
+                    if (!isPlaying) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.58f))
+                                .border(1.5.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
+                    }
+
+                    // Bottom-left M:SS / M:SS time counter pill
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(12.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "${formatSec(playheadMs)} / ${formatSec(durationMs)}",
+                            color = Color.White,
+                            fontFamily = LatoFontFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
-            }
 
             // CapCut-style Dual-Handle Trim Timeline & Toolbar
             Column(
@@ -347,19 +378,19 @@ fun VideoEditorDialog(
                     Text("End: ${formatSec(trimEndMs)}", color = Color.LightGray, fontSize = 12.sp, fontFamily = LatoFontFamily)
                 }
 
-                // Dual-Handle Trim Track
+                // Dual-Handle Trim Track (32dp bar + 22x44dp handles, un-clamped seek)
                 val total = durationMs.coerceAtLeast(1L).toFloat()
                 var dragHandle by remember { mutableStateOf("none") }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .height(46.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFF222634))
                         .pointerInput(durationMs) {
                             detectTapGestures { offset ->
                                 val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                val seekMs = (frac * total).toLong().coerceIn(trimStartMs, trimEndMs)
+                                val seekMs = (frac * total).toLong().coerceIn(0L, durationMs)
                                 player.seekTo(seekMs)
                                 playheadMs = seekMs
                             }
@@ -393,7 +424,7 @@ fun VideoEditorDialog(
                                             playheadMs = trimEndMs
                                         }
                                         "playhead" -> {
-                                            val s = ms.coerceIn(trimStartMs, trimEndMs)
+                                            val s = ms.coerceIn(0L, durationMs)
                                             player.seekTo(s)
                                             playheadMs = s
                                         }
@@ -406,35 +437,54 @@ fun VideoEditorDialog(
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val w = size.width
                         val h = size.height
+                        val trackH = 32.dp.toPx().coerceAtMost(h)
+                        val trackTop = (h - trackH) * 0.5f
                         val startX = (trimStartMs / total) * w
                         val endX = (trimEndMs / total) * w
                         val playX = (playheadMs / total) * w
 
                         // Inactive outside areas
-                        drawRect(Color.Black.copy(alpha = 0.55f), Offset.Zero, Size(startX, h))
-                        drawRect(Color.Black.copy(alpha = 0.55f), Offset(endX, 0f), Size((w - endX).coerceAtLeast(0f), h))
+                        drawRect(Color.Black.copy(alpha = 0.55f), Offset(0f, trackTop), Size(startX, trackH))
+                        drawRect(Color.Black.copy(alpha = 0.55f), Offset(endX, trackTop), Size((w - endX).coerceAtLeast(0f), trackH))
 
-                        // Active Purple Range Frame
+                        // Active Blue Range Frame
                         drawRoundRect(
-                            color = Color(0xFF7C3AED),
-                            topLeft = Offset(startX, 2.dp.toPx()),
-                            size = Size((endX - startX).coerceAtLeast(4f), h - 4.dp.toPx()),
+                            color = Color(0xFF3B82F6),
+                            topLeft = Offset(startX, trackTop),
+                            size = Size((endX - startX).coerceAtLeast(4f), trackH),
                             cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx())
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5.dp.toPx())
                         )
 
-                        // Left & Right Grab Handles
+                        // Left & Right 22x44dp Grab Handles with grip lines
+                        val handleW = 22.dp.toPx()
+                        val handleH = 44.dp.toPx().coerceAtMost(h)
+                        val handleTop = (h - handleH) * 0.5f
+                        val leftHandleX = (startX - handleW * 0.5f).coerceIn(0f, (w - handleW).coerceAtLeast(0f))
+                        val rightHandleX = (endX - handleW * 0.5f).coerceIn(0f, (w - handleW).coerceAtLeast(0f))
                         drawRoundRect(
-                            color = Color(0xFF7C3AED),
-                            topLeft = Offset((startX - 7.dp.toPx()).coerceAtLeast(0f), 0f),
-                            size = Size(14.dp.toPx(), h),
-                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                            color = Color(0xFF3B82F6),
+                            topLeft = Offset(leftHandleX, handleTop),
+                            size = Size(handleW, handleH),
+                            cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                        )
+                        drawLine(
+                            color = Color.White,
+                            start = Offset(leftHandleX + handleW * 0.5f, handleTop + 10.dp.toPx()),
+                            end = Offset(leftHandleX + handleW * 0.5f, handleTop + handleH - 10.dp.toPx()),
+                            strokeWidth = 2.dp.toPx()
                         )
                         drawRoundRect(
-                            color = Color(0xFF7C3AED),
-                            topLeft = Offset((endX - 7.dp.toPx()).coerceAtMost(w - 14.dp.toPx()), 0f),
-                            size = Size(14.dp.toPx(), h),
-                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                            color = Color(0xFF3B82F6),
+                            topLeft = Offset(rightHandleX, handleTop),
+                            size = Size(handleW, handleH),
+                            cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                        )
+                        drawLine(
+                            color = Color.White,
+                            start = Offset(rightHandleX + handleW * 0.5f, handleTop + 10.dp.toPx()),
+                            end = Offset(rightHandleX + handleW * 0.5f, handleTop + handleH - 10.dp.toPx()),
+                            strokeWidth = 2.dp.toPx()
                         )
 
                         // Playhead Line
@@ -447,7 +497,7 @@ fun VideoEditorDialog(
                     }
                 }
 
-                // Toolbar Buttons: Preview / Muted / Reset
+                // Toolbar Buttons: Preview / Audio (green when on) / Reset (keeps mute state)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -464,18 +514,21 @@ fun VideoEditorDialog(
                         Spacer(Modifier.width(4.dp))
                         Text("Preview", color = Color.White, fontSize = 12.sp)
                     }
-                    OutlinedButton(
+                    Button(
                         enabled = !isExporting,
                         onClick = {
                             isMuted = !isMuted
                             player.volume = if (isMuted) 0f else 1f
                         },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isMuted) Color(0xFF374151) else Color(0xFF10B981)
+                        ),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(
                             imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = null,
-                            tint = if (isMuted) Color(0xFFF59E0B) else Color(0xFF10B981),
+                            tint = Color.White,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(4.dp))
@@ -486,8 +539,6 @@ fun VideoEditorDialog(
                         onClick = {
                             trimStartMs = 0L
                             trimEndMs = durationMs
-                            isMuted = true
-                            player.volume = 0f
                             player.seekTo(0L)
                             playheadMs = 0L
                         },
@@ -505,6 +556,36 @@ fun VideoEditorDialog(
                     fontSize = 11.sp,
                     fontFamily = LatoFontFamily
                 )
+            }
+            }
+
+            if (isExporting) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.6f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(min = 240.dp, max = 300.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF151821))
+                            .border(1.dp, Color(0xFF2D3142), RoundedCornerShape(16.dp))
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(color = Color(0xFF3B82F6))
+                        Text("Processing video...", color = Color.White, fontFamily = LatoFontFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        LinearProgressIndicator(
+                            progress = { exportProgress.coerceIn(0f, 1f) },
+                            color = Color(0xFF3B82F6),
+                            trackColor = Color(0xFF2D3142),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
         }
     }

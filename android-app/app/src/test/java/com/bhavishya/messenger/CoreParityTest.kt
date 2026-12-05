@@ -3,6 +3,9 @@ package com.bhavishya.messenger
 import com.bhavishya.messenger.core.CryptoManager
 import com.bhavishya.messenger.core.MorseCodeEngine
 import com.bhavishya.messenger.core.StringNormalizer
+import com.bhavishya.messenger.data.model.ChatMessage
+import com.bhavishya.messenger.data.model.FileAttachmentData
+import com.bhavishya.messenger.ui.editors.buildGalleryMediaItems
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,5 +86,38 @@ class CoreParityTest {
         assertEquals("O", MorseCodeEngine.decode("---"))
         assertEquals("5", MorseCodeEngine.decode("....."))
         assertEquals("••—", MorseCodeEngine.formatBufferDisplay("..-"))
+    }
+
+    @Test
+    fun `gallery includes image and video file attachments but skips other files and ghosts`() {
+        val messages = listOf(
+            ChatMessage(
+                name = "Alice",
+                time = "10:00",
+                fileData = FileAttachmentData(name = "photo.webp", url = "https://example.com/photo.webp")
+            ),
+            ChatMessage(
+                name = "Bob",
+                time = "10:01",
+                fileData = FileAttachmentData(name = "clip.mkv", url = "https://example.com/clip.mkv")
+            ),
+            ChatMessage(
+                name = "Carol",
+                fileData = FileAttachmentData(name = "notes.txt", url = "https://example.com/notes.txt")
+            ),
+            ChatMessage(
+                name = "Ghost",
+                isGhost = true,
+                fileData = FileAttachmentData(name = "ghost.png", url = "https://example.com/ghost.png")
+            )
+        )
+
+        val items = buildGalleryMediaItems(messages)
+
+        assertEquals(2, items.size)
+        assertEquals("https://example.com/photo.webp", items[0].url)
+        assertEquals(false, items[0].isVideo)
+        assertEquals("https://example.com/clip.mkv", items[1].url)
+        assertTrue(items[1].isVideo)
     }
 }

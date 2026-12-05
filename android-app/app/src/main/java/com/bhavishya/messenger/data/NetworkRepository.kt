@@ -99,6 +99,7 @@ class NetworkRepository {
             put("username", username)
             put("playerId", playerId)
             put("deviceId", deviceId)
+            put("label", deviceLabel)
             put("deviceLabel", deviceLabel)
             put("enabled", enabled)
         }
@@ -117,6 +118,7 @@ class NetworkRepository {
         val body = JSONObject().apply {
             put("username", username)
             put("deviceId", deviceId)
+            put("offline", true)
             put("notifyWhenOffline", notifyWhenOffline)
         }
         val req = Request.Builder()
@@ -752,8 +754,15 @@ class NetworkRepository {
     }
 
     companion object {
-        fun getCloudinaryThumbUrl(url: String, isVideo: Boolean): String {
-            if (!url.contains("res.cloudinary.com")) return url
+        private val PLAYABLE_VIDEO_EXT_REGEX = Regex("\\.(mkv|mov)(\\?|$)", RegexOption.IGNORE_CASE)
+
+        fun getCloudinaryThumbUrl(url: String, isVideo: Boolean): String? {
+            if (!url.contains("res.cloudinary.com", ignoreCase = true)) {
+                return if (isVideo) null else url
+            }
+            if (url.contains("/raw/upload/")) {
+                return if (isVideo) null else url
+            }
             return if (isVideo) {
                 url.replace("/upload/", "/upload/so_0,f_jpg,q_auto,w_320,h_320,c_fill/")
             } else {
@@ -762,11 +771,13 @@ class NetworkRepository {
         }
 
         fun getPlayableCloudinaryVideoUrl(url: String): String {
-            if (!url.contains("res.cloudinary.com")) return url
-            val lower = url.lowercase()
-            return if (lower.endsWith(".mkv") || lower.endsWith(".mov")) {
-                url.replace("/upload/", "/upload/f_mp4/")
-            } else url
+            if (!url.contains("res.cloudinary.com", ignoreCase = true)) return url
+            if (!PLAYABLE_VIDEO_EXT_REGEX.containsMatchIn(url)) return url
+            return when {
+                url.contains("/video/upload/") -> url.replace("/video/upload/", "/video/upload/f_mp4/")
+                url.contains("/image/upload/") -> url.replace("/image/upload/", "/video/upload/f_mp4/")
+                else -> url
+            }
         }
     }
 }

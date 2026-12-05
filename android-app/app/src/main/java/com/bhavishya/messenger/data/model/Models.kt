@@ -1,9 +1,11 @@
 package com.bhavishya.messenger.data.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 enum class ToastType { INFO, SUCCESS, ERROR, WARNING }
 
+@Immutable
 data class ToastItem(
     val id: Long = System.nanoTime(),
     val message: String,
@@ -19,6 +21,7 @@ data class LoginFormInput(
     val teleportationId: String = ""
 )
 
+@Immutable
 @Serializable
 data class UserSession(
     val username: String = "",
@@ -43,6 +46,7 @@ data class PrivateChannelSession(
     val warning: String? = null
 )
 
+@Immutable
 @Serializable
 data class ReplyToData(
     val id: String = "",
@@ -50,6 +54,7 @@ data class ReplyToData(
     val text: String = ""
 )
 
+@Immutable
 @Serializable
 data class LinkPreviewData(
     val title: String = "",
@@ -59,6 +64,7 @@ data class LinkPreviewData(
     val url: String = ""
 )
 
+@Immutable
 @Serializable
 data class VoiceMessageData(
     val url: String = "",
@@ -67,6 +73,7 @@ data class VoiceMessageData(
     val deviceSent: Boolean = true
 )
 
+@Immutable
 @Serializable
 data class FileAttachmentData(
     val name: String = "",
@@ -81,12 +88,14 @@ data class FileAttachmentData(
     val encryptionIv: String? = null
 )
 
+@Immutable
 @Serializable
 data class SeenByEntry(
     val name: String = "",
     val seenAt: Long = 0L
 )
 
+@Immutable
 @Serializable
 data class ChatMessage(
     val key: String = "", // Firebase push key or private recordId
@@ -117,22 +126,42 @@ data class ChatMessage(
     val isGhost: Boolean = false // Local-only Bug Mode / Toroshia ghost message
 )
 
+@Immutable
 @Serializable
 data class BetterUiConfig(
     val enabled: Boolean = false,
     val transparency: Int = 4,      // 0..100
-    val magnification: Int = 0,     // 0..100
+    val magnification: Int = 0,     // 0..100 (displayed as 1.00x..1.50x)
     val blur: Int = 20,             // 0..60
     val tintIntensity: Int = 18,    // 0..100
     val border: Boolean = true,
-    val shadowStyle: String = "soft", // none, soft, top-left, top, top-right, deep, left, right, bottom-right
+    val shadowStyle: String = "none", // none, soft, topLeft, top, topRight, deep, left, right, bottomRight
     val shadowIntensity: Int = 100, // 0..100
     val shadowColor: String = "white", // white, black
-    val tintColor: String = "light",   // light, dark
-    val dynamicTint: Boolean = true,
-    val interfaceTintMode: String = "auto" // auto, dark, light
-)
+    val tintColor: String = "white",   // white, black
+    val dynamicTint: Boolean = false,
+    val interfaceTintMode: String = "match" // match, dark, light
+) {
+    fun normalizedShadowStyle(): String = when (shadowStyle) {
+        "top-left" -> "topLeft"
+        "top-right" -> "topRight"
+        "bottom-right" -> "bottomRight"
+        "none", "soft", "topLeft", "top", "topRight", "deep", "left", "right", "bottomRight" -> shadowStyle
+        else -> "none"
+    }
 
+    fun normalizedTintColor(): String = when (tintColor) {
+        "black", "dark" -> "black"
+        else -> "white"
+    }
+
+    fun normalizedInterfaceTintMode(): String = when (interfaceTintMode) {
+        "dark", "light", "match" -> interfaceTintMode
+        else -> "match"
+    }
+}
+
+@Immutable
 @Serializable
 data class UserSettingsData(
     val profileImage: String = "",
@@ -146,6 +175,7 @@ data class UserSettingsData(
     val loadingTheme: String = "dark"
 )
 
+@Immutable
 data class OnlineUser(
     val key: String,
     val username: String,
@@ -157,6 +187,7 @@ data class OnlineUser(
     val profileImage: String? = null
 )
 
+@Immutable
 data class RecentChatUser(
     val username: String,
     val lastActive: Long = 0L,
@@ -165,6 +196,7 @@ data class RecentChatUser(
     val profileImage: String? = null
 )
 
+@Immutable
 data class RegisteredUserEntry(
     val safeKey: String,
     val username: String,
@@ -175,6 +207,7 @@ data class RegisteredUserEntry(
     val profileImage: String?
 )
 
+@Immutable
 data class DeviceNotificationEntry(
     val deviceKey: String,
     val playerId: String,
@@ -184,6 +217,7 @@ data class DeviceNotificationEntry(
     val lastSeen: Long
 )
 
+@Immutable
 data class EmojiEntry(
     val emoji: String,
     val group: String,
@@ -191,6 +225,7 @@ data class EmojiEntry(
     val tags: List<String> = emptyList()
 )
 
+@Immutable
 data class GiphyItem(
     val id: String,
     val title: String,
@@ -207,11 +242,13 @@ data class OtherUserBetterUiPreset(
     val config: BetterUiConfig
 )
 
+@Immutable
 data class CrazyOnlineUserItem(
     val username: String,
     val userKey: String,
     val deviceCount: Int,
-    val active: Boolean
+    val active: Boolean,
+    val isAdmin: Boolean = false
 )
 
 data class PendingAttachment(

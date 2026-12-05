@@ -1,11 +1,14 @@
 package com.bhavishya.messenger.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,7 +48,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -57,6 +62,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -68,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import com.bhavishya.messenger.core.CryptoManager
 import com.bhavishya.messenger.data.ApiException
 import com.bhavishya.messenger.data.NetworkRepository
+import com.bhavishya.messenger.data.PreferencesManager
 import com.bhavishya.messenger.data.model.PrivateChannelSession
 import com.bhavishya.messenger.ui.theme.LatoFontFamily
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +102,9 @@ fun PrivateChannelGateScreen(
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val prefs = remember(context) { PreferencesManager(context) }
+    val compact = LocalConfiguration.current.screenWidthDp < 420
 
     var activePanel by remember { mutableStateOf(GatePanel.ENTER) }
     var gateVisible by remember { mutableStateOf(false) }
@@ -110,10 +122,25 @@ fun PrivateChannelGateScreen(
 
     var recoveryOtp by remember { mutableStateOf("") }
     var recoveryToken by remember { mutableStateOf("") }
+    var cachedRecoveryRawKeyB64 by remember { mutableStateOf("") }
     var newRoomPassword by remember { mutableStateOf("") }
     var newRoomPasswordConfirm by remember { mutableStateOf("") }
 
-    var resendSecondsRemaining by remember { mutableIntStateOf(0) }
+    fun currentOtpPurpose(): String =
+        if (activePanel == GatePanel.SETUP || activePanel == GatePanel.SETUP_OTP) "setup" else "recovery"
+
+    var resendSecondsRemaining by remember(channelId, activePanel) {
+        val purpose = if (activePanel == GatePanel.SETUP || activePanel == GatePanel.SETUP_OTP) "setup" else "recovery"
+        val until = prefs.getPrivateOtpCooldownUntil(channelId, purpose)
+        val rem = ((until - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0)
+        mutableIntStateOf(rem)
+    }
+
+    fun startOtpCooldown(seconds: Int = 120, purpose: String = currentOtpPurpose()) {
+        val sec = seconds.coerceAtLeast(1)
+        resendSecondsRemaining = sec
+        prefs.setPrivateOtpCooldownUntil(channelId, purpose, System.currentTimeMillis() + sec * 1000L)
+    }
 
     LaunchedEffect(resendSecondsRemaining) {
         if (resendSecondsRemaining > 0) {
@@ -132,7 +159,9 @@ fun PrivateChannelGateScreen(
         val msg = e.message?.takeIf { it.isNotBlank() } ?: fallback
         setStatus(msg, error = true)
         if (e is ApiException && e.retryAfterSeconds > 0) {
-            resendSecondsRemaining = maxOf(resendSecondsRemaining, e.retryAfterSeconds)
+            if (e.retryAfterSeconds > resendSecondsRemaining) {
+                startOtpCooldown(e.retryAfterSeconds)
+            }
         }
     }
 
@@ -151,8 +180,14 @@ fun PrivateChannelGateScreen(
             }
         } catch (e: Exception) {
             gateVisible = true
-            activePanel = GatePanel.ENTER
-            handleNetworkError(e, "Unable to reach the private channel server.")
+            val msg = e.message.orEmpty().lowercase()
+            if ((e is ApiException && e.statusCode == 404) || msg.contains("not set up") || msg.contains("not found") || msg.contains("404")) {
+                activePanel = GatePanel.SETUP
+                setStatus("This channel is not set up yet. Verify your email and set a password below.")
+            } else {
+                activePanel = GatePanel.ENTER
+                handleNetworkError(e, "Unable to reach the private channel server.")
+            }
         }
     }
 
@@ -237,7 +272,7 @@ fun PrivateChannelGateScreen(
                 .padding(horizontal = 18.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Topbar
+            // 3-Column Topbar (hides brand label on compact screens)
             Row(
                 modifier = Modifier
                     .widthIn(max = 560.dp)
@@ -246,14 +281,18 @@ fun PrivateChannelGateScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Bhavishya",
-                    color = lightInk,
-                    fontFamily = LatoFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    modifier = Modifier.clickable(onClick = onReturnToLogin)
-                )
+                if (!compact) {
+                    Text(
+                        text = "Bhavishya",
+                        color = lightInk,
+                        fontFamily = LatoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        modifier = Modifier.clickable(onClick = onReturnToLogin)
+                    )
+                } else {
+                    Spacer(Modifier.size(64.dp, 1.dp))
+                }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = "PRIVATE CHANNEL",
@@ -285,52 +324,46 @@ fun PrivateChannelGateScreen(
                 }
             }
 
-            // Status Banner
-            Box(
+            // Plain Status Banner
+            Text(
+                text = statusText,
+                color = when {
+                    statusIsError -> Color(0xFFD70015)
+                    statusIsSuccess -> Color(0xFF1F7A3E)
+                    else -> mutedInk
+                },
+                fontFamily = LatoFontFamily,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                textAlign = TextAlign.Center,
                 modifier = Modifier
-                    .widthIn(max = 560.dp)
+                    .widthIn(max = 440.dp)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        when {
-                            statusIsError -> Color(0xFFFF3B30).copy(alpha = 0.10f)
-                            statusIsSuccess -> Color(0xFF34C759).copy(alpha = 0.12f)
-                            else -> Color.White.copy(alpha = 0.78f)
-                        }
-                    )
-                    .border(
-                        1.dp,
-                        when {
-                            statusIsError -> Color(0xFFFF3B30).copy(alpha = 0.25f)
-                            statusIsSuccess -> Color(0xFF34C759).copy(alpha = 0.30f)
-                            else -> Color.White.copy(alpha = 0.9f)
-                        },
-                        RoundedCornerShape(16.dp)
-                    )
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                Text(
-                    text = statusText,
-                    color = when {
-                        statusIsError -> Color(0xFFD70015)
-                        statusIsSuccess -> Color(0xFF1F7A3E)
-                        else -> mutedInk
-                    },
-                    fontFamily = LatoFontFamily,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp
-                )
-            }
+                    .padding(horizontal = 8.dp)
+            )
 
             Spacer(Modifier.height(16.dp))
+
+            val arriveAlpha by animateFloatAsState(
+                targetValue = if (gateVisible) 1f else 0f,
+                animationSpec = tween(320),
+                label = "gateArriveAlpha"
+            )
+            val arriveScale by animateFloatAsState(
+                targetValue = if (gateVisible) 1f else 0.96f,
+                animationSpec = tween(320),
+                label = "gateArriveScale"
+            )
 
             if (!gateVisible) {
                 CircularProgressIndicator(color = accentBlue, modifier = Modifier.padding(32.dp))
             } else {
                 Column(
                     modifier = Modifier
-                        .widthIn(max = 560.dp)
+                        .widthIn(max = 440.dp)
                         .fillMaxWidth()
+                        .alpha(arriveAlpha)
+                        .scale(arriveScale)
                         .shadow(18.dp, RoundedCornerShape(28.dp), ambientColor = Color(0x18000000))
                         .clip(RoundedCornerShape(28.dp))
                         .background(Color.White.copy(alpha = 0.88f))
@@ -355,7 +388,7 @@ fun PrivateChannelGateScreen(
                                     activePanel = GatePanel.FORGOT
                                     setStatus("Verify your recovery email to set a new channel password.")
                                 },
-                                modifier = Modifier.align(Alignment.Start)
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
                             ) {
                                 Text("Forgot password?", color = accentBlue, fontFamily = LatoFontFamily, fontWeight = FontWeight.Medium)
                             }
@@ -406,7 +439,7 @@ fun PrivateChannelGateScreen(
                                             try {
                                                 network.privateRequestSetupOtp(channelId, email)
                                                 setupOtp = ""
-                                                resendSecondsRemaining = 120
+                                                startOtpCooldown(120, "setup")
                                                 activePanel = GatePanel.SETUP_OTP
                                                 setStatus("Enter the six-digit verification code sent to $email.", success = true)
                                             } catch (e: Exception) {
@@ -418,10 +451,13 @@ fun PrivateChannelGateScreen(
                                     }
                                 }
                             }
-                            TextButton(onClick = {
-                                activePanel = GatePanel.ENTER
-                                setStatus("Enter the channel password to unlock this room.")
-                            }) {
+                            TextButton(
+                                onClick = {
+                                    activePanel = GatePanel.ENTER
+                                    setStatus("Enter the channel password to unlock this room.")
+                                },
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            ) {
                                 Text("I already have a password", color = accentBlue, fontFamily = LatoFontFamily)
                             }
                         }
@@ -475,7 +511,7 @@ fun PrivateChannelGateScreen(
                                     try {
                                         val email = setupEmail.trim().lowercase()
                                         network.privateRequestSetupOtp(channelId, email)
-                                        resendSecondsRemaining = 120
+                                        startOtpCooldown(120, "setup")
                                         setStatus("Sent a fresh code to $email.", success = true)
                                     } catch (e: Exception) {
                                         handleNetworkError(e, "Unable to resend verification code.")
@@ -484,7 +520,10 @@ fun PrivateChannelGateScreen(
                                     }
                                 }
                             }
-                            TextButton(onClick = { activePanel = GatePanel.SETUP }) {
+                            TextButton(
+                                onClick = { activePanel = GatePanel.SETUP },
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            ) {
                                 Text("Back", color = accentBlue, fontFamily = LatoFontFamily)
                             }
                         }
@@ -499,7 +538,7 @@ fun PrivateChannelGateScreen(
                                     try {
                                         network.privateRequestRecoveryOtp(channelId)
                                         recoveryOtp = ""
-                                        resendSecondsRemaining = 120
+                                        startOtpCooldown(120, "recovery")
                                         activePanel = GatePanel.RECOVERY_OTP
                                         setStatus("Enter the six-digit recovery code sent to your email.", success = true)
                                     } catch (e: Exception) {
@@ -509,7 +548,10 @@ fun PrivateChannelGateScreen(
                                     }
                                 }
                             }
-                            TextButton(onClick = { activePanel = GatePanel.ENTER }) {
+                            TextButton(
+                                onClick = { activePanel = GatePanel.ENTER },
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            ) {
                                 Text("Back to password entry", color = accentBlue, fontFamily = LatoFontFamily)
                             }
                         }
@@ -523,6 +565,9 @@ fun PrivateChannelGateScreen(
                                     setStatus("Verifying recovery code…")
                                     try {
                                         recoveryToken = network.privateVerifyOtp(channelId, recoveryOtp, "recovery")
+                                        cachedRecoveryRawKeyB64 = runCatching {
+                                            network.privateGetRecoveryMetadata(channelId, recoveryToken)
+                                        }.getOrDefault("")
                                         activePanel = GatePanel.RESET
                                         setStatus("Verification complete. Choose your new channel password.", success = true)
                                     } catch (e: Exception) {
@@ -537,7 +582,7 @@ fun PrivateChannelGateScreen(
                                     isBusy = true
                                     try {
                                         network.privateRequestRecoveryOtp(channelId)
-                                        resendSecondsRemaining = 120
+                                        startOtpCooldown(120, "recovery")
                                         setStatus("Sent a fresh recovery code.", success = true)
                                     } catch (e: Exception) {
                                         handleNetworkError(e, "Unable to resend recovery code.")
@@ -546,7 +591,10 @@ fun PrivateChannelGateScreen(
                                     }
                                 }
                             }
-                            TextButton(onClick = { activePanel = GatePanel.FORGOT }) {
+                            TextButton(
+                                onClick = { activePanel = GatePanel.FORGOT },
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            ) {
                                 Text("Back", color = accentBlue, fontFamily = LatoFontFamily)
                             }
                         }
@@ -567,7 +615,9 @@ fun PrivateChannelGateScreen(
                                             isBusy = true
                                             setStatus("Restoring channel key and saving new password…")
                                             try {
-                                                val rawKeyB64 = network.privateGetRecoveryMetadata(channelId, recoveryToken)
+                                                val rawKeyB64 = cachedRecoveryRawKeyB64.ifBlank {
+                                                    network.privateGetRecoveryMetadata(channelId, recoveryToken)
+                                                }
                                                 val rawKey = CryptoManager.fromBase64Url(rawKeyB64)
                                                 val newSalt = CryptoManager.randomBytes(16)
                                                 val parts = withContext(Dispatchers.Default) {
@@ -698,18 +748,27 @@ private fun ApplePrimaryButton(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
+    val shape = RoundedCornerShape(13.dp)
+    val gradBrush = Brush.linearGradient(
+        colors = listOf(Color(0xFF6D28D9), Color(0xFF4F46E5))
+    )
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(999.dp),
+        shape = shape,
+        contentPadding = PaddingValues(0.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = Color(0xFF0071E3),
+            containerColor = Color.Transparent,
             contentColor = Color.White,
-            disabledContainerColor = Color(0xFF0071E3).copy(alpha = 0.45f)
+            disabledContainerColor = Color(0xFF6D28D9).copy(alpha = 0.45f)
         ),
-        modifier = Modifier.fillMaxWidth().height(46.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .clip(shape)
+            .background(if (enabled) gradBrush else Brush.linearGradient(listOf(Color(0xFF8B5CF6).copy(0.45f), Color(0xFF6366F1).copy(0.45f))))
     ) {
-        Text(text, fontFamily = LatoFontFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text(text, fontFamily = LatoFontFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
     }
 }
 
@@ -751,10 +810,39 @@ private fun OtpSixDigitRow(
     onCodeChanged: (String) -> Unit
 ) {
     val requesters = remember { List(6) { FocusRequester() } }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-    ) {
+    val clipboard = LocalClipboardManager.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Verification code",
+                color = Color(0xFF1D1D1F),
+                fontFamily = LatoFontFamily,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Paste code",
+                color = Color(0xFF0071E3),
+                fontFamily = LatoFontFamily,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        val clipText = clipboard.getText()?.text.orEmpty().filter { it.isDigit() }.take(6)
+                        if (clipText.isNotEmpty()) onCodeChanged(clipText)
+                    }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+        ) {
         for (idx in 0 until 6) {
             val ch = code.getOrNull(idx)?.toString().orEmpty()
             Box(
@@ -811,5 +899,6 @@ private fun OtpSixDigitRow(
                 )
             }
         }
+    }
     }
 }

@@ -60,6 +60,7 @@ import com.bhavishya.messenger.data.model.VoiceMessageData
 import com.bhavishya.messenger.ui.bugmode.BugModeController
 import com.bhavishya.messenger.ui.editors.VideoEditResult
 import com.bhavishya.messenger.ui.editors.ViewerMediaItem
+import com.bhavishya.messenger.ui.editors.buildGalleryMediaItems
 import com.onesignal.OneSignal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -110,13 +111,16 @@ data class MessengerUiState(
     val otherBetterUiPresets: List<OtherUserBetterUiPreset> = emptyList(),
     val crazyOnlineUsers: List<CrazyOnlineUserItem> = emptyList(),
     val crazyActiveMap: Map<String, Boolean> = emptyMap(),
+    val discoveredChannels: List<String> = listOf("general", "admin"),
     val historyLoadProgress: Int? = null, // null = hidden, 0..100
     val composerText: String = "",
     val replyingTo: ReplyToData? = null,
     val editingMessage: ChatMessage? = null,
-    val pendingAttachment: PendingAttachment? = null,
+    val pendingAttachments: List<PendingAttachment> = emptyList(),
     val composerLinkPreview: LinkPreviewData? = null,
     val uploadProgress: Float? = null,
+    val uploadProgressText: String = "Uploading file...",
+    val copyNotificationText: String? = null,
     val isRecordingVoice: Boolean = false,
     val recordingSeconds: Int = 0,
     val morseModeEnabled: Boolean = false,
@@ -124,7 +128,10 @@ data class MessengerUiState(
     val morseBuffer: String = "",
     val toasts: List<ToastItem> = emptyList(),
     val peekSettingsRequested: Long = 0L
-)
+) {
+    val pendingAttachment: PendingAttachment?
+        get() = pendingAttachments.firstOrNull()
+}
 
 class MessengerViewModel(application: Application) : AndroidViewModel(application), DefaultLifecycleObserver {
 
@@ -171,6 +178,9 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
     private var recordingTimerJob: Job? = null
     private var seenMarkedKeys = HashSet<String>()
     private val seenProfileUsers = HashSet<String>()
+    private val messageKeySet = HashSet<String>()
+    private var lastTypingSentAt = 0L
+    private val composerUrlRegex = Regex("""((https?://|www\.)[^\s<>"']+)""", RegexOption.IGNORE_CASE)
     private var isAppInForeground = true
     private var initialLoadCompletedAt = 0L
 
@@ -260,11 +270,19 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun restoreExistingSessionIfValid() {
         val saved = prefs.getSavedSession() ?: return
+        chatCacheKey = prefs.getChatCacheSessionKey(saved.username)
+        val cachedSettings = prefs.getCachedUserSettings(saved.username)
+        val selfSafeKey = StringNormalizer.getFirebaseSafeUserKey(saved.username)
+        val initialProfiles = buildMap {
+            val img = cachedSettings.profileImage.ifBlank { prefs.getCachedProfileImage(selfSafeKey).orEmpty() }
+            if (img.isNotBlank()) put(selfSafeKey, img)
+        }
         _uiState.update {
             it.copy(
                 session = saved,
                 currentDeviceNotificationsEnabled = prefs.isCurrentDeviceNotificationsEnabled(),
-                settings = prefs.getCachedUserSettings(saved.username)
+                settings = cachedSettings,
+                userProfileImages = initialProfiles
             )
         }
         if (StringNormalizer.isPrivateChannelId(saved.userChannel)) {
@@ -296,9 +314,11 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                 val res = firebaseRepo.verifyLogin(input)
                 if (res.allowed) {
                     val userId = prefs.getOrCreateUserId(input.username)
-                    chatCacheKey = withContext(Dispatchers.Default) {
+                    val derivedKey = withContext(Dispatchers.Default) {
                         CryptoManager.deriveChatCacheKey(input.username, input.password)
                     }
+                    chatCacheKey = derivedKey
+                    prefs.saveChatCacheSessionKey(input.username, derivedKey)
                     val prevNonPrivate = prefs.getSavedSession()?.previousNonPrivateChannel ?: "general"
                     val session = UserSession(
                         username = input.username,
@@ -362,6 +382,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun enterMessengerAndStartLoader() {
         val session = _uiState.value.session
+        messageKeySet.clear()
         _uiState.update {
             it.copy(
                 route = AppRoute.Messenger,
@@ -400,7 +421,9 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
 
             // 2. Load cached messages first if non-private, then remote messages (75%)
             if (!isPrivate) {
-                val cached = prefs.loadEncryptedChatCache(session.username, session.userChannel, chatCacheKey)
+                val cached = withContext(Dispatchers.Default) {
+                    prefs.loadEncryptedChatCache(session.username, session.userChannel, chatCacheKey)
+                }
                 if (cached.isNotEmpty()) {
                     _uiState.update { it.copy(messages = cached) }
                 }
@@ -408,7 +431,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                     firebaseRepo.loadInitialChatMessages(session.isAdmin, session.userChannel)
                 }.getOrDefault(cached)
                 mergeMessagesAndUpdateRecent(initial)
-                prefs.saveEncryptedChatCache(session.username, session.userChannel, initial, chatCacheKey)
+                scheduleChatCacheSave(session.username, session.userChannel, initial)
             } else {
                 syncPrivateMessages(fullHistory = true)
             }
@@ -432,6 +455,12 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 rebuildRecentChats()
                 preloadProfiles(grouped.map { it.username })
+            }
+            if (session.isAdmin) {
+                viewModelScope.launch {
+                    val channels = firebaseRepo.discoverChannelsFromRecentChat()
+                    _uiState.update { it.copy(discoveredChannels = channels) }
+                }
             }
             firebaseRepo.observeTyping(session.userId, session.userChannel) { typers ->
                 _uiState.update { it.copy(typingUsers = typers) }
@@ -477,14 +506,11 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                     loaderProgressPercent = 100
                 )
             }
-            delay(280L)
-            // Animate wavy curtain lift
-            val steps = 18
-            for (i in 1..steps) {
-                _uiState.update { it.copy(loaderRevealProgress = i.toFloat() / steps) }
-                delay(28L)
-            }
-            _uiState.update { it.copy(loaderVisible = false, loaderRevealProgress = 1f) }
+            delay(220L)
+            // Trigger Compose Choreographer-driven wavy curtain lift, then unmount overlay
+            _uiState.update { it.copy(loaderRevealProgress = 1f) }
+            delay(560L)
+            _uiState.update { it.copy(loaderVisible = false) }
         }
     }
 
@@ -498,11 +524,16 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
             isAdmin = sess.isAdmin,
             userChannel = sess.userChannel,
             onAdded = { msg ->
+                if (msg.key.isNotBlank() && messageKeySet.contains(msg.key)) return@attachRealtimeChatListener
                 val cur = _uiState.value.messages
-                if (cur.none { it.key == msg.key }) {
-                    val updated = (cur + msg).sortedBy { it.timestamp }
+                if (msg.key.isNotBlank() || cur.none { it.key == msg.key }) {
+                    val updated = if (cur.isEmpty() || msg.timestamp >= cur.last().timestamp) {
+                        cur + msg
+                    } else {
+                        (cur + msg).sortedBy { it.timestamp }
+                    }
                     mergeMessagesAndUpdateRecent(updated)
-                    prefs.saveEncryptedChatCache(sess.username, sess.userChannel, updated, chatCacheKey)
+                    scheduleChatCacheSave(sess.username, sess.userChannel, updated)
                     if (msg.name != sess.username && !seenMarkedKeys.contains(msg.key)) {
                         seenMarkedKeys.add(msg.key)
                         viewModelScope.launch { firebaseRepo.markMessagesAsSeen(listOf(msg.key), sess.username) }
@@ -517,6 +548,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                 mergeMessagesAndUpdateRecent(updated)
             },
             onRemoved = { key ->
+                messageKeySet.remove(key)
                 val updated = _uiState.value.messages.filterNot { it.key == key }
                 _uiState.update { it.copy(messages = updated) }
             }
@@ -544,9 +576,11 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }.getOrDefault(emptyList())
             if (older.isNotEmpty()) {
-                val combined = (_uiState.value.messages + older)
-                    .distinctBy { it.key }
-                    .sortedBy { it.timestamp }
+                val combined = withContext(Dispatchers.Default) {
+                    (_uiState.value.messages + older)
+                        .distinctBy { it.key }
+                        .sortedBy { it.timestamp }
+                }
                 mergeMessagesAndUpdateRecent(combined)
             }
             _uiState.update { it.copy(historyLoadProgress = 100) }
@@ -556,24 +590,70 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun mergeMessagesAndUpdateRecent(list: List<ChatMessage>) {
+        messageKeySet.clear()
+        list.forEach { if (it.key.isNotBlank()) messageKeySet.add(it.key) }
         _uiState.update { it.copy(messages = list) }
         rebuildRecentChats()
         preloadProfiles(list.map { it.name }.distinct())
     }
 
     private fun preloadProfiles(usernames: List<String>) {
-        val missing = usernames.filter { it.isNotBlank() && !seenProfileUsers.contains(it) }
-        if (missing.isEmpty()) return
-        seenProfileUsers.addAll(missing)
-        viewModelScope.launch {
-            val loaded = firebaseRepo.fetchProfileImageMap(missing)
-            if (loaded.isNotEmpty()) {
-                _uiState.update { it.copy(userProfileImages = it.userProfileImages + loaded) }
+        usernames
+            .filter { it.isNotBlank() }
+            .distinctBy { StringNormalizer.getFirebaseSafeUserKey(it) }
+            .forEach { username ->
+                val profileKey = StringNormalizer.getFirebaseSafeUserKey(username)
+                if (!seenProfileUsers.add(profileKey)) return@forEach
+                val cached = prefs.getCachedProfileImage(profileKey)
+                if (!cached.isNullOrBlank()) {
+                    _uiState.update { state ->
+                        if (state.userProfileImages[profileKey] == cached) state
+                        else state.copy(userProfileImages = state.userProfileImages + (profileKey to cached))
+                    }
+                }
+                firebaseRepo.observeProfileImage(
+                    username = username,
+                    onUpdate = { imageUrl ->
+                        prefs.saveCachedProfileImage(profileKey, imageUrl)
+                        _uiState.update { state ->
+                            val images = state.userProfileImages.toMutableMap()
+                            if (imageUrl.isNullOrBlank()) images.remove(profileKey)
+                            else images[profileKey] = imageUrl
+                            state.copy(userProfileImages = images)
+                        }
+                        rebuildRecentChats()
+                    },
+                    onError = { _ ->
+                        seenProfileUsers.remove(profileKey)
+                    }
+                )
             }
+    }
+
+    private var cacheSaveJob: Job? = null
+    private var recentChatsJob: Job? = null
+
+    /** Debounced, off-main-thread encrypted cache write (was running AES + JSON of 200 msgs on UI thread per message). */
+    private fun scheduleChatCacheSave(username: String, channel: String, messages: List<ChatMessage>) {
+        val key = chatCacheKey ?: return
+        cacheSaveJob?.cancel()
+        cacheSaveJob = viewModelScope.launch(Dispatchers.Default) {
+            delay(800L)
+            prefs.saveEncryptedChatCache(username, channel, messages, key)
         }
     }
 
+    /** Coalesces bursts of updates (presence, new messages) into a single background rebuild. */
     private fun rebuildRecentChats() {
+        if (recentChatsJob?.isActive == true) return
+        recentChatsJob = viewModelScope.launch {
+            delay(150L)
+            val list = withContext(Dispatchers.Default) { computeRecentChats() }
+            _uiState.update { it.copy(recentChats = list) }
+        }
+    }
+
+    private fun computeRecentChats(): List<RecentChatUser> {
         val st = _uiState.value
         val sess = st.session
         val visits = prefs.getRecentChatVisits(sess.username)
@@ -583,23 +663,26 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
             .groupBy { it.name }
             .mapValues { (_, list) -> list.maxOf { it.timestamp } to (list.last().channel) }
 
-        val allNames = (visits.keys + lastFromMessages.keys + st.onlineUsers.map { it.username })
-            .distinct()
-            .filter { it != sess.username }
+        val allNames = (
+            visits.keys +
+                lastFromMessages.keys +
+                if (sess.isAdmin) st.onlineUsers.map { it.username } else emptyList()
+            ).distinct()
 
         val list = allNames.map { uname ->
             val online = onlineNames[StringNormalizer.normalizeName(uname)]
             val msgMeta = lastFromMessages[uname]
             val ts = maxOf(online?.lastActive ?: 0L, msgMeta?.first ?: 0L, visits[uname] ?: 0L)
+            val safeKey = StringNormalizer.getFirebaseSafeUserKey(uname)
             RecentChatUser(
                 username = uname,
                 lastActive = ts,
                 isOnline = online != null,
                 channel = online?.channel ?: msgMeta?.second ?: "general",
-                profileImage = st.userProfileImages[uname]
+                profileImage = st.userProfileImages[safeKey]
             )
-        }.sortedWith(compareByDescending<RecentChatUser> { it.isOnline }.thenByDescending { it.lastActive })
-        _uiState.update { it.copy(recentChats = list) }
+        }.sortedByDescending { it.lastActive }
+        return list
     }
 
     private fun startPresenceTracking() {
@@ -640,7 +723,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                     playerId = playerId,
                     deviceId = prefs.getOrCreateDeviceId(),
                     deviceLabel = prefs.getDeviceLabel(),
-                    enabled = st.currentDeviceNotificationsEnabled
+                    enabled = st.settings.notificationsEnabled && st.currentDeviceNotificationsEnabled
                 )
             }
         }
@@ -720,7 +803,15 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
             if (msg.voiceMessage != null && !msg.voiceEncryptionIv.isNullOrBlank()) {
                 val enc = network.downloadBytes(msg.voiceMessage.url)
                 val dec = CryptoManager.decryptPrivateBytes(msg.voiceEncryptionIv, enc, roomKey)
-                val f = File(getApplication<Application>().cacheDir, "priv_voice_${msg.id}.m4a")
+                val mime = msg.voiceMimeType?.lowercase(Locale.ROOT).orEmpty()
+                val fmt = msg.voiceMessage.format.lowercase(Locale.ROOT)
+                val ext = when {
+                    mime.contains("webm") || fmt == "webm" -> "webm"
+                    mime.contains("ogg") || fmt == "ogg" -> "ogg"
+                    mime.contains("mpeg") || mime.contains("mp3") || fmt == "mp3" -> "mp3"
+                    else -> "m4a"
+                }
+                val f = File(getApplication<Application>().cacheDir, "priv_voice_${msg.id}.$ext")
                 if (!f.exists()) f.writeBytes(dec)
                 hydrated = hydrated.copy(voiceMessage = msg.voiceMessage.copy(url = Uri.fromFile(f).toString()))
             } else if (msg.fileData != null && !msg.fileData.encryptionIv.isNullOrBlank()) {
@@ -733,9 +824,13 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
             } else if (!msg.mediaUrl.isNullOrBlank() && !msg.mediaEncryptionIv.isNullOrBlank()) {
                 val enc = network.downloadBytes(msg.mediaUrl)
                 val dec = CryptoManager.decryptPrivateBytes(msg.mediaEncryptionIv, enc, roomKey)
+                val mime = msg.mediaMimeType?.lowercase(Locale.ROOT).orEmpty()
                 val ext = when {
+                    mime.contains("webm") -> "webm"
                     msg.mediaType == "video" -> "mp4"
-                    msg.mediaMimeType?.contains("png") == true -> "png"
+                    mime.contains("gif") -> "gif"
+                    mime.contains("webp") -> "webp"
+                    mime.contains("png") -> "png"
                     else -> "jpg"
                 }
                 val f = File(getApplication<Application>().cacheDir, "priv_media_${msg.id}.$ext")
@@ -751,24 +846,34 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
     fun onComposerTextChanged(newText: String) {
         _uiState.update { it.copy(composerText = newText) }
         val sess = _uiState.value.session
-        if (sess.userChannel.let { !StringNormalizer.isPrivateChannelId(it) }) {
+        if (!StringNormalizer.isPrivateChannelId(sess.userChannel)) {
             if (newText.isNotEmpty()) {
-                firebaseRepo.setTyping(sess.userId, sess.userChannel, sess.username)
+                val now = System.currentTimeMillis()
+                if (now - lastTypingSentAt > 900L) {
+                    lastTypingSentAt = now
+                    firebaseRepo.setTyping(sess.userId, sess.userChannel, sess.username)
+                }
                 typingTimeoutJob?.cancel()
                 typingTimeoutJob = viewModelScope.launch {
                     delay(1500L)
+                    lastTypingSentAt = 0L
                     firebaseRepo.clearTyping(sess.userId, sess.userChannel)
                 }
             } else {
+                lastTypingSentAt = 0L
+                typingTimeoutJob?.cancel()
                 firebaseRepo.clearTyping(sess.userId, sess.userChannel)
             }
         }
 
         // URL detection for live composer link preview
         linkPreviewJob?.cancel()
-        val urlMatch = Regex("""((https?://|www\.)[^\s<>"']+)""", RegexOption.IGNORE_CASE).find(newText)
+        val maybeUrl = newText.contains("http", ignoreCase = true) || newText.contains("www.", ignoreCase = true)
+        val urlMatch = if (maybeUrl) composerUrlRegex.find(newText) else null
         if (urlMatch == null) {
-            _uiState.update { it.copy(composerLinkPreview = null) }
+            if (_uiState.value.composerLinkPreview != null) {
+                _uiState.update { it.copy(composerLinkPreview = null) }
+            }
         } else {
             val rawUrl = urlMatch.value
             linkPreviewJob = viewModelScope.launch {
@@ -833,7 +938,9 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun morseClearBuffer() {
         val st = _uiState.value
-        MorseCodeEngine.playBeep(viewModelScope, 50, 400.0, st.morseSoundEnabled)
+        if (st.morseBuffer.isNotEmpty()) {
+            MorseCodeEngine.playBeep(viewModelScope, 50, 400.0, st.morseSoundEnabled)
+        }
         _uiState.update { it.copy(morseBuffer = "") }
     }
 
@@ -841,14 +948,9 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
         val st = _uiState.value
         if (st.morseBuffer.isNotEmpty()) {
             val decoded = MorseCodeEngine.decode(st.morseBuffer)
-            if (decoded != null) {
-                MorseCodeEngine.playBeep(viewModelScope, 70, 500.0, st.morseSoundEnabled)
-                _uiState.update { it.copy(composerText = it.composerText + decoded, morseBuffer = "") }
-            } else {
-                MorseCodeEngine.playBeep(viewModelScope, 120, 260.0, st.morseSoundEnabled)
-                showToast("Unknown Morse sequence: ${st.morseBuffer}", ToastType.WARNING)
-                _uiState.update { it.copy(morseBuffer = "") }
-            }
+            MorseCodeEngine.playBeep(viewModelScope, 60, 500.0, st.morseSoundEnabled)
+            val appended = decoded ?: "[${st.morseBuffer}]"
+            _uiState.update { it.copy(composerText = it.composerText + appended, morseBuffer = "") }
         } else {
             MorseCodeEngine.playBeep(viewModelScope, 40, 450.0, st.morseSoundEnabled)
             _uiState.update { it.copy(composerText = it.composerText + " ") }
@@ -861,7 +963,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
             MorseCodeEngine.playBeep(viewModelScope, 50, 800.0, st.morseSoundEnabled)
             _uiState.update { it.copy(morseBuffer = it.morseBuffer.dropLast(1)) }
         } else if (st.composerText.isNotEmpty()) {
-            MorseCodeEngine.playBeep(viewModelScope, 50, 750.0, st.morseSoundEnabled)
+            MorseCodeEngine.playBeep(viewModelScope, 50, 800.0, st.morseSoundEnabled)
             _uiState.update { it.copy(composerText = it.composerText.dropLast(1)) }
         }
     }
@@ -898,41 +1000,76 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                     isAudio = mime.startsWith("audio/", ignoreCase = true)
                 )
             }
-            _uiState.update { it.copy(pendingAttachment = info) }
+            if (info.isImage || info.isVideo) {
+                val existing = _uiState.value.pendingAttachments
+                val isDuplicate = withContext(Dispatchers.IO) {
+                    val newBytes = File(info.localPath).readBytes()
+                    existing.any { prev ->
+                        prev.sizeBytes == info.sizeBytes && runCatching {
+                            File(prev.localPath).readBytes().contentEquals(newBytes)
+                        }.getOrDefault(false)
+                    }
+                }
+                if (isDuplicate) {
+                    showToast("This media is already attached.", ToastType.INFO)
+                } else {
+                    _uiState.update { it.copy(pendingAttachments = it.pendingAttachments + info) }
+                    showToast("Media ready. Edit it or press Send to share it.", ToastType.INFO)
+                }
+            } else {
+                // Non-image/video files upload & send immediately (matching login.js:13514)
+                val reply = _uiState.value.replyingTo
+                _uiState.update { it.copy(replyingTo = null) }
+                uploadAndSendAttachment(info, "Shared a file: ${info.fileName}", reply)
+            }
         }
     }
 
     fun replacePendingAttachmentFile(file: File, isVideo: Boolean) {
-        _uiState.update {
-            it.copy(
-                pendingAttachment = PendingAttachment(
-                    localPath = file.absolutePath,
-                    fileName = file.name,
-                    mimeType = if (isVideo) "video/mp4" else "image/png",
-                    sizeBytes = file.length(),
-                    isImage = !isVideo,
-                    isVideo = isVideo,
-                    isAudio = false
-                )
-            )
+        val replacement = PendingAttachment(
+            localPath = file.absolutePath,
+            fileName = file.name,
+            mimeType = if (isVideo) "video/mp4" else "image/png",
+            sizeBytes = file.length(),
+            isImage = !isVideo,
+            isVideo = isVideo,
+            isAudio = false
+        )
+        _uiState.update { st ->
+            val rest = if (st.pendingAttachments.size > 1) st.pendingAttachments.drop(1) else emptyList()
+            st.copy(pendingAttachments = listOf(replacement) + rest)
         }
     }
 
     fun clearPendingAttachment() {
-        _uiState.update { it.copy(pendingAttachment = null) }
+        _uiState.update { it.copy(pendingAttachments = emptyList()) }
     }
 
-    fun sendCurrentComposer(onRequestClearChatModal: () -> Unit) {
+    fun editMessageText(message: ChatMessage, newText: String) {
+        val trimmed = newText.trim()
+        if (trimmed.isEmpty()) return
+        val sess = _uiState.value.session
+        viewModelScope.launch {
+            if (StringNormalizer.isPrivateChannelId(sess.userChannel)) {
+                val nowTime = SimpleDateFormat("hh:mm a", Locale.US).format(Date())
+                updatePrivateMessage(message.copy(text = trimmed, edited = true, time = nowTime))
+            } else {
+                firebaseRepo.editMessage(message.key, trimmed)
+            }
+        }
+    }
+
+    fun sendCurrentComposer(onRequestClearChatModal: (allChannels: Boolean) -> Unit) {
         val st = _uiState.value
         val trimmed = st.composerText.trim()
 
-        // Slash Commands
-        when (trimmed.lowercase(Locale.ROOT)) {
-            "/bug" -> {
+        // Slash Commands (matching login.js:9639-9707)
+        when {
+            trimmed.equals("/bug", ignoreCase = true) -> {
                 _uiState.update { it.copy(composerText = "") }
                 if (bugModeController.state.value.active) {
                     if (bugModeController.state.value.remoteForced) {
-                        showToast("Bug mode was activated remotely by admin.", ToastType.WARNING)
+                        showToast("Bug Mode is currently controlled by an admin.", ToastType.WARNING)
                     } else {
                         bugModeController.deactivate()
                     }
@@ -941,30 +1078,39 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 return
             }
-            "/update" -> {
+            trimmed.equals("/update", ignoreCase = true) -> {
                 _uiState.update { it.copy(composerText = "") }
-                bugModeController.forceAiRefresh(st.session.username, st.messages, chatCacheKey)
+                if (StringNormalizer.isPrivateChannelId(st.session.userChannel)) {
+                    showToast("AI chat-history tools are not available in private channels.", ToastType.WARNING)
+                } else {
+                    showToast("Sending complete chat history to AI...", ToastType.INFO)
+                    bugModeController.forceAiRefresh(st.session.username, st.messages, chatCacheKey)
+                }
                 return
             }
-            "/aidel" -> {
+            trimmed.equals("/aidel", ignoreCase = true) -> {
                 _uiState.update { it.copy(composerText = "") }
                 bugModeController.clearAiData(st.session.username)
                 return
             }
-            "/clear chat" -> {
+            trimmed.equals("/morse", ignoreCase = true) -> {
                 _uiState.update { it.copy(composerText = "") }
-                onRequestClearChatModal()
+                toggleMorseMode()
                 return
             }
-            "/clear all channels" -> {
-                if (st.session.isAdmin) {
-                    _uiState.update { it.copy(composerText = "") }
-                    viewModelScope.launch {
-                        firebaseRepo.clearAllChannels()
-                        showToast("Cleared all channels.", ToastType.SUCCESS)
-                    }
-                    return
+            trimmed == "/clear chat" -> {
+                _uiState.update { it.copy(composerText = "") }
+                if (StringNormalizer.isPrivateChannelId(st.session.userChannel)) {
+                    showToast("Clear chat is not available in private channels yet.", ToastType.WARNING)
+                } else {
+                    onRequestClearChatModal(false)
                 }
+                return
+            }
+            trimmed == "/clear all channels" && st.session.isAdmin -> {
+                _uiState.update { it.copy(composerText = "") }
+                onRequestClearChatModal(true)
+                return
             }
         }
 
@@ -973,21 +1119,45 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
         if (editing != null) {
             if (trimmed.isEmpty()) return
             _uiState.update { it.copy(editingMessage = null, composerText = "") }
-            viewModelScope.launch {
-                if (StringNormalizer.isPrivateChannelId(st.session.userChannel)) {
-                    updatePrivateMessage(editing.copy(text = trimmed, edited = true))
-                } else {
-                    firebaseRepo.editMessage(editing.key, trimmed)
-                }
-            }
+            editMessageText(editing, trimmed)
             return
         }
 
-        // Pending File / Media Upload
-        val pending = st.pendingAttachment
-        if (pending != null) {
-            _uiState.update { it.copy(pendingAttachment = null, composerText = "", replyingTo = null, composerLinkPreview = null) }
-            uploadAndSendAttachment(pending, trimmed, st.replyingTo)
+        // Pending Media Upload (send text message first if present, then each pending media item)
+        val pendingList = st.pendingAttachments
+        if (pendingList.isNotEmpty()) {
+            val reply = st.replyingTo
+            val linkPreview = st.composerLinkPreview
+            _uiState.update {
+                it.copy(
+                    pendingAttachments = emptyList(),
+                    composerText = "",
+                    replyingTo = null,
+                    composerLinkPreview = null
+                )
+            }
+            firebaseRepo.clearTyping(st.session.userId, st.session.userChannel)
+            if (trimmed.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                persistNewMessage(
+                    ChatMessage(
+                        id = "msg_${now}_${st.session.userId}",
+                        name = st.session.username,
+                        userId = st.session.userId,
+                        text = trimmed,
+                        time = SimpleDateFormat("hh:mm a", Locale.US).format(Date(now)),
+                        timestamp = now,
+                        channel = st.session.userChannel,
+                        replyTo = reply,
+                        linkPreview = linkPreview
+                    )
+                )
+            }
+            viewModelScope.launch {
+                pendingList.forEachIndexed { index, att ->
+                    uploadAndSendAttachmentSync(att, "", if (index == 0 && trimmed.isEmpty()) reply else null)
+                }
+            }
             return
         }
 
@@ -1013,7 +1183,10 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun sendGiphyMedia(url: String) {
-        val sess = _uiState.value.session
+        val st = _uiState.value
+        val sess = st.session
+        val reply = st.replyingTo
+        _uiState.update { it.copy(replyingTo = null) }
         val now = System.currentTimeMillis()
         val msg = ChatMessage(
             id = "msg_${now}_${sess.userId}",
@@ -1023,6 +1196,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
             time = SimpleDateFormat("hh:mm a", Locale.US).format(Date(now)),
             timestamp = now,
             channel = sess.userChannel,
+            replyTo = reply,
             mediaType = "image",
             mediaUrl = url
         )
@@ -1053,6 +1227,12 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun uploadAndSendAttachment(att: PendingAttachment, caption: String, reply: ReplyToData?) {
+        viewModelScope.launch {
+            uploadAndSendAttachmentSync(att, caption, reply)
+        }
+    }
+
+    private suspend fun uploadAndSendAttachmentSync(att: PendingAttachment, caption: String, reply: ReplyToData?) {
         val sess = _uiState.value.session
         val isPrivate = StringNormalizer.isPrivateChannelId(sess.userChannel)
         val file = File(att.localPath)
@@ -1061,12 +1241,11 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
 
-        viewModelScope.launch {
-            try {
-                _uiState.update { it.copy(uploadProgress = 0.05f) }
-                val now = System.currentTimeMillis()
-                val timeStr = SimpleDateFormat("hh:mm a", Locale.US).format(Date(now))
-                val msgId = "msg_${now}_${sess.userId}"
+        try {
+            _uiState.update { it.copy(uploadProgress = 0.05f, uploadProgressText = "Uploading ${att.fileName}...") }
+            val now = System.currentTimeMillis()
+            val timeStr = SimpleDateFormat("hh:mm a", Locale.US).format(Date(now))
+            val msgId = "msg_${now}_${sess.userId}"
 
                 if (isPrivate) {
                     val roomKey = CryptoManager.fromBase64Url(currentPrivateSession!!.roomKeyBase64Url)
@@ -1170,12 +1349,11 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                         firebaseRepo.sendMessage(msg)
                     }
                 }
-                firebaseRepo.logActivity("file_shared", mapOf("name" to att.fileName, "size" to att.sizeBytes))
-            } catch (e: Exception) {
-                showToast(e.message ?: "Upload failed.", ToastType.ERROR)
-            } finally {
-                _uiState.update { it.copy(uploadProgress = null) }
-            }
+            firebaseRepo.logActivity("file_shared", mapOf("name" to att.fileName, "size" to att.sizeBytes))
+        } catch (e: Exception) {
+            showToast(e.message ?: "Upload failed.", ToastType.ERROR)
+        } finally {
+            _uiState.update { it.copy(uploadProgress = null) }
         }
     }
 
@@ -1372,6 +1550,18 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun clearAllChannelsConfirmed() {
+        if (!_uiState.value.session.isAdmin) return
+        viewModelScope.launch {
+            runCatching {
+                firebaseRepo.clearAllChannels()
+                showToast("All channels cleared!", ToastType.SUCCESS)
+            }.onFailure {
+                showToast("Unable to clear all channels.", ToastType.ERROR)
+            }
+        }
+    }
+
     fun clearCurrentChat() {
         val sess = _uiState.value.session
         viewModelScope.launch {
@@ -1397,12 +1587,24 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
         updateAndSaveSettings { it.copy(theme = next) }
     }
 
+    private var betterUiSaveJob: Job? = null
+
     fun toggleBetterUi(enabled: Boolean) {
         updateAndSaveSettings { it.copy(betterUiEnabled = enabled, betterUi = it.betterUi.copy(enabled = enabled)) }
     }
 
-    fun updateBetterUiConfig(cfg: BetterUiConfig) {
-        updateAndSaveSettings { it.copy(betterUi = cfg.copy(enabled = it.betterUiEnabled)) }
+    fun updateBetterUiConfig(cfg: BetterUiConfig, saveToFirebase: Boolean = true) {
+        val sess = _uiState.value.session
+        val next = _uiState.value.settings.copy(betterUi = cfg.copy(enabled = _uiState.value.settings.betterUiEnabled))
+        prefs.saveCachedUserSettings(sess.username, next)
+        _uiState.update { it.copy(settings = next) }
+        if (saveToFirebase && sess.username.isNotBlank()) {
+            betterUiSaveJob?.cancel()
+            betterUiSaveJob = viewModelScope.launch {
+                delay(280L)
+                firebaseRepo.saveUserSettings(sess.username, _uiState.value.settings)
+            }
+        }
     }
 
     fun restoreBetterUiDefaults() {
@@ -1430,6 +1632,13 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
         }
         syncOneSignalSubscription()
         showToast(if (enabled) "Notifications enabled for this device" else "Notifications disabled for this device", ToastType.SUCCESS)
+    }
+
+    fun toggleNotificationsEnabled(enabled: Boolean) {
+        updateAndSaveSettings { it.copy(notificationsEnabled = enabled) }
+        syncOneSignalSubscription()
+        startPresenceTracking()
+        showToast(if (enabled) "Notifications enabled for general chat" else "Notifications disabled", ToastType.SUCCESS)
     }
 
     fun toggleRemoteDeviceNotification(deviceKey: String, enabled: Boolean) {
@@ -1486,6 +1695,27 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update { it.copy(session = newSess) }
             firebaseRepo.saveUserSettings(newName, oldSettings)
             firebaseRepo.updateUsernameInMessages(cur.userId, newName)
+            firebaseRepo.observeUserSettings(newName) { live ->
+                prefs.saveCachedUserSettings(newName, live)
+                _uiState.update { it.copy(settings = live) }
+            }
+            firebaseRepo.observeDeviceNotifications(newName) { list ->
+                _uiState.update { it.copy(devices = list) }
+            }
+            firebaseRepo.observeCrazyModeUsers(
+                currentUsername = newName,
+                onSelfRemoteChanged = { active ->
+                    val st = _uiState.value
+                    if (active) {
+                        bugModeController.activate(st.session.username, st.session.userChannel, st.messages, chatCacheKey, remoteForced = true)
+                    } else if (bugModeController.state.value.remoteForced) {
+                        bugModeController.deactivate(silent = false)
+                    }
+                },
+                onActiveMapChanged = { map ->
+                    _uiState.update { it.copy(crazyActiveMap = map) }
+                }
+            )
             startPresenceTracking()
             showToast("Username changed to $newName", ToastType.SUCCESS)
         }
@@ -1525,7 +1755,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
         val cur = _uiState.value.session
         if (!cur.isAdmin) return
         stopAllMessengerJobs()
-        val newSess = cur.copy(username = target.username, userChannel = target.channel)
+        val newSess = cur.copy(username = target.username, isAdmin = true)
         prefs.saveSession(newSess)
         _uiState.update { it.copy(session = newSess) }
         enterMessengerAndStartLoader()
@@ -1594,7 +1824,11 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setRemoteCrazyAll(active: Boolean) {
         val st = _uiState.value
-        val keys = st.crazyOnlineUsers.map { it.userKey }
+        val keys = if (active) {
+            st.crazyOnlineUsers.filterNot { it.isAdmin }.map { it.userKey }
+        } else {
+            st.crazyOnlineUsers.map { it.userKey }
+        }
         viewModelScope.launch {
             firebaseRepo.setRemoteCrazyModeBatch(keys, active, st.session.username)
         }
@@ -1629,7 +1863,52 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
     fun copyTextToClipboard(text: String) {
         val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("Message", text))
-        showToast("Copied to clipboard", ToastType.SUCCESS)
+        _uiState.update { it.copy(copyNotificationText = "Message copied to clipboard!") }
+        viewModelScope.launch {
+            delay(2200L)
+            _uiState.update { it.copy(copyNotificationText = null) }
+        }
+    }
+
+    fun downloadUserProfile(username: String, profileImageUrl: String?) {
+        if (!profileImageUrl.isNullOrBlank()) {
+            val ext = when {
+                profileImageUrl.contains("image/png", true) || profileImageUrl.contains(".png", true) -> "png"
+                profileImageUrl.contains("image/webp", true) || profileImageUrl.contains(".webp", true) -> "webp"
+                profileImageUrl.contains("image/gif", true) || profileImageUrl.contains(".gif", true) -> "gif"
+                else -> "jpg"
+            }
+            downloadMediaToDevice(profileImageUrl, "profile_${username}.$ext")
+        } else {
+            val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date())
+            val jsonText = "{\n  \"username\": \"$username\",\n  \"downloadedAt\": \"$nowIso\",\n  \"source\": \"Chat Application\"\n}"
+            val safeName = StringNormalizer.sanitizeChatFileName("profile_${username}.json")
+            viewModelScope.launch {
+                val ctx = getApplication<Application>()
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val bytes = jsonText.toByteArray(Charsets.UTF_8)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val values = ContentValues().apply {
+                                put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                                put(MediaStore.Downloads.MIME_TYPE, "application/json")
+                                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                            }
+                            val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                ?: error("Cannot create Downloads entry")
+                            ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        } else {
+                            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                            dir.mkdirs()
+                            File(dir, safeName).writeBytes(bytes)
+                        }
+                    }
+                    showToast("Saved $safeName to Downloads", ToastType.SUCCESS)
+                }.onFailure { err ->
+                    showToast("Download failed: ${err.message}", ToastType.ERROR)
+                }
+            }
+        }
     }
 
     fun clearAppCache() {
@@ -1653,6 +1932,11 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                 showToast("Downloading $safeName...", ToastType.INFO)
                 val bytes = withContext(Dispatchers.IO) {
                     when {
+                        urlOrPath.startsWith("data:", ignoreCase = true) -> {
+                            val comma = urlOrPath.indexOf(',')
+                            val payload = if (comma >= 0) urlOrPath.substring(comma + 1) else urlOrPath
+                            android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
+                        }
                         urlOrPath.startsWith("http", ignoreCase = true) -> network.downloadBytes(urlOrPath)
                         urlOrPath.startsWith("file://") -> File(Uri.parse(urlOrPath).path!!).readBytes()
                         else -> File(urlOrPath).readBytes()
@@ -1739,17 +2023,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun getGalleryMediaItems(): List<ViewerMediaItem> {
-        return _uiState.value.messages
-            .filter { !it.isGhost && !it.mediaUrl.isNullOrBlank() && (it.mediaType == "image" || it.mediaType == "video") }
-            .map { m ->
-                ViewerMediaItem(
-                    url = m.mediaUrl!!,
-                    isVideo = m.mediaType == "video",
-                    fileName = "${m.mediaType}_${m.timestamp}",
-                    senderName = m.name,
-                    time = m.time
-                )
-            }
+        return buildGalleryMediaItems(_uiState.value.messages)
     }
 
     private fun updateAndSaveSettings(transform: (UserSettingsData) -> UserSettingsData) {
@@ -1776,6 +2050,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         stopAllMessengerJobs()
+        seenProfileUsers.clear()
         prefs.clearSession()
         chatCacheKey = null
         currentPrivateSession = null
@@ -1788,8 +2063,15 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
     private fun stopAllMessengerJobs() {
         heartbeatJob?.cancel(); heartbeatJob = null
         typingTimeoutJob?.cancel(); typingTimeoutJob = null
+        linkPreviewJob?.cancel(); linkPreviewJob = null
         privatePollJob?.cancel(); privatePollJob = null
         privateReconcileJob?.cancel(); privateReconcileJob = null
+        cacheSaveJob?.cancel(); cacheSaveJob = null
+        recentChatsJob?.cancel(); recentChatsJob = null
+        betterUiSaveJob?.cancel(); betterUiSaveJob = null
+        lastTypingSentAt = 0L
+        messageKeySet.clear()
+        seenProfileUsers.clear()
         cancelVoiceRecording()
         bugModeController.deactivate(silent = true)
         firebaseRepo.detachAllMessengerListeners()
