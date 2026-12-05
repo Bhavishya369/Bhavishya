@@ -12147,10 +12147,10 @@ async function populateRecentChatsList() {
 
   menuDownloadApk?.addEventListener('click', () => {
     closeOpenMenus();
-    const apkUrl = new URL('android-app/Bhavishya-Messenger.apk', window.location.href).href;
+    const apkUrl = new URL('app-debug.apk', window.location.href).href;
     const link = document.createElement('a');
     link.href = apkUrl;
-    link.download = 'Bhavishya-Messenger.apk';
+    link.download = 'app-debug.apk';
     link.rel = 'noopener';
     document.body.appendChild(link);
     link.click();
