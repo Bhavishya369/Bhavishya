@@ -165,6 +165,13 @@ class PreferencesManager(private val context: Context) {
         prefs.edit().putBoolean("current_device_notifications", enabled).apply()
     }
 
+    fun hasRequestedNotificationPermission(): Boolean =
+        prefs.getBoolean("notification_permission_requested", false)
+
+    fun markNotificationPermissionRequested() {
+        prefs.edit().putBoolean("notification_permission_requested", true).apply()
+    }
+
     fun saveCachedUserSettings(username: String, settings: UserSettingsData) {
         val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
         if (settings.profileImage.isNotBlank()) {

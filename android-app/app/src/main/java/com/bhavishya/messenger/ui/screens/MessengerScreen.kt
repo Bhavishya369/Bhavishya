@@ -108,6 +108,7 @@ import androidx.core.content.ContextCompat
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.bhavishya.messenger.core.StringNormalizer
+import com.bhavishya.messenger.data.PreferencesManager
 import com.bhavishya.messenger.data.model.ChatMessage
 import com.bhavishya.messenger.data.model.RegisteredUserEntry
 import com.bhavishya.messenger.data.model.ToastType
@@ -170,6 +171,7 @@ fun MessengerScreen(
     val colors = LocalMessengerColors.current
     val betterUi = LocalBetterUi.current
     val context = LocalContext.current
+    val preferences = remember(context) { PreferencesManager(context) }
     val scope = rememberCoroutineScope()
     val compact = LocalConfiguration.current.screenWidthDp < 480
 
@@ -232,6 +234,18 @@ fun MessengerScreen(
     }
     val notifPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         viewModel.toggleCurrentDeviceNotifications(granted)
+    }
+
+    LaunchedEffect(state.loaderVisible) {
+        if (!state.loaderVisible &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            state.currentDeviceNotificationsEnabled &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !preferences.hasRequestedNotificationPermission()
+        ) {
+            preferences.markNotificationPermissionRequested()
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     // Back handler closes drawer -> search -> picker -> confirmation before exiting
