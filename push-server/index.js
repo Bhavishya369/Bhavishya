@@ -488,6 +488,7 @@ async function sendOneSignalNotification(playerIds, notification, data = {}) {
     contents: { en: notification.body || 'New message' },
     data: data || {}
   };
+  if (data?.callId) payload.priority = 10;
   if (data?.url) payload.url = data.url;
   if (data?.icon && /^https:\/\//i.test(data.icon)) payload.chrome_web_icon = data.icon;
 
@@ -653,6 +654,51 @@ async function usernameCallingAuth(req, res, mode) {
 
 app.post('/calling/auth/username/create', (req, res) => usernameCallingAuth(req, res, 'create'));
 app.post('/calling/auth/username/signin', (req, res) => usernameCallingAuth(req, res, 'signin'));
+
+app.post('/calling/native-link/code', async (req, res) => {
+  try {
+    const user = await callingUser(req);
+    const profile = (await db.ref(`calling/users/${user.uid}`).once('value')).val();
+    if (!profile?.uid) throw Object.assign(new Error('Finish setting up Calling before linking this device'), { status: 409 });
+    const code = crypto.randomBytes(32).toString('base64url');
+    const expiresAt = Date.now() + 5 * 60 * 1000;
+    const codeHash = crypto.createHash('sha256').update(code).digest('hex');
+    await db.ref(`calling/nativeLinkCodes/${codeHash}`).set({ uid: user.uid, expiresAt });
+    res.json({ code, expiresAt });
+  } catch (error) { callError(res, error); }
+});
+
+app.post('/calling/native-link/claim', async (req, res) => {
+  try {
+    if (!adminApp || !db) throw Object.assign(new Error('Calling service is unavailable'), { status: 503 });
+    const { code, deviceId, playerId } = req.body || {};
+    if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{40,50}$/.test(code)) throw Object.assign(new Error('Invalid or expired pairing code'), { status: 400 });
+    if (typeof deviceId !== 'string' || !/^[a-zA-Z0-9_-]{12,80}$/.test(deviceId)) throw Object.assign(new Error('Invalid calling device'), { status: 400 });
+    if (typeof playerId !== 'string' || !/^[0-9a-f-]{20,80}$/i.test(playerId)) throw Object.assign(new Error('Enable notifications before pairing this device'), { status: 400 });
+
+    const codeHash = crypto.createHash('sha256').update(code).digest('hex');
+    let uid = '';
+    const transaction = await db.ref(`calling/nativeLinkCodes/${codeHash}`).transaction(current => {
+      if (!current?.uid || Number(current.expiresAt) <= Date.now()) return;
+      uid = current.uid;
+      return null;
+    });
+    if (!transaction.committed || !uid) throw Object.assign(new Error('Invalid or expired pairing code'), { status: 400 });
+
+    const userRef = db.ref(`calling/users/${uid}`);
+    const user = (await userRef.once('value')).val();
+    if (!user?.uid) throw Object.assign(new Error('Calling account is no longer available'), { status: 404 });
+    await userRef.child(`devices/${getFirebaseSafeDeviceKey(deviceId)}`).set({
+      deviceId,
+      playerId,
+      native: true,
+      deviceName: 'Bhavishya Call Alerts',
+      preferences: { notifications: true, ringtone: true, vibration: true, tone: 'classic' },
+      updatedAt: Date.now()
+    });
+    res.json({ ok: true, name: user.name || 'Calling account' });
+  } catch (error) { callError(res, error); }
+});
 
 app.post('/calling/profile', async (req, res) => {
   try {

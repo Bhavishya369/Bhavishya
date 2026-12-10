@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<incidents format="6" by="lint 8.7.3" type="partial_results">
+    <map id="NotificationPermission">
+        <location id="class"
+            file="$GRADLE_USER_HOME/caches/8.11.1/transforms/969ac8fee63bad8bcc63b236938525ab/transformed/notifications-5.1.38/jars/classes.jar"/>
+        <entry
+            name="className"
+            string="com/onesignal/notifications/internal/badges/impl/shortcutbadger/impl/XiaomiHomeBadger"/>
+    </map>
+    <map id="UnsafeImplicitIntentLaunch">
+            <map id="actionsSent">
+                    <map id="android.intent.action.VIEW (used to start an activity)">
+                        <location id="0"
+                            file="${:calling-alerts*debug*MAIN*sourceProvider*0*javaDir*0}/com/bhavishya/callalerts/IncomingCallActivity.kt"
+                            line="104"
+                            column="17"
+                            startOffset="4088"
+                            endLine="104"
+                            endColumn="55"
+                            endOffset="4126"/>
+                    </map>
+                    <map id="android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT (used to start an activity)">
+                        <location id="0"
+                            file="${:calling-alerts*debug*MAIN*sourceProvider*0*javaDir*0}/com/bhavishya/callalerts/MainActivity.kt"
+                            line="148"
+                            column="17"
+                            startOffset="6179"
+                            endLine="148"
+                            endColumn="74"
+                            endOffset="6236"/>
+                    </map>
+            </map>
+    </map>
+    <map id="UnsafeIntentLaunch">
+            <map id="unprotected">
+                <entry
+                    name="com.bhavishya.callalerts.MainActivity"
+                    boolean="true"/>
+            </map>
+    </map>
+    <map id="UnusedResources">
+        <entry
+            name="model"
+            string="drawable[ic_call(U)],string[app_name(U)],style[CallAlertsTheme(U)];;;;"/>
+    </map>
+
+</incidents>

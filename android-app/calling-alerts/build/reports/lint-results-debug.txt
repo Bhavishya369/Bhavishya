@@ -1,0 +1,146 @@
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\AndroidManifest.xml:27: Warning: Attribute showWhenLocked is only used in API level 27 and higher (current min is 26) [UnusedAttribute]
+            android:showWhenLocked="true"
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\AndroidManifest.xml:28: Warning: Attribute turnScreenOn is only used in API level 27 and higher (current min is 26) [UnusedAttribute]
+            android:turnScreenOn="true" />
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "UnusedAttribute":
+   This check finds attributes set in XML files that were introduced in a
+   version newer than the oldest version targeted by your application (with
+   the minSdkVersion attribute).
+
+   This is not an error; the application will simply ignore the attribute.
+   However, if the attribute is important to the appearance or functionality
+   of your application, you should consider finding an alternative way to
+   achieve the same result with only available attributes, and then you can
+   optionally create a copy of the layout in a layout-vNN folder which will be
+   used on API NN or higher where you can take advantage of the newer
+   attribute.
+
+   Note: This check does not only apply to attributes. For example, some tags
+   can be unused too, such as the new <tag> element in layouts introduced in
+   API 21.
+
+E:\GIT\Bhavishya\android-app\calling-alerts\build.gradle.kts:29: Warning: A newer version of androidx.core:core-ktx than 1.15.0 is available: 1.19.1 [GradleDependency]
+    implementation("androidx.core:core-ktx:1.15.0")
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\build.gradle.kts:30: Warning: A newer version of com.onesignal:OneSignal than [5.1.6,5.1.6) is available: 5.1.38 [GradleDependency]
+    implementation("com.onesignal:OneSignal:[5.1.6, 5.1.99]")
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "GradleDependency":
+   This detector looks for usages of libraries where the version you are using
+   is not the current stable release. Using older versions is fine, and there
+   are cases where you deliberately want to stick with an older version.
+   However, you may simply not be aware that a more recent version is
+   available, and that is what this lint check helps find.
+
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\AndroidManifest.xml:13: Warning: The attribute android:allowBackup is deprecated from Android 12 and higher and may be removed in future versions. Consider adding the attribute android:dataExtractionRules specifying an @xml resource which configures cloud backups and device transfers on Android 12 and higher. [DataExtractionRules]
+        android:allowBackup="false"
+                             ~~~~~
+
+   Explanation for issues of type "DataExtractionRules":
+   Before Android 12, the attributes android:allowBackup and
+   android:fullBackupContent were used to configure all forms of backup,
+   including cloud backups, device-to-device transfers and adb backup.
+
+   In Android 12 and higher, these attributes have been deprecated and will
+   only apply to cloud backups. You should instead use the attribute
+   android:dataExtractionRules, specifying an @xml resource that configures
+   which files to back up, for cloud backups and for device-to-device
+   transfers, separately. If your minSdkVersion supports older versions,
+   you'll still want to specify an android:fullBackupContent resource if the
+   default behavior is not right for your app.
+
+   https://developer.android.com/about/versions/12/backup-restore#xml-changes
+   https://goo.gle/DataExtractionRules
+
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\CallAlertsApplication.kt:23: Warning: Unnecessary; SDK_INT is never < 26 [ObsoleteSdkInt]
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "ObsoleteSdkInt":
+   This check flags version checks that are not necessary, because the
+   minSdkVersion (or surrounding known API level) is already at least as high
+   as the version checked for.
+
+   Similarly, it also looks for resources in -vNN folders, such as values-v14
+   where the version qualifier is less than or equal to the minSdkVersion,
+   where the contents should be merged into the best folder.
+
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\IncomingCallActivity.kt:48: Warning: Do not concatenate text displayed with setText. Use resource string with placeholders. [SetTextI18n]
+            text = "Incoming ${if (callType == "video") "video" else "voice"} call"
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\IncomingCallActivity.kt:48: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            text = "Incoming ${if (callType == "video") "video" else "voice"} call"
+                    ~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\IncomingCallActivity.kt:48: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            text = "Incoming ${if (callType == "video") "video" else "voice"} call"
+                                                                             ~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\IncomingCallActivity.kt:65: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            text = "Decline"
+                    ~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\IncomingCallActivity.kt:71: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            text = "Accept"
+                    ~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:60: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            text = "This companion app is only for incoming Bhavishya Calling alerts. It rings outside the browser; accepting opens the website to continue the call."
+                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:67: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            text = "Enable call notifications"
+                    ~~~~~~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:74: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+                text = "Allow full-screen call pop-ups"
+                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:82: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            text = "1. Sign in to Calling on the website.  2. Choose This device → Link call alert app.  3. Enter the one-time code below."
+                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:99: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            text = "Link this device"
+                    ~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:105: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            text = "A linked device receives calls for your Calling account. Pairing codes expire after 5 minutes."
+                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:138: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+                status.text = "Allow notifications in Android settings to receive incoming-call alerts."
+                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:152: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            status.text = "Enable full-screen notifications for Bhavishya Call Alerts in Android settings."
+                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:159: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            status.text = "Enter the one-time code shown in Calling settings on the website."
+                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:163: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            status.text = "Enable notifications before linking this device."
+                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:169: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+            status.text = "OneSignal is still registering this device. Enable notifications, wait a moment, then try again."
+                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:175: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+        status.text = "Linking this device…"
+                       ~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:185: Warning: Do not concatenate text displayed with setText. Use resource string with placeholders. [SetTextI18n]
+                    status.text = "Linked to ${response.optString("name", "your Calling account")}. Incoming calls will ring here; Accept opens the website call."
+                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:185: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+                    status.text = "Linked to ${response.optString("name", "your Calling account")}. Incoming calls will ring here; Accept opens the website call."
+                                   ~~~~~~~~~~
+E:\GIT\Bhavishya\android-app\calling-alerts\src\main\java\com\bhavishya\callalerts\MainActivity.kt:185: Warning: String literal in setText can not be translated. Use Android resources instead. [SetTextI18n]
+                    status.text = "Linked to ${response.optString("name", "your Calling account")}. Incoming calls will ring here; Accept opens the website call."
+                                                                                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "SetTextI18n":
+   When calling TextView#setText
+   * Never call Number#toString() to format numbers; it will not handle
+   fraction separators and locale-specific digits properly. Consider using
+   String#format with proper format specifications (%d or %f) instead.
+   * Do not pass a string literal (e.g. "Hello") to display text. Hardcoded
+   text can not be properly translated to other languages. Consider using
+   Android resource strings instead.
+   * Do not build messages by concatenating text chunks. Such messages can not
+   be properly translated.
+
+   https://developer.android.com/guide/topics/resources/localization.html
+
+0 errors, 26 warnings

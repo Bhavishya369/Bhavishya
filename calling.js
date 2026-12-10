@@ -7,6 +7,10 @@
   const CUSTOM_RINGTONE_KEY = 'custom';
   const MAX_RINGTONE_SIZE = 5 * 1024 * 1024;
   const defaults = { notifications: true, ringtone: true, vibration: true, tone: 'classic' };
+  const initialCallParams = new URLSearchParams(location.search);
+  let requestedCallAction = initialCallParams.has('incomingCall') && initialCallParams.get('acceptCall') === '1' ? 'accept'
+    : initialCallParams.has('incomingCall') && initialCallParams.get('rejectCall') === '1' ? 'reject'
+      : null;
   let prefs = readPrefs();
   let auth = null;
   let profile = null;
@@ -18,6 +22,7 @@
   let vibrationTimer = 0;
   let callStartedAt = 0;
   let peer = null;
+  let peerInitializationPromise = null;
   let localStream = null;
   let remoteStream = null;
   let peerRestarted = false;
@@ -107,13 +112,18 @@
             <p id="callCustomRingtoneName" class="calling-muted">No custom ringtone uploaded.</p>
             <button class="calling-secondary" id="callCustomRingtoneRemove" type="button">Remove custom ringtone</button>
             <div class="calling-email-row"><button class="calling-secondary" id="callTonePreview">Preview ringtone</button><button class="calling-secondary" id="callSettingsReset">Restore defaults</button></div>
+            <div class="calling-native-pair">
+              <button class="calling-secondary" id="callNativePair">Link call alert app</button>
+              <p class="calling-muted">In the Bhavishya Call Alerts app, enter this one-time code to receive native call notifications.</p>
+              <code id="callNativePairCode" hidden></code>
+            </div>
             <p class="calling-muted">Custom ringtones play only while this page is open. Push notifications may still arrive while the site is closed, depending on browser and device support.</p>
           </div></section>
         </div>
       </section>`;
     const screen = document.createElement('div');
     screen.id = 'callingScreen'; screen.className = 'calling-call-screen'; screen.hidden = true;
-    screen.innerHTML = `<video class="remote" id="callRemoteVideo" autoplay playsinline></video><video class="local" id="callLocalVideo" autoplay playsinline muted></video><audio id="callRemoteAudio" autoplay></audio><div class="call-copy"><img class="call-avatar" id="callAvatar" alt=""><h2 id="callName"></h2><p id="callStatusText">Connecting…</p></div><div class="call-controls"><button id="callMic" title="Mute microphone" aria-label="Mute microphone"><i class="fas fa-microphone"></i></button><button id="callSpeaker" title="Speaker output" aria-label="Speaker output"><i class="fas fa-volume-up"></i></button><button id="callCamera" title="Turn camera off" aria-label="Turn camera off"><i class="fas fa-video"></i></button><button id="callSwitchCamera" title="Switch camera" aria-label="Switch camera"><i class="fas fa-camera-rotate"></i></button><button class="accept" id="callAccept" title="Accept call" aria-label="Accept call"><i class="fas fa-phone"></i><span>Accept</span></button><button class="decline" id="callDecline" title="Decline call" aria-label="Decline call"><i class="fas fa-phone-slash"></i><span>Decline</span></button><button class="end" id="callEnd" title="End call" aria-label="End call"><i class="fas fa-phone-slash"></i></button></div>`;
+    screen.innerHTML = `<video class="remote" id="callRemoteVideo" autoplay playsinline></video><video class="local" id="callLocalVideo" autoplay playsinline muted></video><audio id="callRemoteAudio" autoplay></audio><div class="call-copy"><img class="call-avatar" id="callAvatar" alt=""><h2 id="callName"></h2><p id="callStatusText">Connecting…</p><button id="callEnableAudio" hidden>Enable call audio</button></div><div class="call-controls"><button id="callMic" title="Mute microphone" aria-label="Mute microphone"><i class="fas fa-microphone"></i></button><button id="callSpeaker" title="Speaker output" aria-label="Speaker output"><i class="fas fa-volume-up"></i></button><button id="callCamera" title="Turn camera off" aria-label="Turn camera off"><i class="fas fa-video"></i></button><button id="callSwitchCamera" title="Switch camera" aria-label="Switch camera"><i class="fas fa-camera-rotate"></i></button><button class="accept" id="callAccept" title="Accept call" aria-label="Accept call"><i class="fas fa-phone"></i><span>Accept</span></button><button class="decline" id="callDecline" title="Decline call" aria-label="Decline call"><i class="fas fa-phone-slash"></i><span>Decline</span></button><button class="end" id="callEnd" title="End call" aria-label="End call"><i class="fas fa-phone-slash"></i></button></div>`;
     document.body.append(backdrop, screen);
     bindUi(backdrop);
   }
@@ -228,6 +238,20 @@
       } catch (error) { notify(`Unable to remove custom ringtone: ${error.message}`, true); }
     };
     $('callTonePreview').onclick = () => { startRingtone(true); setTimeout(stopRingtone, 3500); };
+    $('callNativePair').onclick = async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const { code } = await api('/calling/native-link/code', { method: 'POST', body: {} });
+        const codeElement = $('callNativePairCode');
+        codeElement.textContent = code;
+        codeElement.hidden = false;
+        try { await navigator.clipboard?.writeText(code); }
+        catch (error) { console.warn('Could not copy native pairing code:', error.message); }
+        notify('Pairing code created and copied if clipboard access is available. It expires in 5 minutes.');
+      } catch (error) { notify(`Unable to create pairing code: ${error.message}`, true); }
+      finally { button.disabled = false; }
+    };
     $('callSettingsReset').onclick = async () => {
       try {
         if (prefs.customRingtoneName) await removeCustomRingtone();
@@ -243,6 +267,12 @@
     $('callAccept').onclick = () => respondIncoming('accept');
     $('callDecline').onclick = () => respondIncoming('reject');
     $('callEnd').onclick = endCall;
+    $('callEnableAudio').onclick = async () => {
+      try {
+        await document.getElementById('callRemoteAudio').play();
+        $('callEnableAudio').hidden = true;
+      } catch (error) { notify(`Unable to enable call audio: ${error.message}`, true); }
+    };
     $('callVoiceBtn').onclick = () => openHub('audio');
     $('callVideoBtn').onclick = () => openHub('video');
     $('menuCalling').onclick = () => openHub();
@@ -459,6 +489,7 @@
     document.getElementById('callEnd').hidden = incoming;
     document.getElementById('callCamera').hidden = call.type !== 'video';
     document.getElementById('callSwitchCamera').hidden = call.type !== 'video';
+    document.getElementById('callEnableAudio').hidden = true;
     if (incoming) { startRingtone(); startVibration(); }
   }
   function startCallPolling() {
@@ -474,7 +505,7 @@
       if (call.status === 'accepted') {
         stopRingtone(); stopVibration();
         if (!peer) {
-          try { await initializePeer(call, call.callerUid === auth.currentUser.uid); }
+          try { await ensurePeer(call, call.callerUid === auth.currentUser.uid); }
           catch (error) {
             document.getElementById('callStatusText').textContent = error.message || 'Could not access microphone or camera';
             await api(`/calling/calls/${call.callId}/end`, { method: 'POST', body: {} }).catch(() => {});
@@ -507,6 +538,13 @@
       ? { width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 }, frameRate: { ideal: 30, max: 30 } }
       : true;
   }
+  function ensurePeer(call, caller) {
+    if (peer) return Promise.resolve();
+    if (!peerInitializationPromise) {
+      peerInitializationPromise = initializePeer(call, caller).finally(() => { peerInitializationPromise = null; });
+    }
+    return peerInitializationPromise;
+  }
   async function initializePeer(call, caller) {
     const [{ iceServers }] = await Promise.all([api('/calling/ice')]);
     peer = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 8, bundlePolicy: 'max-bundle' });
@@ -522,7 +560,9 @@
       document.getElementById('callRemoteVideo').muted = true;
       document.getElementById('callRemoteAudio').srcObject = remoteStream;
       document.getElementById('callRemoteVideo').play().catch(() => {});
-      document.getElementById('callRemoteAudio').play().catch(() => {});
+      document.getElementById('callRemoteAudio').play().catch(() => {
+        document.getElementById('callEnableAudio').hidden = false;
+      });
     };
     peer.onicecandidate = event => {
       if (event.candidate) api(`/calling/calls/${call.callId}/signals`, { method: 'POST', body: { kind: 'candidate', payload: event.candidate.toJSON() } }).catch(error => console.warn('ICE candidate send failed', error));
@@ -582,15 +622,22 @@
     if (!auth?.currentUser || activeCall || !pageVisible) return;
     try {
       const { calls = [] } = await api('/calling/incoming');
-      const call = calls.find(item => item.status === 'ringing' && !incomingIds.has(item.callId));
+      const requestedCallId = new URLSearchParams(location.search).get('incomingCall');
+      const call = calls.find(item => item.status === 'ringing' && !incomingIds.has(item.callId)
+        && (!requestedCallId || item.callId === requestedCallId));
       if (!call) return;
       incomingIds.add(call.callId); activeCall = call;
       renderCallScreen(call, true);
-      if (window.location.search.includes('incomingCall=')) history.replaceState(null, '', `${location.pathname}${location.hash}`);
+      if (requestedCallId) history.replaceState(null, '', `${location.pathname}${location.hash}`);
       if (prefs.notifications && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
         try { new Notification(`${call.callerName} is calling`, { body: `Incoming ${call.type} call`, icon: call.callerPhoto || undefined, tag: call.callId }); } catch (_) {}
       }
       startCallPolling();
+      if (requestedCallAction) {
+        const action = requestedCallAction;
+        requestedCallAction = null;
+        await respondIncoming(action);
+      }
     } catch (error) { console.warn('Incoming call check failed:', error.message); }
   }
   async function respondIncoming(action) {
@@ -604,7 +651,7 @@
       activeCall = call;
       if (action === 'accept') {
         document.getElementById('callEnd').hidden = false;
-        await initializePeer(call, false);
+        await ensurePeer(call, false);
         pollCall();
       } else closeCall('Call declined');
     } catch (error) {
@@ -624,6 +671,7 @@
     remoteStream?.getTracks().forEach(track => track.stop()); remoteStream = null;
     ['callLocalVideo', 'callRemoteVideo', 'callRemoteAudio'].forEach(id => { const el = document.getElementById(id); if (el) el.srcObject = null; });
     const screen = document.getElementById('callingScreen'); if (screen) { screen.hidden = true; screen.classList.remove('connected', 'incoming'); }
+    const enableAudio = document.getElementById('callEnableAudio'); if (enableAudio) enableAudio.hidden = true;
     activeCall = null; callStartedAt = 0; lastSignalIds.clear(); pendingCandidates = []; signalAfter = 0; peerRestarted = false;
     if (profile) loadHistory();
   }
@@ -758,7 +806,7 @@
       else { profile = null; if (!document.getElementById('callingBackdrop').hidden) showAuthSetup(); closeCall(); }
     });
     setInterval(pollIncoming, 1200);
-    if (new URLSearchParams(location.search).has('incomingCall')) {
+    if (initialCallParams.has('incomingCall')) {
       openHub();
       document.getElementById('callingSubtitle').textContent = 'Sign in to receive this call.';
     }

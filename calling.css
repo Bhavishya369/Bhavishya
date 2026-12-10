@@ -16,4 +16,6 @@
 .calling-call-screen.incoming .call-controls button.accept{background:#218c50}
 .calling-call-screen.incoming .call-controls button.decline{background:#d83d50}
 .calling-call-screen .call-controls button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.calling-native-pair{display:grid;gap:8px}.calling-native-pair code{padding:10px;border-radius:10px;background:#ffffff12;color:#fff;overflow-wrap:anywhere;font-size:14px}
+.calling-call-screen #callEnableAudio{margin-top:12px;padding:10px 14px;border:1px solid #ffffff55;border-radius:10px;background:#5145e8;color:#fff;cursor:pointer}
 @media(max-width:600px){.calling-call-screen.incoming .call-controls{gap:12px}.calling-call-screen.incoming .call-controls button{width:128px;height:54px}}

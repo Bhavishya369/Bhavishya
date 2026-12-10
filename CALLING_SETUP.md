@@ -35,6 +35,7 @@ On desktop, video capture targets up to 720p at 30 fps, while audio requests low
 3. Add the Render environment variables, deploy the existing Render service, and verify `/health` reports `calling.available`, `calling.pushConfigured`, and `calling.turnConfigured` as `true`.
 4. Publish `login.html`, `login.js` dependencies, `calling.js`, and `calling.css` together. Keep the existing OneSignal workers at their current paths; no second OneSignal app or worker is used.
 5. Confirm the site is served over HTTPS. Microphone and camera access require a secure context. Each recipient must sign into Calling, grant browser notification permission, and have an active OneSignal web subscription for push delivery.
+6. Build the dedicated companion with `.\android-app\gradlew.bat -p android-app :calling-alerts:assembleDebug` and publish `android-app/calling-alerts/build/outputs/apk/debug/calling-alerts-debug.apk` as `Bhavishya-Call-Alerts.apk` at the site root. The companion app requires notification permission; Android 14+ may also require the user to allow full-screen notifications. It rings using the Android system ringtone. To link it, sign in to Calling in the site, open **This device → Link call alert app**, then enter the one-time code in the companion app. An accepted call opens the site and continues in its web calling UI.
 
 ## Calling buttons
 
@@ -42,7 +43,7 @@ The Calling panel gives its buttons visible bordered boxes. Its controls are:
 
 - **Sign-in/setup:** Close, Continue with Google, Continue with User ID, I already have a User ID, Create a User ID, Back to setup options, Sign in, and Back to User ID options.
 - **Calling account:** Sign out; People, History, and This device tabs; Voice call and Video call buttons for each listed account.
-- **This device:** Choose a built-in ringtone or upload a custom audio ringtone (up to 5 MB), Preview ringtone, remove the custom ringtone, and Restore defaults. Custom audio is stored only in this browser/device.
+- **This device:** Choose a built-in ringtone or upload a custom audio ringtone (up to 5 MB), Preview ringtone, remove the custom ringtone, link the native call alert app with a one-time code, and Restore defaults. Custom audio is stored only in this browser/device.
 - **Active call:** Incoming calls show centered green **Accept** and red **Decline** actions. During a call, controls include Mute microphone, Speaker output, Turn camera off/on, Switch camera, and End call.
 - **Chat header shortcuts:** Start a voice call and Start a video call.
 
@@ -59,4 +60,4 @@ Notification and loading-screen switches, Better UI sliders/toggles/radio option
 
 Google sign-in uses the account's Firebase Auth UID. The no-email path uses a unique User ID and a password of at least 12 characters; the Render backend stores only a salted scrypt hash in the rules-protected calling database. There is no email-based password reset for these accounts, so users must keep their password safe. Calling preferences are stored per browser/device in local storage and synced to that device's calling subscription record.
 
-Incoming OneSignal notifications open the site to the incoming-call screen. Delivery after a browser is closed depends on browser and operating system push support, the user's notification permission, and the device's push subscription. A push notification may arrive while the site is closed, but the website cannot play a custom ringtone or vibrate while fully closed; closed-browser delivery cannot be guaranteed on every platform.
+Incoming OneSignal notifications open the site to the incoming-call screen. Delivery after a browser is closed depends on browser and operating system push support, the user's notification permission, and the device's push subscription. A push notification may arrive while the site is closed, but the website cannot play a custom ringtone or vibrate while fully closed. The separate Android Call Alerts app can ring outside the browser after it is installed, granted notification/full-screen access, and paired with Calling; accepting opens the website to continue the call. Closed-browser push delivery is not guaranteed on every platform.

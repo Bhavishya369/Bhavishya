@@ -21,4 +21,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "BhavishyaMessenger"
-include(":app")
+include(":app", ":calling-alerts")

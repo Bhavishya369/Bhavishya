@@ -1,0 +1,19 @@
+<lint-module
+    format="1"
+    dir="E:\GIT\Bhavishya\android-app\calling-alerts"
+    name=":calling-alerts"
+    type="APP"
+    maven="BhavishyaMessenger:calling-alerts:unspecified"
+    agpVersion="8.7.3"
+    buildFolder="build"
+    bootClassPath="C:\Users\sanee\AppData\Local\Android\Sdk\platforms\android-35\android.jar;C:\Users\sanee\AppData\Local\Android\Sdk\build-tools\34.0.0\core-lambda-stubs.jar"
+    javaSourceLevel="17"
+    compileTarget="android-35"
+    neverShrinking="true">
+  <lintOptions
+      abortOnError="true"
+      absolutePaths="true"
+      checkReleaseBuilds="true"
+      explainIssues="true"/>
+  <variant name="debug"/>
+</lint-module>

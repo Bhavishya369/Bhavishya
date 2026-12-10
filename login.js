@@ -5649,7 +5649,7 @@ async function initializeChatApp() {
     menuDownloadApk = document.createElement('div');
     menuDownloadApk.className = 'menu-item';
     menuDownloadApk.id = 'menuDownloadApk';
-    menuDownloadApk.innerHTML = '<i class="fas fa-download"></i><span>Download App (APK)</span>';
+    menuDownloadApk.innerHTML = '<i class="fas fa-download"></i><span>Download APK for call notification with ringtone outside browser</span>';
     const menuHeader = menuContainer.querySelector('.menu-header');
     if (menuHeader && menuHeader.nextSibling) {
       menuContainer.insertBefore(menuDownloadApk, menuHeader.nextSibling);
@@ -12453,15 +12453,15 @@ async function populateRecentChatsList() {
 
   menuDownloadApk?.addEventListener('click', () => {
     closeOpenMenus();
-    const apkUrl = new URL('app-debug.apk', window.location.href).href;
+    const apkUrl = new URL('Bhavishya-Call-Alerts.apk', window.location.href).href;
     const link = document.createElement('a');
     link.href = apkUrl;
-    link.download = 'app-debug.apk';
+    link.download = 'Bhavishya-Call-Alerts.apk';
     link.rel = 'noopener';
     document.body.appendChild(link);
     link.click();
     link.remove();
-    showNotification('Starting Android APK download...');
+    showNotification('Starting call alerts APK download...');
   });
 
   menuSwitchChannel.addEventListener('click', () => {

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<incidents format="6" by="lint 8.7.3" type="conditional_incidents">
+
+    <incident
+        id="UnusedAttribute"
+        severity="warning"
+        message="">
+        <fix-data minSdk="fffffffffe000000" requiresApi="fffffffffc000000"/>
+        <location
+            file="${:calling-alerts*debug*MAIN*sourceProvider*0*manifest*0}"
+            line="27"
+            column="13"
+            startOffset="1305"
+            endLine="27"
+            endColumn="42"
+            endOffset="1334"/>
+        <map>
+            <entry
+                name="message"
+                string="Attribute `showWhenLocked` is only used in API level 27 and higher (current min is %1$s)"/>
+            <api-levels id="minSdk"
+                value="fffffffffe000000"/>
+            <api-levels id="requiresApi"
+                value="fffffffffc000000"/>
+        </map>
+    </incident>
+
+    <incident
+        id="UnusedAttribute"
+        severity="warning"
+        message="">
+        <fix-data minSdk="fffffffffe000000" requiresApi="fffffffffc000000"/>
+        <location
+            file="${:calling-alerts*debug*MAIN*sourceProvider*0*manifest*0}"
+            line="28"
+            column="13"
+            startOffset="1348"
+            endLine="28"
+            endColumn="40"
+            endOffset="1375"/>
+        <map>
+            <entry
+                name="message"
+                string="Attribute `turnScreenOn` is only used in API level 27 and higher (current min is %1$s)"/>
+            <api-levels id="minSdk"
+                value="fffffffffe000000"/>
+            <api-levels id="requiresApi"
+                value="fffffffffc000000"/>
+        </map>
+    </incident>
+
+</incidents>
