@@ -26,6 +26,8 @@ Run a TURN service that supports coturn's time-limited shared-secret credentials
 
 Calls can still connect with STUN when TURN is unavailable, but restrictive NATs and firewalls may prevent those connections. Configure TURN for reliable production use.
 
+On desktop, video capture targets up to 720p at 30 fps, while audio requests low-latency capture with echo cancellation and noise suppression. Signaling checks run frequently during calls to reduce setup delay; real call latency still depends on the network path and TURN availability.
+
 ## Release
 
 1. Enable the Firebase providers and authorized domains above.
@@ -41,7 +43,7 @@ The Calling panel gives its buttons visible bordered boxes. Its controls are:
 - **Sign-in/setup:** Close, Continue with Google, Continue with User ID, I already have a User ID, Create a User ID, Back to setup options, Sign in, and Back to User ID options.
 - **Calling account:** Sign out; People, History, and This device tabs; Voice call and Video call buttons for each listed account.
 - **This device:** Preview ringtone and Restore defaults.
-- **Active call:** Mute microphone, Speaker output, Turn camera off/on, Switch camera, Accept call, and End call.
+- **Active call:** Incoming calls show centered green **Accept** and red **Decline** actions. During a call, controls include Mute microphone, Speaker output, Turn camera off/on, Switch camera, and End call.
 - **Chat header shortcuts:** Start a voice call and Start a video call.
 
 After signing in or creating a Calling account once, Firebase keeps the account signed in. Opening Calling later defaults to **People** and refreshes the list of other accounts that have Calling registered on a device. If no other accounts have registered yet, the empty-state message is expected.

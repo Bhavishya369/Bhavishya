@@ -21,6 +21,7 @@
   let lastSignalIds = new Set();
   let pendingCandidates = [];
   let signalAfter = 0;
+  let signalPollInFlight = false;
   let ringtoneContext = null;
   let ringtoneOscillators = [];
   let incomingIds = new Set();
@@ -102,7 +103,7 @@
       </section>`;
     const screen = document.createElement('div');
     screen.id = 'callingScreen'; screen.className = 'calling-call-screen'; screen.hidden = true;
-    screen.innerHTML = `<video class="remote" id="callRemoteVideo" autoplay playsinline></video><video class="local" id="callLocalVideo" autoplay playsinline muted></video><audio id="callRemoteAudio" autoplay></audio><div class="call-copy"><img class="call-avatar" id="callAvatar" alt=""><h2 id="callName"></h2><p id="callStatusText">Connecting…</p></div><div class="call-controls"><button id="callMic" title="Mute microphone" aria-label="Mute microphone"><i class="fas fa-microphone"></i></button><button id="callSpeaker" title="Speaker output" aria-label="Speaker output"><i class="fas fa-volume-up"></i></button><button id="callCamera" title="Turn camera off" aria-label="Turn camera off"><i class="fas fa-video"></i></button><button id="callSwitchCamera" title="Switch camera" aria-label="Switch camera"><i class="fas fa-camera-rotate"></i></button><button class="accept" id="callAccept" title="Accept call" aria-label="Accept call"><i class="fas fa-phone"></i></button><button class="end" id="callEnd" title="End call" aria-label="End call"><i class="fas fa-phone-slash"></i></button></div>`;
+    screen.innerHTML = `<video class="remote" id="callRemoteVideo" autoplay playsinline></video><video class="local" id="callLocalVideo" autoplay playsinline muted></video><audio id="callRemoteAudio" autoplay></audio><div class="call-copy"><img class="call-avatar" id="callAvatar" alt=""><h2 id="callName"></h2><p id="callStatusText">Connecting…</p></div><div class="call-controls"><button id="callMic" title="Mute microphone" aria-label="Mute microphone"><i class="fas fa-microphone"></i></button><button id="callSpeaker" title="Speaker output" aria-label="Speaker output"><i class="fas fa-volume-up"></i></button><button id="callCamera" title="Turn camera off" aria-label="Turn camera off"><i class="fas fa-video"></i></button><button id="callSwitchCamera" title="Switch camera" aria-label="Switch camera"><i class="fas fa-camera-rotate"></i></button><button class="accept" id="callAccept" title="Accept call" aria-label="Accept call"><i class="fas fa-phone"></i><span>Accept</span></button><button class="decline" id="callDecline" title="Decline call" aria-label="Decline call"><i class="fas fa-phone-slash"></i><span>Decline</span></button><button class="end" id="callEnd" title="End call" aria-label="End call"><i class="fas fa-phone-slash"></i></button></div>`;
     document.body.append(backdrop, screen);
     bindUi(backdrop);
   }
@@ -191,6 +192,7 @@
     $('callSwitchCamera').onclick = switchCamera;
     $('callSpeaker').onclick = toggleSpeaker;
     $('callAccept').onclick = () => respondIncoming('accept');
+    $('callDecline').onclick = () => respondIncoming('reject');
     $('callEnd').onclick = endCall;
     $('callVoiceBtn').onclick = () => openHub('audio');
     $('callVideoBtn').onclick = () => openHub('video');
@@ -358,17 +360,20 @@
     const name = otherIsCaller ? call.callerName : call.recipientName;
     const photo = otherIsCaller ? call.callerPhoto : call.recipientPhoto;
     screen.hidden = false; screen.classList.toggle('video-mode', call.type === 'video'); screen.classList.toggle('audio-mode', call.type !== 'video');
+    screen.classList.toggle('incoming', incoming);
     document.getElementById('callName').textContent = name || 'Bhavishya user';
     document.getElementById('callAvatar').src = photo || '';
     document.getElementById('callStatusText').textContent = incoming ? `Incoming ${call.type} call` : call.status === 'accepted' ? 'Connecting…' : 'Calling…';
     document.getElementById('callAccept').hidden = !incoming;
+    document.getElementById('callDecline').hidden = !incoming;
+    document.getElementById('callEnd').hidden = incoming;
     document.getElementById('callCamera').hidden = call.type !== 'video';
     document.getElementById('callSwitchCamera').hidden = call.type !== 'video';
     if (incoming) { startRingtone(); startVibration(); }
   }
   function startCallPolling() {
     clearInterval(pollTimer); clearInterval(signalTimer);
-    pollTimer = setInterval(pollCall, 1300);
+    pollTimer = setInterval(pollCall, 800);
     pollCall();
   }
   async function pollCall() {
@@ -407,10 +412,17 @@
     const state = peer?.connectionState || 'connecting';
     return state === 'connected' ? 'Connected' : state === 'disconnected' ? 'Reconnecting…' : state === 'failed' ? 'Network connection failed' : 'Connecting…';
   }
+  function desktopVideoConstraints() {
+    return window.matchMedia?.('(min-width: 900px) and (hover: hover) and (pointer: fine)').matches
+      ? { width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 }, frameRate: { ideal: 30, max: 30 } }
+      : true;
+  }
   async function initializePeer(call, caller) {
     const [{ iceServers }] = await Promise.all([api('/calling/ice')]);
-    peer = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 4 });
-    try { localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: call.type === 'video' }); }
+    peer = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 8, bundlePolicy: 'max-bundle' });
+    const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, latency: { ideal: 0.02 } };
+    const video = call.type === 'video' ? desktopVideoConstraints() : false;
+    try { localStream = await navigator.mediaDevices.getUserMedia({ audio, video }); }
     catch (error) { peer.close(); peer = null; throw error; }
     remoteStream = new MediaStream();
     localStream.getTracks().forEach(track => peer.addTrack(track, localStream));
@@ -444,13 +456,19 @@
       const offer = await peer.createOffer(); await peer.setLocalDescription(offer);
       await api(`/calling/calls/${call.callId}/signals`, { method: 'POST', body: { kind: 'offer', payload: peer.localDescription.toJSON() } });
     }
-    clearInterval(signalTimer); signalTimer = setInterval(pollSignals, 800); pollSignals();
+    clearInterval(signalTimer); signalTimer = setInterval(pollSignals, 400); pollSignals();
   }
   async function pollSignals() {
-    if (!peer || !activeCall) return;
+    if (!peer || !activeCall || signalPollInFlight) return;
+    signalPollInFlight = true;
+    const signalPeer = peer;
+    const callId = activeCall.callId;
     try {
-      const { signals = [] } = await api(`/calling/calls/${activeCall.callId}/signals`);
+      const { signals = [] } = await api(`/calling/calls/${callId}/signals?after=${Math.max(0, signalAfter - 1)}`);
+      if (peer !== signalPeer || activeCall?.callId !== callId) return;
       for (const signal of signals) {
+        if (peer !== signalPeer || activeCall?.callId !== callId) return;
+        signalAfter = Math.max(signalAfter, Number(signal.createdAt) || 0);
         if (lastSignalIds.has(signal.id)) continue;
         lastSignalIds.add(signal.id);
         if (signal.kind === 'offer' && (!peer.remoteDescription || peer.signalingState === 'stable')) {
@@ -468,6 +486,7 @@
         }
       }
     } catch (error) { console.warn('Signaling poll failed:', error.message); }
+    finally { signalPollInFlight = false; }
   }
   async function pollIncoming() {
     if (!auth?.currentUser || activeCall || !pageVisible) return;
@@ -487,11 +506,14 @@
   async function respondIncoming(action) {
     if (!activeCall) return;
     stopRingtone(); stopVibration();
+    document.getElementById('callAccept').hidden = true;
+    document.getElementById('callDecline').hidden = true;
+    document.getElementById('callingScreen').classList.remove('incoming');
     try {
       const { call } = await api(`/calling/calls/${activeCall.callId}/respond`, { method: 'POST', body: { action } });
       activeCall = call;
       if (action === 'accept') {
-        document.getElementById('callAccept').hidden = true;
+        document.getElementById('callEnd').hidden = false;
         await initializePeer(call, false);
         pollCall();
       } else closeCall('Call declined');
@@ -511,8 +533,8 @@
     localStream?.getTracks().forEach(track => track.stop()); localStream = null;
     remoteStream?.getTracks().forEach(track => track.stop()); remoteStream = null;
     ['callLocalVideo', 'callRemoteVideo', 'callRemoteAudio'].forEach(id => { const el = document.getElementById(id); if (el) el.srcObject = null; });
-    const screen = document.getElementById('callingScreen'); if (screen) { screen.hidden = true; screen.classList.remove('connected'); }
-    activeCall = null; callStartedAt = 0; lastSignalIds.clear(); pendingCandidates = []; peerRestarted = false;
+    const screen = document.getElementById('callingScreen'); if (screen) { screen.hidden = true; screen.classList.remove('connected', 'incoming'); }
+    activeCall = null; callStartedAt = 0; lastSignalIds.clear(); pendingCandidates = []; signalAfter = 0; peerRestarted = false;
     if (profile) loadHistory();
   }
   function toggleMic() {
@@ -533,7 +555,11 @@
       const current = localStream.getVideoTracks()[0];
       const index = cameras.findIndex(device => device.deviceId === current.getSettings().deviceId);
       const next = cameras[(index + 1) % cameras.length];
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: next.deviceId } }, audio: false });
+      const desktopConstraints = desktopVideoConstraints();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { ...(desktopConstraints === true ? {} : desktopConstraints), deviceId: { exact: next.deviceId } },
+        audio: false
+      });
       const track = stream.getVideoTracks()[0];
       const sender = peer.getSenders().find(item => item.track?.kind === 'video');
       await sender?.replaceTrack(track); localStream.removeTrack(current); current.stop(); localStream.addTrack(track);
@@ -604,7 +630,7 @@
       if (user) { await syncProfile(); showCallingMainIfOpen(); if (!window.__callingProfileRefresh) window.__callingProfileRefresh = setInterval(syncProfile, 60000); }
       else { profile = null; if (!document.getElementById('callingBackdrop').hidden) showAuthSetup(); closeCall(); }
     });
-    setInterval(pollIncoming, 1600);
+    setInterval(pollIncoming, 1200);
     if (new URLSearchParams(location.search).has('incomingCall')) {
       openHub();
       document.getElementById('callingSubtitle').textContent = 'Sign in to receive this call.';
