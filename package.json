@@ -2,9 +2,11 @@
   "name": "bhavishya-frontend",
   "private": true,
   "scripts": {
-    "build:frontend": "terser login.js --compress --mangle --output login.min.js && terser image-editor.js --compress --mangle --output image-editor.min.js && terser video-editor.js --compress --mangle --output video-editor.min.js"
+    "build:frontend": "terser login.js --compress --mangle --output login.min.js && terser image-editor.js --compress --mangle --output image-editor.min.js && terser video-editor.js --compress --mangle --output video-editor.min.js",
+    "test:calling": "node calling-browser-smoke.js"
   },
   "devDependencies": {
+    "playwright-core": "^1.65.2",
     "terser": "5.51.4"
   }
 }

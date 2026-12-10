@@ -61,6 +61,8 @@
                   IsChecked="True" Click="NotificationsEnabled_Click" Margin="0,16,0,0" />
         <TextBlock Text="Show incoming call alerts on this PC while the plugin is running."
                    FontSize="12" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,5,0,0" />
+        <TextBlock x:Name="StartupStatusText" Text="Starts automatically when you sign in to Windows."
+                   FontSize="12" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,7,0,0" />
         <Button x:Name="UnlinkButton" Content="Unlink this PC" Click="UnlinkButton_Click"
                 Background="#29324B" Margin="0,10,0,0" Visibility="Collapsed" />
         <Button x:Name="ResetStateButton" Content="Reset local pairing data" Click="ResetStateButton_Click"

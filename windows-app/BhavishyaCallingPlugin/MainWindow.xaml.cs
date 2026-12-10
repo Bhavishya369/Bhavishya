@@ -8,6 +8,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows;
+using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
 namespace BhavishyaCallingPlugin;
@@ -16,6 +17,8 @@ public partial class MainWindow : Window
 {
     private const string PushServerUrl = "https://secret-messenger-push.onrender.com";
     private const string CallingSiteUrl = "https://bhavishya369.github.io/Bhavishya/login.html";
+    private const string StartupRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string StartupValueName = "BhavishyaCallingPlugin";
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private readonly HashSet<string> _handledCallIds = [];
     private readonly Dictionary<string, IncomingCallWindow> _alerts = [];
@@ -39,6 +42,15 @@ public partial class MainWindow : Window
             LinkButton.IsEnabled = false;
             ResetStateButton.Visibility = Visibility.Visible;
         }
+
+        try
+        {
+            RegisterForStartup();
+        }
+        catch (Exception error)
+        {
+            StartupStatusText.Text = $"Could not enable Windows startup: {error.Message}";
+        }
     }
 
     private void InitializeTrayIcon()
@@ -56,6 +68,39 @@ public partial class MainWindow : Window
             Visible = true
         };
         _trayIcon.DoubleClick += (_, _) => ShowWindow();
+    }
+
+    public void StartInBackground()
+    {
+        if (_deviceState?.AccountName is { Length: > 0 } accountName && _deviceState.NotificationsEnabled)
+        {
+            StatusText.Text = $"Linked to {accountName}. Listening for incoming calls.";
+            StartPolling();
+        }
+        Hide();
+    }
+
+    private static void RegisterForStartup()
+    {
+        var processPath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(processPath))
+            throw new InvalidOperationException("Could not determine the plugin executable path.");
+
+        var command = $"\"{processPath}\" --background";
+        if (Path.GetFileNameWithoutExtension(processPath).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+        {
+            var entryAssemblyName = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name;
+            var entryAssemblyPath = entryAssemblyName is null
+                ? null
+                : Path.Combine(AppContext.BaseDirectory, $"{entryAssemblyName}.dll");
+            if (entryAssemblyPath is null || !File.Exists(entryAssemblyPath))
+                throw new InvalidOperationException("Could not locate the plugin assembly for Windows startup.");
+            command = $"\"{processPath}\" \"{entryAssemblyPath}\" --background";
+        }
+
+        using var runKey = Registry.CurrentUser.CreateSubKey(StartupRegistryPath, writable: true)
+            ?? throw new InvalidOperationException("Could not access the current user's startup settings.");
+        runKey.SetValue(StartupValueName, command, RegistryValueKind.String);
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)

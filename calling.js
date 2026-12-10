@@ -21,6 +21,7 @@
   let ringtoneTimer = 0;
   let vibrationTimer = 0;
   let callStartedAt = 0;
+  let mediaAccessMessage = '';
   let peer = null;
   let peerInitializationPromise = null;
   let localStream = null;
@@ -123,7 +124,7 @@
       </section>`;
     const screen = document.createElement('div');
     screen.id = 'callingScreen'; screen.className = 'calling-call-screen'; screen.hidden = true;
-    screen.innerHTML = `<video class="remote" id="callRemoteVideo" autoplay playsinline></video><video class="local" id="callLocalVideo" autoplay playsinline muted></video><audio id="callRemoteAudio" autoplay></audio><div class="call-copy"><img class="call-avatar" id="callAvatar" alt=""><h2 id="callName"></h2><p id="callStatusText">Connecting…</p><button id="callEnableAudio" hidden>Enable call audio</button></div><div class="call-controls"><button id="callMic" title="Mute microphone" aria-label="Mute microphone"><i class="fas fa-microphone"></i></button><button id="callSpeaker" title="Speaker output" aria-label="Speaker output"><i class="fas fa-volume-up"></i></button><button id="callCamera" title="Turn camera off" aria-label="Turn camera off"><i class="fas fa-video"></i></button><button id="callSwitchCamera" title="Switch camera" aria-label="Switch camera"><i class="fas fa-camera-rotate"></i></button><button class="accept" id="callAccept" title="Accept call" aria-label="Accept call"><i class="fas fa-phone"></i><span>Accept</span></button><button class="decline" id="callDecline" title="Decline call" aria-label="Decline call"><i class="fas fa-phone-slash"></i><span>Decline</span></button><button class="end" id="callEnd" title="End call" aria-label="End call"><i class="fas fa-phone-slash"></i></button></div>`;
+    screen.innerHTML = `<video class="remote" id="callRemoteVideo" autoplay playsinline></video><video class="local" id="callLocalVideo" autoplay playsinline muted></video><audio id="callRemoteAudio" autoplay></audio><div class="call-copy"><img class="call-avatar" id="callAvatar" alt=""><h2 id="callName"></h2><p id="callStatusText">Connecting…</p><button id="callEnableMedia" hidden>Enable microphone</button><button id="callEnableAudio" hidden>Enable call audio</button></div><div class="call-controls"><button id="callMic" title="Mute microphone" aria-label="Mute microphone"><i class="fas fa-microphone"></i></button><button id="callSpeaker" title="Speaker output" aria-label="Speaker output"><i class="fas fa-volume-up"></i></button><button id="callCamera" title="Turn camera off" aria-label="Turn camera off"><i class="fas fa-video"></i></button><button id="callSwitchCamera" title="Switch camera" aria-label="Switch camera"><i class="fas fa-camera-rotate"></i></button><button class="accept" id="callAccept" title="Accept call" aria-label="Accept call"><i class="fas fa-phone"></i><span>Accept</span></button><button class="decline" id="callDecline" title="Decline call" aria-label="Decline call"><i class="fas fa-phone-slash"></i><span>Decline</span></button><button class="end" id="callEnd" title="End call" aria-label="End call"><i class="fas fa-phone-slash"></i></button></div>`;
     document.body.append(backdrop, screen);
     bindUi(backdrop);
   }
@@ -267,6 +268,7 @@
     $('callAccept').onclick = () => respondIncoming('accept');
     $('callDecline').onclick = () => respondIncoming('reject');
     $('callEnd').onclick = endCall;
+    $('callEnableMedia').onclick = enableCallMedia;
     $('callEnableAudio').onclick = async () => {
       try {
         await document.getElementById('callRemoteAudio').play();
@@ -468,6 +470,7 @@
   async function startCall(user, type) {
     try {
       selectedCallType = type;
+      mediaAccessMessage = '';
       await syncProfile();
       const { call } = await api('/calling/calls', { method: 'POST', body: { recipientUid: user.uid, type } });
       activeCall = call;
@@ -491,6 +494,7 @@
     document.getElementById('callSpeaker').hidden = incoming;
     document.getElementById('callCamera').hidden = incoming || call.type !== 'video';
     document.getElementById('callSwitchCamera').hidden = incoming || call.type !== 'video';
+    document.getElementById('callEnableMedia').hidden = true;
     document.getElementById('callEnableAudio').hidden = true;
     if (incoming) { startRingtone(); startVibration(); }
   }
@@ -510,24 +514,32 @@
         document.getElementById('callAccept').hidden = true;
         document.getElementById('callDecline').hidden = true;
         document.getElementById('callEnd').hidden = false;
-        document.getElementById('callMic').hidden = false;
-        document.getElementById('callSpeaker').hidden = false;
-        document.getElementById('callCamera').hidden = call.type !== 'video';
-        document.getElementById('callSwitchCamera').hidden = call.type !== 'video';
         stopRingtone(); stopVibration();
-        if (!peer) {
+        const enableMediaButton = document.getElementById('callEnableMedia');
+        enableMediaButton.textContent = call.type === 'video' ? 'Enable microphone and camera' : 'Enable microphone';
+        if (!peer && localStream) {
           try { await ensurePeer(call, call.callerUid === auth.currentUser.uid); }
           catch (error) {
-            document.getElementById('callStatusText').textContent = error.message || 'Could not access microphone or camera';
-            await api(`/calling/calls/${call.callId}/end`, { method: 'POST', body: {} }).catch(() => {});
-            setTimeout(() => closeCall(), 1200);
-            return;
+            enableMediaButton.hidden = false;
+            enableMediaButton.disabled = false;
+            document.getElementById('callStatusText').textContent = error.message || 'Could not prepare this call. Tap the button to try again.';
           }
         }
-        document.getElementById('callingScreen').classList.add('connected');
+        enableMediaButton.hidden = !!peer;
+        document.getElementById('callMic').hidden = !peer;
+        document.getElementById('callSpeaker').hidden = !peer;
+        document.getElementById('callCamera').hidden = call.type !== 'video' || !peer;
+        document.getElementById('callSwitchCamera').hidden = call.type !== 'video' || !peer;
         if (!callStartedAt) callStartedAt = Date.now();
         const seconds = Math.floor((Date.now() - callStartedAt) / 1000);
-        document.getElementById('callStatusText').textContent = `${connectionLabel()} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+        if (peer) {
+          document.getElementById('callingScreen').classList.add('connected');
+          document.getElementById('callStatusText').textContent = `${connectionLabel()} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+        } else {
+          document.getElementById('callStatusText').textContent = enableMediaButton.disabled
+            ? 'Waiting for microphone permission…'
+            : mediaAccessMessage || `Call accepted. Enable your ${call.type === 'video' ? 'microphone and camera' : 'microphone'} to join.`;
+        }
         document.getElementById('callAccept').hidden = true;
       } else if (['rejected', 'ended', 'missed', 'cancelled'].includes(call.status)) {
         const message = call.status === 'rejected' ? 'Call declined' : call.status === 'missed' ? 'Call unanswered' : call.status === 'cancelled' ? 'Call cancelled' : 'Call ended';
@@ -551,6 +563,7 @@
   }
   async function acquireCallMedia(call) {
     if (localStream) return localStream;
+    if (!window.isSecureContext) throw new Error('Microphone access requires the secure HTTPS Bhavishya site.');
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser does not support microphone or camera access.');
     const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, latency: { ideal: 0.02 } };
     const video = call.type === 'video' ? desktopVideoConstraints() : false;
@@ -643,7 +656,7 @@
       const call = calls.find(item => item.status === 'ringing' && !incomingIds.has(item.callId)
         && (!requestedCallId || item.callId === requestedCallId));
       if (!call) return;
-      incomingIds.add(call.callId); activeCall = call;
+      incomingIds.add(call.callId); activeCall = call; mediaAccessMessage = '';
       renderCallScreen(call, true);
       if (requestedCallId) history.replaceState(null, '', `${location.pathname}${location.hash}`);
       if (prefs.notifications && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
@@ -659,48 +672,51 @@
   }
   async function respondIncoming(action) {
     if (!activeCall) return;
-    const call = activeCall;
-    const screen = document.getElementById('callingScreen');
     const acceptButton = document.getElementById('callAccept');
     const declineButton = document.getElementById('callDecline');
     const endButton = document.getElementById('callEnd');
 
-    if (action === 'accept') {
-      stopRingtone(); stopVibration();
-      acceptButton.hidden = true;
-      declineButton.hidden = true;
-      document.getElementById('callStatusText').textContent = call.type === 'video'
-        ? 'Requesting microphone and camera access…'
-        : 'Requesting microphone access…';
-      try {
-        await acquireCallMedia(call);
-      } catch (error) {
-        const denied = ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error.name)
-          || /permission denied|notallowederror/i.test(error.message || '');
-        document.getElementById('callStatusText').textContent = denied
-          ? `Allow ${call.type === 'video' ? 'microphone and camera' : 'microphone'} access for this site in your phone browser settings, then tap Accept again.`
-          : error.message || 'Could not prepare this call. Tap Accept to try again.';
-        acceptButton.hidden = false;
-        declineButton.hidden = false;
-        screen.classList.add('incoming');
-        return;
-      }
-    }
-
     stopRingtone(); stopVibration();
     acceptButton.hidden = true;
     declineButton.hidden = true;
-    screen.classList.remove('incoming');
+    document.getElementById('callingScreen').classList.remove('incoming');
     try {
       const { call } = await api(`/calling/calls/${activeCall.callId}/respond`, { method: 'POST', body: { action } });
       activeCall = call;
       if (action === 'accept') {
         endButton.hidden = false;
+        mediaAccessMessage = '';
+        const enableMediaButton = document.getElementById('callEnableMedia');
+        enableMediaButton.textContent = call.type === 'video' ? 'Enable microphone and camera' : 'Enable microphone';
+        enableMediaButton.hidden = false;
+        document.getElementById('callStatusText').textContent = `Call accepted. Enable your ${call.type === 'video' ? 'microphone and camera' : 'microphone'} to join.`;
         pollCall();
       } else closeCall('Call declined');
     } catch (error) {
       await api(`/calling/calls/${activeCall.callId}/end`, { method: 'POST', body: {} }).catch(() => {});
       notify(error.message, true); closeCall('Call unavailable');
+    }
+  }
+  async function enableCallMedia() {
+    if (!activeCall || activeCall.status !== 'accepted') return;
+    const button = document.getElementById('callEnableMedia');
+    mediaAccessMessage = '';
+    button.disabled = true;
+    button.textContent = activeCall.type === 'video' ? 'Requesting microphone and camera…' : 'Requesting microphone…';
+    try {
+      await acquireCallMedia(activeCall);
+      await ensurePeer(activeCall, activeCall.callerUid === auth.currentUser.uid);
+      button.hidden = true;
+      document.getElementById('callingScreen').classList.add('connected');
+    } catch (error) {
+      const denied = ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error.name)
+        || /permission denied|notallowederror/i.test(error.message || '');
+      button.disabled = false;
+      button.textContent = activeCall.type === 'video' ? 'Enable microphone and camera' : 'Enable microphone';
+      mediaAccessMessage = denied
+        ? `${activeCall.type === 'video' ? 'Microphone and camera' : 'Microphone'} access is blocked. Allow it for this site in your browser's Site settings. If there is no prompt, allow it for your browser in Android Settings > Apps > your browser > Permissions, then tap Enable again.`
+        : error.message || 'Could not prepare this call. Tap the button to try again.';
+      document.getElementById('callStatusText').textContent = mediaAccessMessage;
     }
   }
   async function endCall() {
@@ -715,8 +731,9 @@
     remoteStream?.getTracks().forEach(track => track.stop()); remoteStream = null;
     ['callLocalVideo', 'callRemoteVideo', 'callRemoteAudio'].forEach(id => { const el = document.getElementById(id); if (el) el.srcObject = null; });
     const screen = document.getElementById('callingScreen'); if (screen) { screen.hidden = true; screen.classList.remove('connected', 'incoming'); }
+    const enableMedia = document.getElementById('callEnableMedia'); if (enableMedia) { enableMedia.hidden = true; enableMedia.disabled = false; }
     const enableAudio = document.getElementById('callEnableAudio'); if (enableAudio) enableAudio.hidden = true;
-    activeCall = null; callStartedAt = 0; lastSignalIds.clear(); pendingCandidates = []; signalAfter = 0; peerRestarted = false;
+    activeCall = null; callStartedAt = 0; mediaAccessMessage = ''; lastSignalIds.clear(); pendingCandidates = []; signalAfter = 0; peerRestarted = false;
     if (profile) loadHistory();
   }
   function toggleMic() {

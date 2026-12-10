@@ -5166,13 +5166,33 @@ html.bug-mode .bug-random-disturbance {
 
 @media (max-width: 360px) {
   .chat__header {
-    grid-template-areas:
-      "left left"
-      "actions actions";
+    grid-template-areas: "left actions";
+    column-gap: 4px;
+    row-gap: 0;
+    padding: 12px 10px;
+  }
+
+  .header__left {
+    gap: 6px;
+  }
+
+  .chat__avatar {
+    width: 32px;
+    height: 32px;
   }
 
   .chat__actions {
     justify-self: end;
+    gap: 2px;
+  }
+
+  .chat__actions .action-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .theme-switch {
+    width: 42px;
   }
 
   .chat__title h2 {
