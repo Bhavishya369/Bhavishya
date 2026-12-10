@@ -42,7 +42,7 @@ The Calling panel gives its buttons visible bordered boxes. Its controls are:
 
 - **Sign-in/setup:** Close, Continue with Google, Continue with User ID, I already have a User ID, Create a User ID, Back to setup options, Sign in, and Back to User ID options.
 - **Calling account:** Sign out; People, History, and This device tabs; Voice call and Video call buttons for each listed account.
-- **This device:** Preview ringtone and Restore defaults.
+- **This device:** Choose a built-in ringtone or upload a custom audio ringtone (up to 5 MB), Preview ringtone, remove the custom ringtone, and Restore defaults. Custom audio is stored only in this browser/device.
 - **Active call:** Incoming calls show centered green **Accept** and red **Decline** actions. During a call, controls include Mute microphone, Speaker output, Turn camera off/on, Switch camera, and End call.
 - **Chat header shortcuts:** Start a voice call and Start a video call.
 
@@ -59,4 +59,4 @@ Notification and loading-screen switches, Better UI sliders/toggles/radio option
 
 Google sign-in uses the account's Firebase Auth UID. The no-email path uses a unique User ID and a password of at least 12 characters; the Render backend stores only a salted scrypt hash in the rules-protected calling database. There is no email-based password reset for these accounts, so users must keep their password safe. Calling preferences are stored per browser/device in local storage and synced to that device's calling subscription record.
 
-Incoming OneSignal notifications open the site to the incoming-call screen. Delivery after a browser is closed depends on browser and operating system push support, the user's notification permission, and the device's push subscription. The page cannot ring or vibrate while fully closed, and closed-browser delivery cannot be guaranteed on every platform.
+Incoming OneSignal notifications open the site to the incoming-call screen. Delivery after a browser is closed depends on browser and operating system push support, the user's notification permission, and the device's push subscription. A push notification may arrive while the site is closed, but the website cannot play a custom ringtone or vibrate while fully closed; closed-browser delivery cannot be guaranteed on every platform.

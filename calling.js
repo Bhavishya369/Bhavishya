@@ -3,6 +3,9 @@
   const API = String(window.PUSH_SERVER_URL || '').replace(/\/+$/, '');
   const PREF_KEY = 'bhavishya_calling_preferences_v1';
   const DEVICE_KEY = 'bhavishya_calling_device_id';
+  const RINGTONE_DB = 'bhavishya_calling_ringtones_v1';
+  const CUSTOM_RINGTONE_KEY = 'custom';
+  const MAX_RINGTONE_SIZE = 5 * 1024 * 1024;
   const defaults = { notifications: true, ringtone: true, vibration: true, tone: 'classic' };
   let prefs = readPrefs();
   let auth = null;
@@ -24,6 +27,10 @@
   let signalPollInFlight = false;
   let ringtoneContext = null;
   let ringtoneOscillators = [];
+  let customRingtoneAudio = null;
+  let customRingtoneUrl = '';
+  let ringtoneActive = false;
+  let ringtoneGeneration = 0;
   let incomingIds = new Set();
   let pageVisible = !document.hidden;
 
@@ -95,9 +102,12 @@
             <div class="calling-setting"><label for="callNotifyToggle">Incoming call notifications on this device</label><input type="checkbox" id="callNotifyToggle"></div>
             <div class="calling-setting"><label for="callRingtoneToggle">Play ringtone on this device</label><input type="checkbox" id="callRingtoneToggle"></div>
             <div class="calling-setting"><label for="callVibrationToggle">Vibrate where supported</label><input type="checkbox" id="callVibrationToggle"></div>
-            <div class="calling-setting"><label for="callToneSelect">Ringtone</label><select id="callToneSelect"><option value="classic">Orbit (original)</option><option value="soft">Soft pulse</option><option value="chime">Three note chime</option></select></div>
+            <div class="calling-setting"><label for="callToneSelect">Ringtone</label><select id="callToneSelect"><option value="classic">Orbit (original)</option><option value="soft">Soft pulse</option><option value="chime">Three note chime</option><option value="custom">Custom ringtone</option></select></div>
+            <div class="calling-setting"><label for="callCustomRingtoneFile">Upload custom ringtone (audio, up to 5 MB)</label><input id="callCustomRingtoneFile" type="file" accept="audio/*"></div>
+            <p id="callCustomRingtoneName" class="calling-muted">No custom ringtone uploaded.</p>
+            <button class="calling-secondary" id="callCustomRingtoneRemove" type="button">Remove custom ringtone</button>
             <div class="calling-email-row"><button class="calling-secondary" id="callTonePreview">Preview ringtone</button><button class="calling-secondary" id="callSettingsReset">Restore defaults</button></div>
-            <p class="calling-muted">Browser notifications require permission and may not arrive when a browser or device is fully closed. Push support varies by platform.</p>
+            <p class="calling-muted">Custom ringtones play only while this page is open. Push notifications may still arrive while the site is closed, depending on browser and device support.</p>
           </div></section>
         </div>
       </section>`;
@@ -185,8 +195,47 @@
     $('callRingtoneToggle').onchange = event => { prefs.ringtone = event.target.checked; persistPrefs(); syncProfile(); if (!prefs.ringtone) stopRingtone(); };
     $('callVibrationToggle').onchange = event => { prefs.vibration = event.target.checked; persistPrefs(); syncProfile(); if (!prefs.vibration) stopVibration(); };
     $('callToneSelect').onchange = event => { prefs.tone = event.target.value; persistPrefs(); syncProfile(); };
+    $('callCustomRingtoneFile').onchange = async event => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      if (!file.type.startsWith('audio/') && !/\.(aac|flac|m4a|mp3|oga|ogg|opus|wav|webm)$/i.test(file.name)) {
+        event.target.value = '';
+        return notify('Choose a supported audio file for your ringtone.', true);
+      }
+      if (file.size > MAX_RINGTONE_SIZE) {
+        event.target.value = '';
+        return notify('Custom ringtones must be 5 MB or smaller.', true);
+      }
+      try {
+        await storeCustomRingtone({ blob: file, name: file.name });
+        prefs.tone = CUSTOM_RINGTONE_KEY;
+        prefs.customRingtoneName = file.name;
+        persistPrefs(); stopRingtone(); updateSettingsUi(); syncProfile();
+        notify('Custom ringtone saved on this device.');
+      } catch (error) {
+        event.target.value = '';
+        notify(`Unable to save custom ringtone: ${error.message}`, true);
+      }
+    };
+    $('callCustomRingtoneRemove').onclick = async () => {
+      if (!prefs.customRingtoneName) return;
+      try {
+        await removeCustomRingtone();
+        delete prefs.customRingtoneName;
+        if (prefs.tone === CUSTOM_RINGTONE_KEY) prefs.tone = defaults.tone;
+        persistPrefs(); stopRingtone(); updateSettingsUi(); syncProfile();
+        notify('Custom ringtone removed.');
+      } catch (error) { notify(`Unable to remove custom ringtone: ${error.message}`, true); }
+    };
     $('callTonePreview').onclick = () => { startRingtone(true); setTimeout(stopRingtone, 3500); };
-    $('callSettingsReset').onclick = () => { prefs = { ...defaults }; persistPrefs(); updateSettingsUi(); syncProfile(); notify('Calling preferences restored.'); };
+    $('callSettingsReset').onclick = async () => {
+      try {
+        if (prefs.customRingtoneName) await removeCustomRingtone();
+        prefs = { ...defaults }; persistPrefs(); stopRingtone(); updateSettingsUi(); syncProfile();
+        document.getElementById('callCustomRingtoneFile').value = '';
+        notify('Calling preferences restored.');
+      } catch (error) { notify(`Unable to restore calling preferences: ${error.message}`, true); }
+    };
     $('callMic').onclick = toggleMic;
     $('callCamera').onclick = toggleCamera;
     $('callSwitchCamera').onclick = switchCamera;
@@ -247,7 +296,48 @@
     notifyToggle.checked = !!prefs.notifications;
     document.getElementById('callRingtoneToggle').checked = !!prefs.ringtone;
     document.getElementById('callVibrationToggle').checked = !!prefs.vibration;
+    if (prefs.tone === CUSTOM_RINGTONE_KEY && !prefs.customRingtoneName) {
+      prefs.tone = defaults.tone;
+      persistPrefs();
+    }
+    document.querySelector('#callToneSelect option[value="custom"]').disabled = !prefs.customRingtoneName;
     document.getElementById('callToneSelect').value = prefs.tone;
+    document.getElementById('callCustomRingtoneName').textContent = prefs.customRingtoneName
+      ? `Uploaded: ${prefs.customRingtoneName}`
+      : 'No custom ringtone uploaded.';
+    document.getElementById('callCustomRingtoneRemove').disabled = !prefs.customRingtoneName;
+  }
+
+  function openRingtoneDb() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) return reject(new Error('This browser does not support local audio storage.'));
+      const request = indexedDB.open(RINGTONE_DB, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('ringtones');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('Could not open local audio storage.'));
+    });
+  }
+  async function withRingtoneStore(mode, operation) {
+    const db = await openRingtoneDb();
+    return new Promise((resolve, reject) => {
+      let result;
+      const transaction = db.transaction('ringtones', mode);
+      const request = operation(transaction.objectStore('ringtones'));
+      request.onsuccess = () => { result = request.result; };
+      request.onerror = () => { db.close(); reject(request.error || new Error('Local audio storage failed.')); };
+      transaction.oncomplete = () => { db.close(); resolve(result); };
+      transaction.onerror = () => { db.close(); reject(transaction.error || new Error('Local audio storage failed.')); };
+      transaction.onabort = () => { db.close(); reject(transaction.error || new Error('Local audio storage was interrupted.')); };
+    });
+  }
+  function storeCustomRingtone(value) {
+    return withRingtoneStore('readwrite', store => store.put(value, CUSTOM_RINGTONE_KEY));
+  }
+  function loadCustomRingtone() {
+    return withRingtoneStore('readonly', store => store.get(CUSTOM_RINGTONE_KEY));
+  }
+  function removeCustomRingtone() {
+    return withRingtoneStore('readwrite', store => store.delete(CUSTOM_RINGTONE_KEY));
   }
 
   async function api(path, options = {}) {
@@ -578,8 +668,18 @@
   }
 
   function startRingtone(preview = false) {
+    if (!prefs.ringtone || ringtoneActive) return;
+    ringtoneActive = true;
+    if (prefs.tone === CUSTOM_RINGTONE_KEY) {
+      playCustomRingtone(preview);
+      return;
+    }
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!prefs.ringtone || ringtoneTimer || !AudioContextClass) return;
+    if (!AudioContextClass) {
+      ringtoneActive = false;
+      if (preview) notify('Ringtone playback is not supported by this browser.', true);
+      return;
+    }
     try {
       ringtoneContext ||= new AudioContextClass();
       ringtoneContext.resume();
@@ -596,9 +696,36 @@
         setTimeout(() => { ringtoneOscillators = ringtoneOscillators.filter(item => item !== oscillator); }, 500);
       };
       play(); ringtoneTimer = setInterval(play, 520);
-    } catch (_) {}
+    } catch (error) {
+      ringtoneActive = false;
+      if (preview) notify(`Unable to preview ringtone: ${error.message}`, true);
+    }
   }
-  function stopRingtone() { clearInterval(ringtoneTimer); ringtoneTimer = 0; ringtoneOscillators.forEach(oscillator => { try { oscillator.stop(); } catch (_) {} }); ringtoneOscillators = []; }
+  async function playCustomRingtone(preview) {
+    const generation = ++ringtoneGeneration;
+    try {
+      const saved = await loadCustomRingtone();
+      if (!saved?.blob) throw new Error('Upload a custom ringtone first.');
+      if (generation !== ringtoneGeneration || !prefs.ringtone || (!activeCall && !preview)) return;
+      customRingtoneUrl = URL.createObjectURL(saved.blob);
+      customRingtoneAudio = new Audio(customRingtoneUrl);
+      customRingtoneAudio.loop = true;
+      customRingtoneAudio.volume = 0.75;
+      await customRingtoneAudio.play();
+    } catch (error) {
+      if (generation !== ringtoneGeneration) return;
+      stopRingtone();
+      notify(`Unable to play custom ringtone: ${error.message}`, true);
+    }
+  }
+  function stopRingtone() {
+    ringtoneGeneration++;
+    ringtoneActive = false;
+    clearInterval(ringtoneTimer); ringtoneTimer = 0;
+    if (customRingtoneAudio) { customRingtoneAudio.pause(); customRingtoneAudio.src = ''; customRingtoneAudio = null; }
+    if (customRingtoneUrl) { URL.revokeObjectURL(customRingtoneUrl); customRingtoneUrl = ''; }
+    ringtoneOscillators.forEach(oscillator => { try { oscillator.stop(); } catch (_) {} }); ringtoneOscillators = [];
+  }
   function startVibration() { if (prefs.vibration && navigator.vibrate) { navigator.vibrate([250, 350, 250]); vibrationTimer = setInterval(() => navigator.vibrate([250, 350, 250]), 1800); } }
   function stopVibration() { clearInterval(vibrationTimer); vibrationTimer = 0; navigator.vibrate?.(0); }
 

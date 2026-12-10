@@ -660,7 +660,7 @@ app.post('/calling/profile', async (req, res) => {
     const { playerId, deviceId, preferences = {} } = req.body || {};
     if (typeof deviceId !== 'string' || !/^[a-zA-Z0-9_-]{12,80}$/.test(deviceId)) throw Object.assign(new Error('Invalid calling device'), { status: 400 });
     const ref = db.ref(`calling/users/${user.uid}`);
-    const allowedRingtones = ['classic', 'soft', 'chime'];
+    const allowedRingtones = ['classic', 'soft', 'chime', 'custom'];
     const cleanPreferences = {
       notifications: preferences.notifications !== false,
       ringtone: preferences.ringtone !== false,
