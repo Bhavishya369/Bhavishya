@@ -19,3 +19,19 @@
 .calling-native-pair{display:grid;gap:8px}.calling-native-pair code{padding:10px;border-radius:10px;background:#ffffff12;color:#fff;overflow-wrap:anywhere;font-size:14px}
 .calling-call-screen #callEnableAudio{margin-top:12px;padding:10px 14px;border:1px solid #ffffff55;border-radius:10px;background:#5145e8;color:#fff;cursor:pointer}
 @media(max-width:600px){.calling-call-screen.incoming .call-controls{gap:12px}.calling-call-screen.incoming .call-controls button{width:128px;height:54px}}
+.calling-call-screen .call-controls button.accept,.calling-call-screen.incoming .call-controls button.accept{background:#218c50!important;color:#fff!important;border:1px solid rgba(255,255,255,.28);box-shadow:0 6px 20px rgba(20,140,75,.32)}
+.calling-call-screen .call-controls button.decline,.calling-call-screen.incoming .call-controls button.decline{background:#d83d50!important;color:#fff!important;border:1px solid rgba(255,255,255,.28);box-shadow:0 6px 20px rgba(216,61,80,.32)}
+.calling-call-screen.incoming .call-controls button.accept,.calling-call-screen.incoming .call-controls button.decline{border-radius:16px}
+@media(max-width:600px){
+  .calling-call-screen{justify-content:center;padding:calc(16px + env(safe-area-inset-top,0px)) 12px calc(18px + env(safe-area-inset-bottom,0px));overflow:hidden}
+  .calling-call-screen .call-avatar{width:clamp(76px,24vw,104px);height:clamp(76px,24vw,104px);margin-bottom:12px}
+  .calling-call-screen .call-copy{max-width:100%;overflow-wrap:anywhere}
+  .calling-call-screen .call-copy h2{font-size:clamp(21px,6vw,28px);margin:0 0 8px}
+  .calling-call-screen .call-copy p{font-size:14px;line-height:1.45}
+  .calling-call-screen .call-controls{position:absolute;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);width:calc(100% - 24px);box-sizing:border-box;flex-wrap:wrap;justify-content:center;gap:8px;margin:0;padding:0}
+  .calling-call-screen .call-controls button{width:48px;height:48px;min-width:48px;min-height:48px;flex:0 0 48px;box-sizing:border-box;padding:0;border-radius:50%;font-size:18px}
+  .calling-call-screen.incoming .call-controls{width:calc(100% - 24px);flex-wrap:nowrap;gap:10px}
+  .calling-call-screen.incoming .call-controls button.accept,.calling-call-screen.incoming .call-controls button.decline{width:calc(50% - 5px);height:54px;min-width:0;min-height:54px;flex:1 1 0;box-sizing:border-box;padding:0 10px;border-radius:16px;font-size:15px}
+  .calling-call-screen.video-mode .call-copy{left:12px;right:calc(30vw + 24px);top:calc(12px + env(safe-area-inset-top,0px));width:auto;padding:10px 12px;border:1px solid rgba(255,255,255,.16);border-radius:16px;background:rgba(8,11,22,.58);backdrop-filter:blur(12px)}
+  .calling-call-screen.video-mode video.local{right:12px;top:calc(12px + env(safe-area-inset-top,0px));width:min(30vw,132px);max-height:28dvh;border-radius:14px}
+}

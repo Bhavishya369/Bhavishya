@@ -376,6 +376,17 @@ input[type="submit"] {
   flex-shrink: 0;
 }
 
+.call-icon-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.call-icon-droplet {
+  display: contents;
+}
+
 .action-btn {
   background: transparent;
   border: none;
@@ -4895,11 +4906,55 @@ html.bug-mode .bug-random-disturbance {
   }
   
   .chat__header {
+    flex-wrap: wrap;
+    row-gap: 8px;
     padding: 12px 15px;
+  }
+
+  .header__left {
+    order: 1;
   }
   
   .chat__actions {
+    order: 2;
     gap: 5px;
+  }
+
+  .call-icon-row {
+    order: 3;
+    flex: 0 0 100%;
+    justify-content: flex-end;
+    margin-top: 2px;
+  }
+
+  .call-icon-droplet {
+    width: 88px;
+    height: 82px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 4px;
+    padding: 0 5px 10px;
+    box-sizing: border-box;
+    clip-path: polygon(50% 0, 96% 37%, 100% 55%, 95% 74%, 83% 89%, 68% 98%, 50% 100%, 32% 98%, 17% 89%, 5% 74%, 0 55%, 4% 37%);
+    background:
+      radial-gradient(ellipse at 31% 57%, rgba(111, 240, 255, .46), transparent 42%),
+      linear-gradient(145deg, rgba(42, 205, 255, .76), rgba(102, 91, 246, .86) 55%, rgba(218, 68, 232, .8));
+    filter: drop-shadow(0 5px 10px rgba(37, 115, 255, .3));
+  }
+
+  .call-icon-droplet .call-header-btn {
+    width: 34px !important;
+    min-width: 34px;
+    height: 34px !important;
+    min-height: 34px;
+    padding: 0 !important;
+    border: 1px solid rgba(255, 255, 255, .55) !important;
+    border-radius: 50% !important;
+    background: rgba(12, 21, 48, .54) !important;
+    color: #fff !important;
+    font-size: 15px !important;
+    box-shadow: 0 2px 8px rgba(3, 10, 30, .32);
   }
   
   .action-btn {

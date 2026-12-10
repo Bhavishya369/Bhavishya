@@ -104,8 +104,8 @@ window.ChatLoader.cacheReady=window.ChatLoader.prepare().catch(error=>{
   </script>
 
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="login.css?v=34">
-  <link rel="stylesheet" href="calling.css?v=8">
+  <link rel="stylesheet" href="login.css?v=35">
+  <link rel="stylesheet" href="calling.css?v=9">
   
   <style>
 :root{--ink:#8d99f0;--T:13s}
@@ -722,7 +722,7 @@ html[data-cbl-theme="dark"] #loader .moon{display:block;position:absolute;left:1
   <!-- Custom JavaScript -->
   <script src="site-cache.js?v=7" defer></script>
   <script src="login.js?v=65" defer></script>
-  <script src="calling.js?v=6" defer></script>
+  <script src="calling.js?v=7" defer></script>
 </head>
 
 <body>
@@ -1155,9 +1155,13 @@ function begin(){
             </div>
           </div>
         </div>
+        <div class="call-icon-row" role="group" aria-label="Call options">
+          <div class="call-icon-droplet">
+            <button class="action-btn call-header-btn" id="callVoiceBtn" title="Voice call" aria-label="Start a voice call"><i class="fas fa-phone"></i></button>
+            <button class="action-btn call-header-btn" id="callVideoBtn" title="Video call" aria-label="Start a video call"><i class="fas fa-video"></i></button>
+          </div>
+        </div>
         <div class="chat__actions">
-          <button class="action-btn call-header-btn" id="callVoiceBtn" title="Voice call" aria-label="Start a voice call"><i class="fas fa-phone"></i></button>
-          <button class="action-btn call-header-btn" id="callVideoBtn" title="Video call" aria-label="Start a video call"><i class="fas fa-video"></i></button>
           <button class="action-btn" id="searchBtn" title="Search">
             <i class="fas fa-search"></i>
           </button>

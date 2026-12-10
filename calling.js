@@ -487,8 +487,10 @@
     document.getElementById('callAccept').hidden = !incoming;
     document.getElementById('callDecline').hidden = !incoming;
     document.getElementById('callEnd').hidden = incoming;
-    document.getElementById('callCamera').hidden = call.type !== 'video';
-    document.getElementById('callSwitchCamera').hidden = call.type !== 'video';
+    document.getElementById('callMic').hidden = incoming;
+    document.getElementById('callSpeaker').hidden = incoming;
+    document.getElementById('callCamera').hidden = incoming || call.type !== 'video';
+    document.getElementById('callSwitchCamera').hidden = incoming || call.type !== 'video';
     document.getElementById('callEnableAudio').hidden = true;
     if (incoming) { startRingtone(); startVibration(); }
   }
@@ -503,6 +505,15 @@
       const { call } = await api(`/calling/calls/${encodeURIComponent(activeCall.callId)}`);
       activeCall = call;
       if (call.status === 'accepted') {
+        const screen = document.getElementById('callingScreen');
+        screen.classList.remove('incoming');
+        document.getElementById('callAccept').hidden = true;
+        document.getElementById('callDecline').hidden = true;
+        document.getElementById('callEnd').hidden = false;
+        document.getElementById('callMic').hidden = false;
+        document.getElementById('callSpeaker').hidden = false;
+        document.getElementById('callCamera').hidden = call.type !== 'video';
+        document.getElementById('callSwitchCamera').hidden = call.type !== 'video';
         stopRingtone(); stopVibration();
         if (!peer) {
           try { await ensurePeer(call, call.callerUid === auth.currentUser.uid); }
@@ -538,6 +549,14 @@
       ? { width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 }, frameRate: { ideal: 30, max: 30 } }
       : true;
   }
+  async function acquireCallMedia(call) {
+    if (localStream) return localStream;
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser does not support microphone or camera access.');
+    const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, latency: { ideal: 0.02 } };
+    const video = call.type === 'video' ? desktopVideoConstraints() : false;
+    localStream = await navigator.mediaDevices.getUserMedia({ audio, video });
+    return localStream;
+  }
   function ensurePeer(call, caller) {
     if (peer) return Promise.resolve();
     if (!peerInitializationPromise) {
@@ -548,9 +567,7 @@
   async function initializePeer(call, caller) {
     const [{ iceServers }] = await Promise.all([api('/calling/ice')]);
     peer = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 8, bundlePolicy: 'max-bundle' });
-    const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, latency: { ideal: 0.02 } };
-    const video = call.type === 'video' ? desktopVideoConstraints() : false;
-    try { localStream = await navigator.mediaDevices.getUserMedia({ audio, video }); }
+    try { await acquireCallMedia(call); }
     catch (error) { peer.close(); peer = null; throw error; }
     remoteStream = new MediaStream();
     localStream.getTracks().forEach(track => peer.addTrack(track, localStream));
@@ -642,16 +659,43 @@
   }
   async function respondIncoming(action) {
     if (!activeCall) return;
+    const call = activeCall;
+    const screen = document.getElementById('callingScreen');
+    const acceptButton = document.getElementById('callAccept');
+    const declineButton = document.getElementById('callDecline');
+    const endButton = document.getElementById('callEnd');
+
+    if (action === 'accept') {
+      stopRingtone(); stopVibration();
+      acceptButton.hidden = true;
+      declineButton.hidden = true;
+      document.getElementById('callStatusText').textContent = call.type === 'video'
+        ? 'Requesting microphone and camera access…'
+        : 'Requesting microphone access…';
+      try {
+        await acquireCallMedia(call);
+      } catch (error) {
+        const denied = ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error.name)
+          || /permission denied|notallowederror/i.test(error.message || '');
+        document.getElementById('callStatusText').textContent = denied
+          ? `Allow ${call.type === 'video' ? 'microphone and camera' : 'microphone'} access for this site in your phone browser settings, then tap Accept again.`
+          : error.message || 'Could not prepare this call. Tap Accept to try again.';
+        acceptButton.hidden = false;
+        declineButton.hidden = false;
+        screen.classList.add('incoming');
+        return;
+      }
+    }
+
     stopRingtone(); stopVibration();
-    document.getElementById('callAccept').hidden = true;
-    document.getElementById('callDecline').hidden = true;
-    document.getElementById('callingScreen').classList.remove('incoming');
+    acceptButton.hidden = true;
+    declineButton.hidden = true;
+    screen.classList.remove('incoming');
     try {
       const { call } = await api(`/calling/calls/${activeCall.callId}/respond`, { method: 'POST', body: { action } });
       activeCall = call;
       if (action === 'accept') {
-        document.getElementById('callEnd').hidden = false;
-        await ensurePeer(call, false);
+        endButton.hidden = false;
         pollCall();
       } else closeCall('Call declined');
     } catch (error) {
@@ -786,9 +830,19 @@
   }, { once: true });
   document.addEventListener('DOMContentLoaded', () => {
     ensureUi();
+    if (initialCallParams.has('incomingCall')) {
+      const screen = document.getElementById('callingScreen');
+      screen.hidden = false;
+      screen.classList.add('audio-mode');
+      document.getElementById('callName').textContent = 'Opening call…';
+      document.getElementById('callStatusText').textContent = 'Connecting to your Calling account…';
+    }
     if (!window.firebase?.apps?.length || typeof firebase.auth !== 'function') {
       document.getElementById('menuCalling').hidden = true;
       document.getElementById('callVoiceBtn').hidden = true; document.getElementById('callVideoBtn').hidden = true;
+      if (initialCallParams.has('incomingCall')) {
+        document.getElementById('callStatusText').textContent = 'Calling is unavailable on this page. Open the Bhavishya site and try again.';
+      }
       console.error('Firebase Auth SDK is unavailable; calling UI disabled.'); return;
     }
     auth = firebase.auth();
@@ -803,13 +857,19 @@
         return;
       }
       if (user) { await syncProfile(); showCallingMainIfOpen(); if (!window.__callingProfileRefresh) window.__callingProfileRefresh = setInterval(syncProfile, 60000); }
-      else { profile = null; if (!document.getElementById('callingBackdrop').hidden) showAuthSetup(); closeCall(); }
+      else {
+        profile = null;
+        if (initialCallParams.has('incomingCall')) {
+          closeCall();
+          openHub();
+          document.getElementById('callingSubtitle').textContent = 'Sign in to Calling in this browser to answer.';
+        } else {
+          if (!document.getElementById('callingBackdrop').hidden) showAuthSetup();
+          closeCall();
+        }
+      }
     });
     setInterval(pollIncoming, 1200);
-    if (initialCallParams.has('incomingCall')) {
-      openHub();
-      document.getElementById('callingSubtitle').textContent = 'Sign in to receive this call.';
-    }
   });
   function showCallingMainIfOpen() { if (!document.getElementById('callingBackdrop').hidden) showCallingMain(); }
 })();
