@@ -24,6 +24,8 @@
   let mediaAccessMessage = '';
   let peer = null;
   let peerInitializationPromise = null;
+  let mediaAutoStartCallId = '';
+  let mediaAutoStartPending = false;
   let localStream = null;
   let remoteStream = null;
   let peerRestarted = false;
@@ -517,6 +519,19 @@
         stopRingtone(); stopVibration();
         const enableMediaButton = document.getElementById('callEnableMedia');
         enableMediaButton.textContent = call.type === 'video' ? 'Enable microphone and camera' : 'Enable microphone';
+        if (!peer && !localStream && mediaAutoStartCallId !== call.callId) {
+          mediaAutoStartCallId = call.callId;
+          mediaAutoStartPending = true;
+          enableMediaButton.hidden = true;
+          try {
+            if (await hasCallMediaPermissions(call) &&
+                activeCall?.callId === call.callId && activeCall.status === 'accepted') {
+              await enableCallMedia();
+            }
+          } finally {
+            mediaAutoStartPending = false;
+          }
+        }
         if (!peer && localStream) {
           try { await ensurePeer(call, call.callerUid === auth.currentUser.uid); }
           catch (error) {
@@ -525,7 +540,7 @@
             document.getElementById('callStatusText').textContent = error.message || 'Could not prepare this call. Tap the button to try again.';
           }
         }
-        enableMediaButton.hidden = !!peer;
+        enableMediaButton.hidden = !!peer || mediaAutoStartPending;
         document.getElementById('callMic').hidden = !peer;
         document.getElementById('callSpeaker').hidden = !peer;
         document.getElementById('callCamera').hidden = call.type !== 'video' || !peer;
@@ -536,7 +551,9 @@
           document.getElementById('callingScreen').classList.add('connected');
           document.getElementById('callStatusText').textContent = `${connectionLabel()} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
         } else {
-          document.getElementById('callStatusText').textContent = enableMediaButton.disabled
+          document.getElementById('callStatusText').textContent = mediaAutoStartPending
+            ? 'Checking microphone permission…'
+            : enableMediaButton.disabled
             ? 'Waiting for microphone permission…'
             : mediaAccessMessage || `Call accepted. Enable your ${call.type === 'video' ? 'microphone and camera' : 'microphone'} to join.`;
         }
@@ -569,6 +586,17 @@
     const video = call.type === 'video' ? desktopVideoConstraints() : false;
     localStream = await navigator.mediaDevices.getUserMedia({ audio, video });
     return localStream;
+  }
+  async function hasCallMediaPermissions(call) {
+    if (!navigator.permissions?.query) return false;
+    const permissionNames = call.type === 'video' ? ['microphone', 'camera'] : ['microphone'];
+    try {
+      const permissions = await Promise.all(permissionNames.map(name => navigator.permissions.query({ name })));
+      return permissions.every(permission => permission.state === 'granted');
+    } catch (error) {
+      console.info('Unable to verify call media permissions; waiting for the user to enable media.', error);
+      return false;
+    }
   }
   function ensurePeer(call, caller) {
     if (peer) return Promise.resolve();
@@ -712,6 +740,7 @@
       const denied = ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error.name)
         || /permission denied|notallowederror/i.test(error.message || '');
       button.disabled = false;
+      button.hidden = false;
       button.textContent = activeCall.type === 'video' ? 'Enable microphone and camera' : 'Enable microphone';
       mediaAccessMessage = denied
         ? `${activeCall.type === 'video' ? 'Microphone and camera' : 'Microphone'} access is blocked. Allow it for this site in your browser's Site settings. If there is no prompt, allow it for your browser in Android Settings > Apps > your browser > Permissions, then tap Enable again.`
@@ -742,7 +771,7 @@
     const screen = document.getElementById('callingScreen'); if (screen) { screen.hidden = true; screen.classList.remove('connected', 'incoming'); }
     const enableMedia = document.getElementById('callEnableMedia'); if (enableMedia) { enableMedia.hidden = true; enableMedia.disabled = false; }
     const enableAudio = document.getElementById('callEnableAudio'); if (enableAudio) enableAudio.hidden = true;
-    activeCall = null; callStartedAt = 0; mediaAccessMessage = ''; lastSignalIds.clear(); pendingCandidates = []; signalAfter = 0; peerRestarted = false;
+    activeCall = null; callStartedAt = 0; mediaAccessMessage = ''; mediaAutoStartCallId = ''; mediaAutoStartPending = false; lastSignalIds.clear(); pendingCandidates = []; signalAfter = 0; peerRestarted = false;
     if (profile) loadHistory();
   }
   function toggleMic() {

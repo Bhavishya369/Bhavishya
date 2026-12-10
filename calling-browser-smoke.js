@@ -322,10 +322,12 @@ async function runCall(alice, bob, type) {
   await assertIncomingCallControls(bob, `${type} incoming 320x480`);
   await bob.locator('#callAccept').click();
   await Promise.all([
-    alice.locator('#callEnableMedia:not([hidden])').waitFor({ state: 'visible', timeout: 10000 }),
-    bob.locator('#callEnableMedia:not([hidden])').waitFor({ state: 'visible', timeout: 10000 })
+    waitForConnection(alice, `${type} Alice`),
+    waitForConnection(bob, `${type} Bob`)
   ]);
-  await assertEnableMediaButtonBox(alice, `${type} caller`);
+  if (await alice.locator('#callEnableMedia').isVisible() || await bob.locator('#callEnableMedia').isVisible()) {
+    throw new Error(`${type}: microphone permission was already granted but the enable-media button is still visible`);
+  }
 
   for (const [label, page] of [['Alice', alice], ['Bob', bob]]) {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -334,8 +336,6 @@ async function runCall(alice, bob, type) {
     await assertNoMobileOverlap(page, `${type} ${label} 320x480`);
   }
 
-  await Promise.all([alice.locator('#callEnableMedia').click(), bob.locator('#callEnableMedia').click()]);
-  await Promise.all([waitForConnection(alice, `${type} Alice`), waitForConnection(bob, `${type} Bob`)]);
   for (const [label, page] of [['Alice', alice], ['Bob', bob]]) {
     await page.locator('#callSpeaker').click();
     const muted = await page.locator('#callRemoteAudio').evaluate(audio => audio.muted);
@@ -365,21 +365,22 @@ async function runCall(alice, bob, type) {
 }
 
 async function runPermissionDeniedCall(alice, bob, origin) {
-  await alice.locator('#callVoiceBtn').click();
-  await alice.locator('#callingBackdrop:not([hidden])').waitFor({ state: 'visible' });
-  await alice.getByRole('button', { name: 'Voice call Bob' }).click();
-  await bob.locator('#callingScreen.incoming').waitFor({ state: 'visible', timeout: 15000 });
-  await bob.locator('#callAccept').click();
-  await Promise.all([
-    alice.locator('#callEnableMedia:not([hidden])').waitFor({ state: 'visible', timeout: 10000 }),
-    bob.locator('#callEnableMedia:not([hidden])').waitFor({ state: 'visible', timeout: 10000 })
-  ]);
   await bob.evaluate(() => {
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
       configurable: true,
       value: () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'))
     });
   });
+  await alice.locator('#callVoiceBtn').click();
+  await alice.locator('#callingBackdrop:not([hidden])').waitFor({ state: 'visible' });
+  await alice.getByRole('button', { name: 'Voice call Bob' }).click();
+  await bob.locator('#callingScreen.incoming').waitFor({ state: 'visible', timeout: 15000 });
+  await bob.locator('#callAccept').click();
+  await bob.locator('#callEnableMedia:not([hidden])').waitFor({ state: 'visible', timeout: 10000 });
+  if (await alice.locator('#callEnableMedia').isVisible()) {
+    throw new Error('The caller with granted media permissions should not need the enable-media button');
+  }
+  await assertEnableMediaButtonBox(bob, 'permission-denied callee');
   await bob.locator('#callEnableMedia').click();
   await bob.waitForFunction(() => document.getElementById('callStatusText')?.textContent.includes('access is blocked'), null, { timeout: 5000 });
   await new Promise(resolve => setTimeout(resolve, 1800));

@@ -36,11 +36,12 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        deviceId = getSharedPreferences(PREFERENCES, MODE_PRIVATE).getString(KEY_DEVICE_ID, null)
+        deviceId = getSharedPreferences(CallAlertsPreferences.FILE_NAME, MODE_PRIVATE).getString(CallAlertsPreferences.KEY_DEVICE_ID, null)
             ?: UUID.randomUUID().toString().also {
-                getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit().putString(KEY_DEVICE_ID, it).apply()
+                getSharedPreferences(CallAlertsPreferences.FILE_NAME, MODE_PRIVATE).edit().putString(CallAlertsPreferences.KEY_DEVICE_ID, it).apply()
             }
         showPairingScreen()
+        startBackgroundListener()
     }
 
     private fun showPairingScreen() {
@@ -121,10 +122,11 @@ class MainActivity : Activity() {
         }
         scope.launch {
             val granted = OneSignal.Notifications.requestPermission(false)
-            status.text = if (granted && NotificationManagerCompat.from(this@MainActivity).areNotificationsEnabled()) {
-                "Notifications enabled. If the device is not paired yet, enter the website's one-time code."
+            if (granted && NotificationManagerCompat.from(this@MainActivity).areNotificationsEnabled()) {
+                if (!startBackgroundListener()) return@launch
+                status.text = "Notifications enabled. If the device is not paired yet, enter the website's one-time code."
             } else {
-                "Allow notifications in Android settings to receive incoming-call alerts."
+                status.text = "Allow notifications in Android settings to receive incoming-call alerts."
             }
         }
     }
@@ -150,6 +152,21 @@ class MainActivity : Activity() {
             )
         } catch (error: Exception) {
             status.text = "Enable full-screen notifications for Bhavishya Calling Plugin in Android settings."
+        }
+    }
+
+    private fun startBackgroundListener(): Boolean {
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) return false
+        try {
+            CallListenerService.start(this)
+            return true
+        } catch (error: Exception) {
+            getSharedPreferences(CallAlertsPreferences.FILE_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(CallAlertsPreferences.KEY_BACKGROUND_LISTENER_ENABLED, false)
+                .apply()
+            status.text = "Background call listener could not start: ${error.message ?: "Android blocked the service."}"
+            return false
         }
     }
 
@@ -231,8 +248,6 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val PREFERENCES = "call_alerts"
-        private const val KEY_DEVICE_ID = "device_id"
         private const val REQUEST_NOTIFICATIONS = 28
     }
 }

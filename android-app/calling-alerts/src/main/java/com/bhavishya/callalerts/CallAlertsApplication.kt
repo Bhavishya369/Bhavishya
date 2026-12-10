@@ -33,6 +33,15 @@ class CallAlertsApplication : Application() {
             setSound(null, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val listenerChannel = NotificationChannel(
+            CallListenerService.CHANNEL_ID,
+            "Background call listener",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Shows when the plugin is running in the background for calls"
+            setShowBadge(false)
+        }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(listenerChannel)
     }
 
     companion object {
