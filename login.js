@@ -12473,7 +12473,7 @@ async function populateRecentChatsList() {
       ? 'BhavishyaCallingPlugin-win-x64.zip'
       : 'Bhavishya-Call-Alerts.apk';
     const filePath = isDesktop
-      ? 'windows-app/BhavishyaCallingPlugin/publish/BhavishyaCallingPlugin-win-x64.zip'
+      ? 'BhavishyaCallingPlugin-win-x64.zip'
       : fileName;
     const downloadUrl = new URL(filePath, window.location.href).href;
     const link = document.createElement('a');
