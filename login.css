@@ -5869,6 +5869,26 @@ html.bug-mode .bug-random-disturbance {
   transform: translateY(-50%) translateX(22px);
 }
 
+#settingsModal button,
+#betterUiSettingsModal button,
+#betterUiSettingsBtn {
+  border: 1px solid rgba(148, 163, 184, 0.55) !important;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22) !important;
+}
+
+#settingsModal button:hover,
+#betterUiSettingsModal button:hover,
+#betterUiSettingsBtn:hover {
+  border-color: var(--accent-color) !important;
+}
+
+#settingsModal button:focus-visible,
+#betterUiSettingsModal button:focus-visible,
+#betterUiSettingsBtn:focus-visible {
+  outline: 3px solid var(--accent-color);
+  outline-offset: 3px;
+}
+
 /* Background Grid in Modal */
 .background-grid-menu {
   display: grid;

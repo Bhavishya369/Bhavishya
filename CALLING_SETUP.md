@@ -46,6 +46,15 @@ The Calling panel gives its buttons visible bordered boxes. Its controls are:
 
 After signing in or creating a Calling account once, Firebase keeps the account signed in. Opening Calling later defaults to **People** and refreshes the list of other accounts that have Calling registered on a device. If no other accounts have registered yet, the empty-state message is expected.
 
+## Settings button inventory
+
+- **Settings:** Configure (Manage Devices), Upload (Profile Picture), Change (Secure Password), Trigger All Online Users and Stop All (admin-only), Trigger or Stop for each online user (admin-only), and Close.
+- **Device settings opened from Configure:** Close. Per-device notification choices are toggles, not buttons.
+- **Better UI Settings:** Use Settings (import another user's settings), Restore defaults, and Close.
+- **Better UI menu shortcut:** The gear button opens Better UI Settings.
+
+Notification and loading-screen switches, Better UI sliders/toggles/radio options, and chat-background choices are controls rather than buttons.
+
 Google sign-in uses the account's Firebase Auth UID. The no-email path uses a unique User ID and a password of at least 12 characters; the Render backend stores only a salted scrypt hash in the rules-protected calling database. There is no email-based password reset for these accounts, so users must keep their password safe. Calling preferences are stored per browser/device in local storage and synced to that device's calling subscription record.
 
 Incoming OneSignal notifications open the site to the incoming-call screen. Delivery after a browser is closed depends on browser and operating system push support, the user's notification permission, and the device's push subscription. The page cannot ring or vibrate while fully closed, and closed-browser delivery cannot be guaranteed on every platform.
