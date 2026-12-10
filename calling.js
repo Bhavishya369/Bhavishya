@@ -28,6 +28,7 @@
   let mediaAutoStartPending = false;
   let localStream = null;
   let remoteStream = null;
+  let audioSessionRouteModes = new Set();
   let peerRestarted = false;
   let lastSignalIds = new Set();
   let pendingCandidates = [];
@@ -127,6 +128,20 @@
     const screen = document.createElement('div');
     screen.id = 'callingScreen'; screen.className = 'calling-call-screen'; screen.hidden = true;
     screen.innerHTML = `<video class="remote" id="callRemoteVideo" autoplay playsinline></video><video class="local" id="callLocalVideo" autoplay playsinline muted></video><audio id="callRemoteAudio" autoplay></audio><div class="call-copy"><img class="call-avatar" id="callAvatar" alt=""><h2 id="callName"></h2><p id="callStatusText">Connecting…</p><button id="callEnableMedia" hidden>Enable microphone</button><button id="callEnableAudio" hidden>Enable call audio</button></div><div class="call-controls"><button id="callMic" title="Mute microphone" aria-label="Mute microphone" hidden><i class="fas fa-microphone"></i></button><button id="callSpeaker" title="Mute speaker" aria-label="Mute speaker" aria-pressed="false" hidden><i class="fas fa-volume-up"></i></button><button id="callCamera" title="Turn camera off" aria-label="Turn camera off" hidden><i class="fas fa-video"></i></button><button id="callSwitchCamera" title="Switch camera" aria-label="Switch camera" hidden><i class="fas fa-camera-rotate"></i></button><button class="accept" id="callAccept" title="Accept call" aria-label="Accept call" hidden><i class="fas fa-phone"></i></button><button class="decline" id="callDecline" title="Decline call" aria-label="Decline call" hidden><i class="fas fa-phone-slash"></i></button><button class="end" id="callEnd" title="End call" aria-label="End call" hidden><i class="fas fa-phone-slash"></i></button></div>`;
+    const outputButton = document.createElement('button');
+    outputButton.id = 'callOutput';
+    outputButton.title = 'Choose audio output';
+    outputButton.setAttribute('aria-label', 'Choose audio output');
+    outputButton.hidden = true;
+    outputButton.innerHTML = '<i class="fas fa-headphones"></i>';
+    screen.querySelector('.call-controls').insertBefore(outputButton, screen.querySelector('#callCamera'));
+
+    const outputMenu = document.createElement('div');
+    outputMenu.id = 'callAudioOutputMenu';
+    outputMenu.className = 'call-audio-output-menu';
+    outputMenu.hidden = true;
+    outputMenu.innerHTML = `<section class="call-audio-output-panel" role="dialog" aria-modal="true" aria-labelledby="callAudioOutputTitle"><div class="call-audio-output-header"><h3 id="callAudioOutputTitle">Audio output</h3><button type="button" id="callAudioOutputClose" aria-label="Close audio output menu">×</button></div><p id="callAudioOutputStatus" class="call-audio-output-status" aria-live="polite"></p><div class="call-audio-output-routes"><button type="button" id="callAudioRouteEarpiece" hidden>Phone earpiece</button><button type="button" id="callAudioRouteSpeaker" hidden>Speaker</button></div><div id="callAudioOutputDevices" class="call-audio-output-devices"></div><button type="button" id="callChooseAudioOutput" hidden>Choose another device…</button><button type="button" id="callAudioOutputDefault">Use system default</button></section>`;
+    screen.append(outputMenu);
     document.body.append(backdrop, screen);
     bindUi(backdrop);
   }
@@ -267,6 +282,18 @@
     $('callCamera').onclick = toggleCamera;
     $('callSwitchCamera').onclick = switchCamera;
     $('callSpeaker').onclick = toggleSpeaker;
+    $('callOutput').onclick = openCallAudioOutputMenu;
+    $('callAudioOutputClose').onclick = () => { $('callAudioOutputMenu').hidden = true; };
+    $('callAudioOutputMenu').addEventListener('click', event => {
+      if (event.target === $('callAudioOutputMenu')) $('callAudioOutputMenu').hidden = true;
+    });
+    navigator.mediaDevices?.addEventListener?.('devicechange', () => {
+      if (!$('callAudioOutputMenu').hidden) refreshCallAudioOutputMenu();
+    });
+    $('callAudioRouteEarpiece').onclick = () => setCallAudioSessionRoute('play-and-record', 'Phone earpiece');
+    $('callAudioRouteSpeaker').onclick = () => setCallAudioSessionRoute('playback', 'Speaker');
+    $('callAudioOutputDefault').onclick = setCallAudioOutputDefault;
+    $('callChooseAudioOutput').onclick = chooseCallAudioOutput;
     $('callAccept').onclick = () => respondIncoming('accept');
     $('callDecline').onclick = () => respondIncoming('reject');
     $('callEnd').onclick = endCall;
@@ -494,8 +521,10 @@
     document.getElementById('callEnd').hidden = incoming;
     document.getElementById('callMic').hidden = incoming;
     document.getElementById('callSpeaker').hidden = incoming;
+    document.getElementById('callOutput').hidden = true;
     document.getElementById('callCamera').hidden = incoming || call.type !== 'video';
     document.getElementById('callSwitchCamera').hidden = incoming || call.type !== 'video';
+    document.getElementById('callAudioOutputMenu').hidden = true;
     document.getElementById('callEnableMedia').hidden = true;
     document.getElementById('callEnableAudio').hidden = true;
     if (incoming) { startRingtone(); startVibration(); }
@@ -524,8 +553,7 @@
           mediaAutoStartPending = true;
           enableMediaButton.hidden = true;
           try {
-            if (await hasCallMediaPermissions(call) &&
-                activeCall?.callId === call.callId && activeCall.status === 'accepted') {
+            if (activeCall?.callId === call.callId && activeCall.status === 'accepted') {
               await enableCallMedia();
             }
           } finally {
@@ -543,6 +571,7 @@
         enableMediaButton.hidden = !!peer || mediaAutoStartPending;
         document.getElementById('callMic').hidden = !peer;
         document.getElementById('callSpeaker').hidden = !peer;
+        document.getElementById('callOutput').hidden = !peer;
         document.getElementById('callCamera').hidden = call.type !== 'video' || !peer;
         document.getElementById('callSwitchCamera').hidden = call.type !== 'video' || !peer;
         if (!callStartedAt) callStartedAt = Date.now();
@@ -582,21 +611,27 @@
     if (localStream) return localStream;
     if (!window.isSecureContext) throw new Error('Microphone access requires the secure HTTPS Bhavishya site.');
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser does not support microphone or camera access.');
+    prepareCallAudioSession();
     const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, latency: { ideal: 0.02 } };
     const video = call.type === 'video' ? desktopVideoConstraints() : false;
     localStream = await navigator.mediaDevices.getUserMedia({ audio, video });
     return localStream;
   }
-  async function hasCallMediaPermissions(call) {
-    if (!navigator.permissions?.query) return false;
-    const permissionNames = call.type === 'video' ? ['microphone', 'camera'] : ['microphone'];
-    try {
-      const permissions = await Promise.all(permissionNames.map(name => navigator.permissions.query({ name })));
-      return permissions.every(permission => permission.state === 'granted');
-    } catch (error) {
-      console.info('Unable to verify call media permissions; waiting for the user to enable media.', error);
-      return false;
+  function prepareCallAudioSession() {
+    audioSessionRouteModes = new Set();
+    const session = navigator.audioSession;
+    if (!session || typeof session.type !== 'string') return;
+    const initialType = session.type;
+    for (const type of ['play-and-record', 'playback']) {
+      try {
+        session.type = type;
+        if (session.type === type) audioSessionRouteModes.add(type);
+      } catch (error) {
+        console.info(`Call audio route ${type} is not available:`, error.message);
+      }
     }
+    try { session.type = audioSessionRouteModes.has('play-and-record') ? 'play-and-record' : initialType; }
+    catch (error) { console.info('Could not set the call audio session type:', error.message); }
   }
   function ensurePeer(call, caller) {
     if (peer) return Promise.resolve();
@@ -769,6 +804,7 @@
       speakerButton.innerHTML = '<i class="fas fa-volume-up"></i>';
     }
     const screen = document.getElementById('callingScreen'); if (screen) { screen.hidden = true; screen.classList.remove('connected', 'incoming'); }
+    const outputMenu = document.getElementById('callAudioOutputMenu'); if (outputMenu) outputMenu.hidden = true;
     const enableMedia = document.getElementById('callEnableMedia'); if (enableMedia) { enableMedia.hidden = true; enableMedia.disabled = false; }
     const enableAudio = document.getElementById('callEnableAudio'); if (enableAudio) enableAudio.hidden = true;
     activeCall = null; callStartedAt = 0; mediaAccessMessage = ''; mediaAutoStartCallId = ''; mediaAutoStartPending = false; lastSignalIds.clear(); pendingCandidates = []; signalAfter = 0; peerRestarted = false;
@@ -812,6 +848,123 @@
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-pressed', String(audio.muted));
     button.innerHTML = `<i class="fas ${audio.muted ? 'fa-volume-mute' : 'fa-volume-up'}"></i>`;
+  }
+  async function openCallAudioOutputMenu() {
+    const menu = document.getElementById('callAudioOutputMenu');
+    menu.hidden = false;
+    await refreshCallAudioOutputMenu();
+    document.getElementById('callAudioOutputClose').focus();
+  }
+  async function refreshCallAudioOutputMenu() {
+    const audio = document.getElementById('callRemoteAudio');
+    const status = document.getElementById('callAudioOutputStatus');
+    const devicesContainer = document.getElementById('callAudioOutputDevices');
+    const session = navigator.audioSession;
+    const hasAudioSession = !!session && typeof session.type === 'string';
+    const canSetSink = typeof audio.setSinkId === 'function';
+    const earpieceButton = document.getElementById('callAudioRouteEarpiece');
+    const speakerButton = document.getElementById('callAudioRouteSpeaker');
+    const chooseButton = document.getElementById('callChooseAudioOutput');
+    const defaultButton = document.getElementById('callAudioOutputDefault');
+    devicesContainer.replaceChildren();
+    status.textContent = '';
+
+    earpieceButton.hidden = !audioSessionRouteModes.has('play-and-record');
+    speakerButton.hidden = !audioSessionRouteModes.has('playback');
+    if (hasAudioSession) {
+      earpieceButton.setAttribute('aria-pressed', String(session.type === 'play-and-record'));
+      speakerButton.setAttribute('aria-pressed', String(session.type === 'playback'));
+    }
+
+    let outputs = [];
+    try {
+      outputs = (await navigator.mediaDevices?.enumerateDevices?.() || []).filter(device => device.kind === 'audiooutput');
+    } catch (error) {
+      status.textContent = `Could not list audio outputs: ${error.message || 'device enumeration failed'}`;
+    }
+    if (canSetSink) {
+      outputs.forEach((device, index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'call-audio-output-option';
+        button.textContent = device.label || `Audio output ${index + 1}`;
+        button.dataset.sinkId = device.deviceId;
+        button.setAttribute('aria-pressed', String(audio.sinkId === device.deviceId || (!audio.sinkId && device.deviceId === 'default')));
+        button.onclick = () => setCallAudioOutputDevice(device.deviceId, button.textContent);
+        devicesContainer.append(button);
+      });
+    }
+    chooseButton.hidden = !canSetSink || typeof navigator.mediaDevices?.selectAudioOutput !== 'function';
+    defaultButton.hidden = !canSetSink && !hasAudioSession;
+
+    if (!status.textContent || !status.textContent.startsWith('Could not list')) {
+      if (audioSessionRouteModes.size) status.textContent = 'Choose a phone route or one of the available audio devices.';
+      else if (canSetSink) status.textContent = 'This browser does not expose a separate earpiece/speaker switch. Choose an available output device below.';
+      else status.textContent = 'This browser does not support selecting call audio outputs.';
+      if (!outputs.length && !chooseButton.hidden && !audioSessionRouteModes.size) {
+        status.textContent = 'No output devices are currently listed. Choose another device to open the browser’s device picker.';
+      }
+    }
+  }
+  async function setCallAudioSessionRoute(type, label) {
+    const status = document.getElementById('callAudioOutputStatus');
+    try {
+      const session = navigator.audioSession;
+      if (!session || typeof session.type !== 'string') throw new Error('Your browser does not support phone audio routing.');
+      if (!audioSessionRouteModes.has(type)) throw new Error('Your browser does not support this phone audio route.');
+      session.type = type;
+      if (session.type !== type) throw new Error('The browser did not accept this audio route.');
+      await refreshCallAudioOutputMenu();
+      status.textContent = `Call audio set to ${label}.`;
+    } catch (error) {
+      status.textContent = error.message || `Could not switch to ${label.toLowerCase()}.`;
+    }
+  }
+  async function setCallAudioOutputDevice(deviceId, label) {
+    const status = document.getElementById('callAudioOutputStatus');
+    try {
+      const audio = document.getElementById('callRemoteAudio');
+      if (typeof audio.setSinkId !== 'function') throw new Error('This browser cannot route audio to a selected device.');
+      await audio.setSinkId(deviceId);
+      await refreshCallAudioOutputMenu();
+      status.textContent = `Call audio output set to ${label}.`;
+    } catch (error) {
+      status.textContent = error.message || `Could not select ${label}.`;
+    }
+  }
+  async function setCallAudioOutputDefault() {
+    const audio = document.getElementById('callRemoteAudio');
+    try {
+      if (typeof audio.setSinkId === 'function') {
+        await audio.setSinkId('');
+        if (audioSessionRouteModes.has('play-and-record')) navigator.audioSession.type = 'play-and-record';
+      } else if (navigator.audioSession && typeof navigator.audioSession.type === 'string') {
+        navigator.audioSession.type = audioSessionRouteModes.has('play-and-record') ? 'play-and-record' : 'auto';
+        if (navigator.audioSession.type !== (audioSessionRouteModes.has('play-and-record') ? 'play-and-record' : 'auto')) {
+          throw new Error('The browser did not accept the system default route.');
+        }
+      }
+      else throw new Error('This browser cannot change the call audio output.');
+      await refreshCallAudioOutputMenu();
+      document.getElementById('callAudioOutputStatus').textContent = 'Call audio set to the system default.';
+    } catch (error) {
+      document.getElementById('callAudioOutputStatus').textContent = error.message || 'Could not use the system default audio output.';
+    }
+  }
+  async function chooseCallAudioOutput() {
+    try {
+      const mediaDevices = navigator.mediaDevices;
+      const audio = document.getElementById('callRemoteAudio');
+      if (typeof mediaDevices?.selectAudioOutput !== 'function' || typeof audio.setSinkId !== 'function') {
+        throw new Error('Your browser does not support the audio device picker.');
+      }
+      const device = await mediaDevices.selectAudioOutput();
+      await audio.setSinkId(device.deviceId);
+      await refreshCallAudioOutputMenu();
+      document.getElementById('callAudioOutputStatus').textContent = `Call audio output set to ${device.label || 'the selected device'}.`;
+    } catch (error) {
+      document.getElementById('callAudioOutputStatus').textContent = error.message || 'Could not select an audio output.';
+    }
   }
 
   function startRingtone(preview = false) {

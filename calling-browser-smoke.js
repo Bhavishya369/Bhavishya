@@ -288,6 +288,68 @@ async function assertDesktopVideoLayout(page, label) {
   }
 }
 
+async function assertEndCallButtonIsRed(page, label) {
+  const background = await page.locator('#callEnd').evaluate(button => getComputedStyle(button).backgroundColor);
+  if (background !== 'rgb(229, 72, 91)') {
+    throw new Error(`${label}: end-call button should have a red background, got ${background}`);
+  }
+}
+
+async function assertAudioOutputSelector(page, label) {
+  const outputButton = page.locator('#callOutput');
+  if (!await outputButton.isVisible()) throw new Error(`${label}: audio output control is missing from the connected call`);
+  await outputButton.click();
+  await page.locator('#callAudioOutputMenu').waitFor({ state: 'visible' });
+
+  const support = await page.evaluate(() => ({
+    sink: typeof document.getElementById('callRemoteAudio').setSinkId === 'function',
+    audioSession: !document.getElementById('callAudioRouteEarpiece').hidden || !document.getElementById('callAudioRouteSpeaker').hidden,
+    picker: !document.getElementById('callChooseAudioOutput').hidden,
+    defaultVisible: !document.getElementById('callAudioOutputDefault').hidden,
+    outputs: [...(document.getElementById('callAudioOutputDevices')?.children || [])].length,
+    status: document.getElementById('callAudioOutputStatus')?.textContent || ''
+  }));
+  const hasSelection = support.sink || support.audioSession;
+  if (support.sink && !support.outputs && !support.picker && !support.defaultVisible) {
+    throw new Error(`${label}: the browser reported audio output support but listed no output choices`);
+  }
+  if (!hasSelection && !support.status.includes('does not support')) {
+    throw new Error(`${label}: unsupported audio output selection was not explained to the user`);
+  }
+
+  const listedOutput = page.locator('#callAudioOutputDevices button').first();
+  if (await listedOutput.count()) {
+    const expectedSink = await listedOutput.getAttribute('data-sink-id');
+    await listedOutput.click();
+    await page.waitForFunction(() => document.getElementById('callAudioOutputStatus')?.textContent.startsWith('Call audio output set to'));
+    const selectedSink = await page.locator('#callRemoteAudio').evaluate(audio => audio.sinkId);
+    if (selectedSink !== expectedSink) throw new Error(`${label}: selecting an available output did not route the remote audio`);
+  }
+
+  const earpieceVisible = await page.locator('#callAudioRouteEarpiece').isVisible();
+  if (earpieceVisible) {
+    await page.locator('#callAudioRouteEarpiece').click();
+    const earpieceResult = await page.evaluate(() => ({
+      mode: navigator.audioSession?.type,
+      status: document.getElementById('callAudioOutputStatus')?.textContent
+    }));
+    if (earpieceResult.mode !== 'play-and-record') {
+      throw new Error(`${label}: phone earpiece route was not selected (mode=${earpieceResult.mode}; status=${earpieceResult.status})`);
+    }
+    if (await page.locator('#callAudioRouteSpeaker').isVisible()) {
+      await page.locator('#callAudioRouteSpeaker').click();
+      const speakerMode = await page.evaluate(() => navigator.audioSession?.type);
+      if (speakerMode !== 'playback') throw new Error(`${label}: speaker route was not selected`);
+    }
+  }
+  if (await page.locator('#callAudioOutputDefault').isVisible()) {
+    await page.locator('#callAudioOutputDefault').click();
+    await page.waitForFunction(() => document.getElementById('callAudioOutputStatus')?.textContent.includes('system default'));
+  }
+  await page.locator('#callAudioOutputClose').click();
+  await page.locator('#callAudioOutputMenu').waitFor({ state: 'hidden' });
+}
+
 async function waitForConnection(page, label) {
   await page.waitForFunction(() => {
     const status = document.getElementById('callStatusText')?.textContent || '';
@@ -328,6 +390,10 @@ async function runCall(alice, bob, type) {
   if (await alice.locator('#callEnableMedia').isVisible() || await bob.locator('#callEnableMedia').isVisible()) {
     throw new Error(`${type}: microphone permission was already granted but the enable-media button is still visible`);
   }
+  await Promise.all([
+    assertEndCallButtonIsRed(alice, `${type} caller`),
+    assertEndCallButtonIsRed(bob, `${type} callee`)
+  ]);
 
   for (const [label, page] of [['Alice', alice], ['Bob', bob]]) {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -345,6 +411,7 @@ async function runCall(alice, bob, type) {
     const unmuted = await page.locator('#callRemoteAudio').evaluate(audio => !audio.muted);
     if (!unmuted) throw new Error(`${type} ${label}: speaker unmute did not restore remote call audio`);
   }
+  await assertAudioOutputSelector(alice, `${type} Alice`);
   if (type === 'video') {
     await Promise.all([alice, bob].map(page => page.waitForFunction(() => {
       const stream = document.getElementById('callRemoteVideo')?.srcObject;

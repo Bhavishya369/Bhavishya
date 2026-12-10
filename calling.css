@@ -38,6 +38,7 @@
 .calling-call-screen .call-controls button[hidden]{display:none!important}
 .calling-call-screen .call-controls button{align-items:center;justify-content:center;line-height:1}
 .calling-call-screen .call-controls button i{display:block;line-height:1}
+#callingScreen #callEnd{background:#e5485b!important;color:#fff!important;border:1px solid rgba(255,255,255,.28)!important;box-shadow:0 6px 20px rgba(216,61,80,.36)!important}
 .calling-call-screen.incoming .call-controls button.accept,.calling-call-screen.incoming .call-controls button.decline{display:inline-flex;width:64px;height:64px;min-width:64px;min-height:64px;flex:0 0 64px;box-sizing:border-box;padding:0;border-radius:50%;font-size:24px}
 @media(max-width:600px){
   .calling-call-screen.incoming .call-controls{width:max-content;max-width:calc(100% - 24px);flex-wrap:nowrap;gap:24px}
@@ -57,3 +58,17 @@
   .calling-call-screen.video-mode video.remote{object-fit:contain}
   .calling-call-screen.video-mode .call-controls{position:absolute;left:50%;bottom:32px;transform:translateX(-50%);margin:0}
 }
+.calling-call-screen .call-controls #callOutput{background:#ffffff22;color:#fff}
+.call-audio-output-menu[hidden]{display:none!important}
+.call-audio-output-menu{position:absolute;inset:0;z-index:5;display:grid;place-items:center;box-sizing:border-box;padding:18px;background:rgba(5,9,20,.76);backdrop-filter:blur(8px)}
+.call-audio-output-panel{width:min(360px,100%);max-height:80dvh;overflow:auto;box-sizing:border-box;padding:18px;border:1px solid rgba(255,255,255,.2);border-radius:20px;background:linear-gradient(145deg,#202432,#11151e);color:#f8fafc;text-align:left;box-shadow:0 20px 60px #0009}
+.call-audio-output-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.call-audio-output-header h3{margin:0;font:700 18px/1.3 Lato,Arial,sans-serif}
+.call-audio-output-header button,.call-audio-output-panel>button,.call-audio-output-routes button,.call-audio-output-option{display:flex;align-items:center;justify-content:flex-start;box-sizing:border-box;width:100%;min-height:44px;padding:10px 12px;border:1px solid #ffffff24;border-radius:12px;background:#ffffff10;color:#fff;font:600 14px/1.35 Lato,Arial,sans-serif;text-align:left;cursor:pointer}
+.call-audio-output-header button{justify-content:center;width:36px;min-width:36px;height:36px;min-height:36px;padding:0;border-radius:50%;font-size:20px}
+.call-audio-output-status{margin:8px 0 12px;color:#c5c9d6;font:400 13px/1.45 Lato,Arial,sans-serif}
+.call-audio-output-routes,.call-audio-output-devices{display:grid;gap:8px;margin-bottom:8px}
+.call-audio-output-panel button[aria-pressed=true]{border-color:#a99cff;background:#5145e866}
+.call-audio-output-panel button:focus-visible{outline:3px solid #a99cff;outline-offset:2px}
+.call-audio-output-panel>button+button{margin-top:8px}
+.call-audio-output-panel button[hidden]{display:none!important}
