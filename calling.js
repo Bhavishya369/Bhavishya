@@ -105,7 +105,7 @@
           <section id="callingHistory" class="calling-section" hidden><h3>Recent calls</h3><div id="callingHistoryList" class="calling-history"></div></section>
           <section id="callingSettings" class="calling-section" hidden><h3>Calling notifications & ringtone</h3><div class="calling-settings">
             <div class="calling-setting"><label for="callNotifyToggle">Incoming call notifications on this device</label><input type="checkbox" id="callNotifyToggle"></div>
-            <div class="calling-setting"><label for="callRingtoneToggle">Play ringtone on this device</label><input type="checkbox" id="callRingtoneToggle"></div>
+            <div class="calling-setting"><label for="callRingtoneToggle">Play ringtone in browser</label><input type="checkbox" id="callRingtoneToggle"></div>
             <div class="calling-setting"><label for="callVibrationToggle">Vibrate where supported</label><input type="checkbox" id="callVibrationToggle"></div>
             <div class="calling-setting"><label for="callToneSelect">Ringtone</label><select id="callToneSelect"><option value="classic">Orbit (original)</option><option value="soft">Soft pulse</option><option value="chime">Three note chime</option><option value="custom">Custom ringtone</option></select></div>
             <div class="calling-setting"><label for="callCustomRingtoneFile">Upload custom ringtone (audio, up to 5 MB)</label><input id="callCustomRingtoneFile" type="file" accept="audio/*"></div>
@@ -113,11 +113,11 @@
             <button class="calling-secondary" id="callCustomRingtoneRemove" type="button">Remove custom ringtone</button>
             <div class="calling-email-row"><button class="calling-secondary" id="callTonePreview">Preview ringtone</button><button class="calling-secondary" id="callSettingsReset">Restore defaults</button></div>
             <div class="calling-native-pair">
-              <button class="calling-secondary" id="callNativePair">Link call alert app</button>
-              <p class="calling-muted">In the Bhavishya Call Alerts app, enter this one-time code to receive native call notifications.</p>
+              <button class="calling-secondary" id="callNativePair">Link calling plugin</button>
+              <p class="calling-muted">In the Bhavishya Calling Plugin, enter this one-time code to receive call notifications outside the browser.</p>
               <code id="callNativePairCode" hidden></code>
             </div>
-            <p class="calling-muted">Custom ringtones play only while this page is open. Push notifications may still arrive while the site is closed, depending on browser and device support.</p>
+            <p class="calling-muted">These ringtone settings apply to calls in this browser only. The Android plugin uses your phone's default ringtone; change it in Android sound settings. Custom ringtones play only while this page is open.</p>
           </div></section>
         </div>
       </section>`;

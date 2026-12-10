@@ -57,7 +57,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         })
         root.addView(TextView(this).apply {
-            text = "This companion app is only for incoming Bhavishya Calling alerts. It rings outside the browser; accepting opens the website to continue the call."
+            text = "This plugin provides incoming Bhavishya Calling alerts outside the browser. It uses your phone's default ringtone; accepting opens the website to continue the call."
             textSize = 16f
             setTextColor(android.graphics.Color.LTGRAY)
             gravity = Gravity.CENTER
@@ -79,7 +79,7 @@ class MainActivity : Activity() {
         }
 
         root.addView(TextView(this).apply {
-            text = "1. Sign in to Calling on the website.  2. Choose This device → Link call alert app.  3. Enter the one-time code below."
+            text = "1. Sign in to Calling on the website.  2. Choose This device → Link calling plugin.  3. Enter the one-time code below."
             textSize = 14f
             setTextColor(android.graphics.Color.LTGRAY)
             setPadding(0, dp(18), 0, dp(8))
@@ -149,7 +149,7 @@ class MainActivity : Activity() {
                     .setData(Uri.parse("package:$packageName"))
             )
         } catch (error: Exception) {
-            status.text = "Enable full-screen notifications for Bhavishya Call Alerts in Android settings."
+            status.text = "Enable full-screen notifications for Bhavishya Calling Plugin in Android settings."
         }
     }
 

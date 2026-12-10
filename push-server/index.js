@@ -693,7 +693,7 @@ app.post('/calling/native-link/claim', async (req, res) => {
       deviceId,
       playerId,
       native: true,
-      deviceName: 'Bhavishya Call Alerts',
+      deviceName: 'Bhavishya Calling Plugin',
       preferences: { notifications: true, ringtone: true, vibration: true, tone: 'classic' },
       updatedAt: Date.now()
     });
