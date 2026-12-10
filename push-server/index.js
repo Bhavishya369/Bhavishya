@@ -671,7 +671,8 @@ app.post('/calling/native-link/code', async (req, res) => {
 app.post('/calling/native-link/claim', async (req, res) => {
   try {
     if (!adminApp || !db) throw Object.assign(new Error('Calling service is unavailable'), { status: 503 });
-    const { code, deviceId, playerId } = req.body || {};
+    const { deviceId, playerId } = req.body || {};
+    const code = typeof req.body?.code === 'string' ? req.body.code.replace(/\s+/g, '') : '';
     if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{40,50}$/.test(code)) throw Object.assign(new Error('Invalid or expired pairing code'), { status: 400 });
     if (typeof deviceId !== 'string' || !/^[a-zA-Z0-9_-]{12,80}$/.test(deviceId)) throw Object.assign(new Error('Invalid calling device'), { status: 400 });
     if (typeof playerId !== 'string' || !/^[0-9a-f-]{20,80}$/i.test(playerId)) throw Object.assign(new Error('Enable notifications before pairing this device'), { status: 400 });

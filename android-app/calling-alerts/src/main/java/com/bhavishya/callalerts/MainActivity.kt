@@ -154,7 +154,7 @@ class MainActivity : Activity() {
     }
 
     private fun linkDevice() {
-        val code = pairingCode.text.toString().trim()
+        val code = pairingCode.text.toString().filterNot(Char::isWhitespace)
         if (code.isBlank()) {
             status.text = "Enter the one-time code shown in Calling settings on the website."
             return
