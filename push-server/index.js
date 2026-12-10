@@ -42,6 +42,8 @@ const ONESIGNAL_REST_API_KEY = process.env.ONESIGNAL_REST_API_KEY || '';
 const TURN_SERVER_URLS = (process.env.TURN_SERVER_URL || '').split(',').map(value => value.trim()).filter(Boolean);
 const TURN_SHARED_SECRET = process.env.TURN_SHARED_SECRET || '';
 const CALLING_APP_URL = process.env.CALLING_APP_URL || 'https://bhavishya369.github.io/Bhavishya/login.html';
+const callingLoginAttempts = new Map();
+const DUMMY_CALLING_SALT = Buffer.alloc(16, 31).toString('base64url');
 const CLOUDINARY_CLOUD_NAME = process.env.CLOUDINARY_CLOUD_NAME || '';
 const CLOUDINARY_API_KEY = process.env.CLOUDINARY_API_KEY || '';
 const CLOUDINARY_API_SECRET = process.env.CLOUDINARY_API_SECRET || '';
@@ -524,8 +526,29 @@ async function callingUser(req) {
   catch (error) {
     throw Object.assign(new Error('Calling sign-in expired. Sign in again.'), { status: 401 });
   }
-  if (!user.email_verified) throw Object.assign(new Error('Verify your calling account email before using calls'), { status: 403 });
+  if (!user.email_verified && typeof user.callingUsername !== 'string') throw Object.assign(new Error('Verify your Google calling account before using calls'), { status: 403 });
   return user;
+}
+
+function allowCallingPasswordAttempt(req, mode) {
+  const address = crypto.createHash('sha256').update(String(req.ip || req.socket?.remoteAddress || 'unknown')).digest('hex');
+  const key = `${mode}:${address}`;
+  const now = Date.now();
+  const record = callingLoginAttempts.get(key);
+  const max = mode === 'create' ? 5 : 12;
+  if (!record || now - record.startedAt > 15 * 60 * 1000) {
+    callingLoginAttempts.set(key, { startedAt: now, count: 1 });
+    return true;
+  }
+  if (record.count >= max) return false;
+  record.count += 1;
+  return true;
+}
+
+function hashCallingPassword(password, salt) {
+  return new Promise((resolve, reject) => crypto.scrypt(password, salt, 64, {
+    N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024
+  }, (error, key) => error ? reject(error) : resolve(key.toString('base64url'))));
 }
 
 function callError(res, error) {
@@ -582,6 +605,55 @@ async function releaseCallIndexes(call) {
   ]);
 }
 
+async function usernameCallingAuth(req, res, mode) {
+  try {
+    if (!adminApp || !db) throw Object.assign(new Error('Calling service is unavailable'), { status: 503 });
+    if (!allowCallingPasswordAttempt(req, mode)) throw Object.assign(new Error('Too many attempts. Please wait 15 minutes and try again.'), { status: 429 });
+    const userId = String(req.body?.userId || '').trim();
+    const password = String(req.body?.password || '');
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{2,23}$/.test(userId) || Buffer.byteLength(password, 'utf8') > 1024) {
+      throw Object.assign(new Error('Enter a valid User ID and password.'), { status: 400 });
+    }
+    if (mode === 'create' && password.length < 12) throw Object.assign(new Error('Choose a password with at least 12 characters.'), { status: 400 });
+    if (password.length < 6) throw Object.assign(new Error('User ID or password is incorrect.'), { status: 401 });
+    const canonicalUserId = userId.toLowerCase();
+    const accountRef = db.ref(`calling/credentials/${canonicalUserId}`);
+    let account;
+    if (mode === 'create') {
+      const salt = crypto.randomBytes(16).toString('base64url');
+      const passwordHash = await hashCallingPassword(password, salt);
+      account = {
+        uid: `call_${crypto.randomBytes(18).toString('hex')}`,
+        userId,
+        passwordSalt: salt,
+        passwordHash,
+        createdAt: Date.now()
+      };
+      const created = await accountRef.transaction(current => current == null ? account : undefined);
+      if (!created.committed) throw Object.assign(new Error('That User ID is already taken. Choose another.'), { status: 409 });
+      account = created.snapshot.val();
+    } else {
+      const snapshot = await accountRef.once('value');
+      account = snapshot.val();
+      const salt = account?.passwordSalt || DUMMY_CALLING_SALT;
+      const candidateHash = await hashCallingPassword(password, salt);
+      const expectedHash = account?.passwordHash || Buffer.alloc(64).toString('base64url');
+      const candidate = Buffer.from(candidateHash, 'base64url');
+      const expected = Buffer.from(expectedHash, 'base64url');
+      if (!account || candidate.length !== expected.length || !crypto.timingSafeEqual(candidate, expected)) {
+        throw Object.assign(new Error('User ID or password is incorrect.'), { status: 401 });
+      }
+    }
+    const token = await admin.auth(adminApp).createCustomToken(account.uid, {
+      callingUsername: account.userId
+    });
+    res.json({ token, userId: account.userId });
+  } catch (error) { callError(res, error); }
+}
+
+app.post('/calling/auth/username/create', (req, res) => usernameCallingAuth(req, res, 'create'));
+app.post('/calling/auth/username/signin', (req, res) => usernameCallingAuth(req, res, 'signin'));
+
 app.post('/calling/profile', async (req, res) => {
   try {
     const user = await callingUser(req);
@@ -597,7 +669,7 @@ app.post('/calling/profile', async (req, res) => {
     };
     const profile = {
       uid: user.uid,
-      name: String(user.name || user.email || 'Bhavishya user').slice(0, 100),
+      name: String(user.name || user.callingUsername || user.email || 'Bhavishya user').slice(0, 100),
       photoURL: /^https:\/\//.test(user.picture || '') ? String(user.picture).slice(0, 1000) : '',
       email: String(user.email || '').slice(0, 254),
       updatedAt: Date.now()

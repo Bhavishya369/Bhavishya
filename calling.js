@@ -7,7 +7,6 @@
   let prefs = readPrefs();
   let auth = null;
   let profile = null;
-  let awaitingEmailVerification = false;
   let activeCall = null;
   let selectedCallType = 'audio';
   let pollTimer = 0;
@@ -62,30 +61,28 @@
           <div id="callingMethodChoice" class="calling-login">
             <p class="calling-choice-note">Choose one way to set up Calling. You only need one option.</p>
             <div class="calling-choice-card">
-              <div><strong>Without typing an email</strong><p class="calling-muted">Continue with Google. Google still uses the email on that account.</p></div>
+              <div><strong>Google sign-in</strong><p class="calling-muted">Use your Google account to create your calling identity.</p></div>
               <button class="calling-google" id="callingGoogle"><span aria-hidden="true">G</span> Continue with Google</button>
             </div>
             <div class="calling-divider"><span>OR</span></div>
             <div class="calling-choice-card">
-              <div><strong>With email and password</strong><p class="calling-muted">Use a verified email and a secure password.</p></div>
-              <button class="calling-primary" id="callingChooseEmail" type="button">Continue with email</button>
+              <div><strong>Without email</strong><p class="calling-muted">Create a unique User ID and secure password. No email address is needed.</p></div>
+              <button class="calling-primary" id="callingChooseUsername" type="button">Continue with User ID</button>
             </div>
           </div>
-          <div id="callingEmailOptions" class="calling-login" hidden>
-            <h3>Email calling account</h3>
-            <p class="calling-muted">Choose whether you already have a calling account or need to create one.</p>
-            <button class="calling-primary" id="callingEmailSignIn" type="button">I already have an account</button>
-            <button class="calling-secondary" id="callingEmailCreate" type="button">Create a new account</button>
-            <button class="calling-reset" id="callingEmailOptionsBack" type="button">Back to setup options</button>
+          <div id="callingUsernameOptions" class="calling-login" hidden>
+            <h3>User ID calling account</h3>
+            <p class="calling-muted">Choose whether you already have a User ID or need to create one.</p>
+            <button class="calling-primary" id="callingUsernameSignIn" type="button">I already have a User ID</button>
+            <button class="calling-secondary" id="callingUsernameCreate" type="button">Create a User ID</button>
+            <button class="calling-reset" id="callingUsernameOptionsBack" type="button">Back to setup options</button>
           </div>
-          <form id="callingEmailForm" class="calling-login" hidden>
-            <div class="calling-field" id="callingNameField" hidden><label for="callingDisplayName">Display name</label><input id="callingDisplayName" type="text" maxlength="80" autocomplete="name" placeholder="Your name" aria-label="Your name"></div>
-            <div class="calling-field"><label for="callingEmail">Email address</label><input id="callingEmail" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com" aria-label="Email address" required></div>
-            <div class="calling-field"><label for="callingPassword">Password</label><input id="callingPassword" type="password" minlength="12" autocomplete="current-password" placeholder="12 or more characters" aria-label="Password, at least 12 characters" required></div>
+          <form id="callingUsernameForm" class="calling-login" hidden>
+            <div class="calling-field"><label for="callingUserId">User ID</label><input id="callingUserId" type="text" maxlength="24" minlength="3" autocomplete="username" placeholder="3–24 letters, numbers, _ or -" aria-label="Calling User ID" required></div>
+            <div class="calling-field"><label for="callingPassword">Password</label><input id="callingPassword" type="password" minlength="12" maxlength="128" autocomplete="current-password" placeholder="12 or more characters" aria-label="Calling password" required></div>
             <p id="callingPasswordHint" class="calling-muted">Use a long, unique password. Don’t reuse your messenger password.</p>
-            <button class="calling-primary" id="callingEmailSubmit" type="submit">Sign in</button>
-            <button class="calling-reset" id="callingForgot" type="button">Forgot password?</button>
-            <button class="calling-reset" id="callingAuthBack" type="button">Back to email options</button>
+            <button class="calling-primary" id="callingUsernameSubmit" type="submit">Sign in</button>
+            <button class="calling-reset" id="callingAuthBack" type="button">Back to User ID options</button>
           </form>
         </div>
         <div id="callingMain" class="calling-section" hidden>
@@ -125,44 +122,35 @@
         notify(authError(error), true);
       }
     };
-    $('callingChooseEmail').onclick = showEmailOptions;
-    $('callingEmailSignIn').onclick = () => showEmailForm(false);
-    $('callingEmailCreate').onclick = () => showEmailForm(true);
-    $('callingEmailOptionsBack').onclick = showMethodChoice;
-    $('callingAuthBack').onclick = showEmailOptions;
-    $('callingForgot').onclick = async () => {
-      const email = $('callingEmail').value.trim();
-      if (!email) return notify('Enter your email first.', true);
-      try { await auth.sendPasswordResetEmail(email); notify('Password reset email sent.'); }
-      catch (error) { notify(authError(error), true); }
-    };
-    $('callingEmailForm').onsubmit = async event => {
+    $('callingChooseUsername').onclick = showUsernameOptions;
+    $('callingUsernameSignIn').onclick = () => showUsernameForm(false);
+    $('callingUsernameCreate').onclick = () => showUsernameForm(true);
+    $('callingUsernameOptionsBack').onclick = showMethodChoice;
+    $('callingAuthBack').onclick = showUsernameOptions;
+    $('callingUsernameForm').onsubmit = async event => {
       event.preventDefault();
-      const email = $('callingEmail').value.trim();
+      const userId = $('callingUserId').value.trim();
       const password = $('callingPassword').value;
-      const name = $('callingDisplayName').value.trim();
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{2,23}$/.test(userId)) return notify('User ID must be 3–24 characters and use letters, numbers, underscore, or hyphen.', true);
+      const mode = $('callingUsernameForm').dataset.mode;
+      if (mode === 'create' && password.length < 12) return notify('Choose a password with at least 12 characters.', true);
       try {
-        if ($('callingEmailForm').dataset.mode === 'create') {
-          if (password.length < 12) throw new Error('Use a password with at least 12 characters.');
-          const result = await auth.createUserWithEmailAndPassword(email, password);
-          if (name) await result.user.updateProfile({ displayName: name });
-          await result.user.sendEmailVerification();
-          awaitingEmailVerification = true;
-          await auth.signOut();
-          showEmailForm(false);
-          notify('Check your email to verify the calling account, then sign in here.');
-          document.getElementById('callingPasswordHint').textContent = 'After verifying your email, sign in here to start calling.';
-          document.getElementById('callingEmailSubmit').textContent = 'Sign in';
-        } else {
-          const result = await auth.signInWithEmailAndPassword(email, password);
-          await result.user.reload();
-          if (!result.user.emailVerified) {
-            await auth.signOut();
-            throw new Error('Verify your email first. Open the verification link, then sign in again.');
-          }
-          awaitingEmailVerification = false;
+        const result = await fetch(`${API}/calling/auth/username/${mode}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId, password })
+        });
+        const data = await result.json().catch(() => ({}));
+        if (!result.ok) {
+          if (result.status === 404) throw new Error('The Render calling service needs the latest update. Deploy the current push-server code, then try again.');
+          if (result.status === 503) throw new Error(data.error || 'The Render calling service is not configured yet. Check its Firebase Admin settings.');
+          throw new Error(data.error || `Calling sign-in failed (HTTP ${result.status}).`);
         }
-      } catch (error) { notify(authError(error), true); }
+        await auth.signInWithCustomToken(data.token);
+      } catch (error) {
+        const message = error instanceof TypeError
+          ? 'Cannot reach the Render calling service. Check that secret-messenger-push is deployed and running.'
+          : authError(error);
+        notify(message, true);
+      }
     };
     $('callingSignOut').onclick = async () => {
       if (activeCall) await endCall();
@@ -223,33 +211,32 @@
     };
     return messages[error.code] || error.message || 'Sign-in failed. Try again.';
   }
-  function showEmailForm(create) {
+  function showUsernameForm(create) {
     document.getElementById('callingMethodChoice').hidden = true;
-    document.getElementById('callingEmailOptions').hidden = true;
-    const form = document.getElementById('callingEmailForm');
+    document.getElementById('callingUsernameOptions').hidden = true;
+    const form = document.getElementById('callingUsernameForm');
     form.hidden = false; form.dataset.mode = create ? 'create' : 'signin';
-    document.getElementById('callingNameField').hidden = !create;
     document.getElementById('callingPassword').setAttribute('autocomplete', create ? 'new-password' : 'current-password');
     document.getElementById('callingPassword').minLength = create ? 12 : 6;
-    document.getElementById('callingPassword').placeholder = create ? '12 or more characters' : 'Your calling account password';
+    document.getElementById('callingPassword').placeholder = create ? '12 or more characters' : 'Your password';
     document.getElementById('callingPasswordHint').textContent = create
-      ? 'Use at least 12 characters and a password you do not use elsewhere.'
-      : 'Use the password for your calling account.';
-    document.getElementById('callingEmailSubmit').textContent = create ? 'Create calling account' : 'Sign in';
+      ? 'Use at least 12 characters and keep it somewhere safe. There is no email password reset.'
+      : 'Enter the password for this User ID.';
+    document.getElementById('callingUsernameSubmit').textContent = create ? 'Create User ID' : 'Sign in';
   }
   function showMethodChoice() {
     document.getElementById('callingMethodChoice').hidden = false;
-    document.getElementById('callingEmailOptions').hidden = true;
-    document.getElementById('callingEmailForm').hidden = true;
+    document.getElementById('callingUsernameOptions').hidden = true;
+    document.getElementById('callingUsernameForm').hidden = true;
     document.getElementById('callingTitle').textContent = 'Set up Calling';
     document.getElementById('callingSubtitle').textContent = 'Choose either setup option to continue.';
   }
-  function showEmailOptions() {
+  function showUsernameOptions() {
     document.getElementById('callingMethodChoice').hidden = true;
-    document.getElementById('callingEmailOptions').hidden = false;
-    document.getElementById('callingEmailForm').hidden = true;
-    document.getElementById('callingTitle').textContent = 'Set up with email';
-    document.getElementById('callingSubtitle').textContent = 'Sign in or create an email calling account.';
+    document.getElementById('callingUsernameOptions').hidden = false;
+    document.getElementById('callingUsernameForm').hidden = true;
+    document.getElementById('callingTitle').textContent = 'Set up without email';
+    document.getElementById('callingSubtitle').textContent = 'Sign in or create a User ID and password.';
   }
   function persistPrefs() { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); }
   function updateSettingsUi() {
@@ -286,21 +273,16 @@
   function renderIdentity() {
     const user = auth?.currentUser;
     const label = document.getElementById('menuCallingLabel');
-    if (label) label.textContent = user ? `Calling · ${user.displayName || user.email || 'Account'}` : 'Calling · Sign in with Google';
+    if (label) label.textContent = user ? `Calling · ${user.displayName || profile?.name || user.email || user.callingUsername || 'Account'}` : 'Calling · Set up';
     const name = document.getElementById('callingProfileName');
     const image = document.getElementById('callingProfileImage');
-    if (name && user) name.textContent = user.displayName || user.email || 'Calling account';
+    if (name && user) name.textContent = user.displayName || profile?.name || user.email || user.callingUsername || 'Calling account';
     if (image && user) { image.src = user.photoURL || ''; image.hidden = !user.photoURL; }
   }
-  function showEmailAuth() {
+  function showAuthSetup() {
     document.getElementById('callingAuth').hidden = false;
     document.getElementById('callingMain').hidden = true;
-    if (awaitingEmailVerification) {
-      showEmailForm(false);
-      document.getElementById('callingPasswordHint').textContent = 'Verify your email from the link we sent, then sign in here.';
-      document.getElementById('callingTitle').textContent = 'Verify your email';
-      document.getElementById('callingSubtitle').textContent = 'Email calling account setup';
-    } else showMethodChoice();
+    showMethodChoice();
   }
   function showCallingMain() {
     document.getElementById('callingAuth').hidden = true;
@@ -315,7 +297,7 @@
     ensureUi();
     if (type) selectedCallType = type;
     document.getElementById('callingBackdrop').hidden = false;
-    if (!auth?.currentUser) showEmailAuth();
+    if (!auth?.currentUser) showAuthSetup();
     else {
       showCallingMain();
       if (type) showTab('people');
@@ -610,14 +592,16 @@
     auth = firebase.auth();
     auth.onAuthStateChanged(async user => {
       renderIdentity();
-      if (user && !user.emailVerified) {
+      const tokenClaims = user ? (await user.getIdTokenResult().catch(() => null))?.claims || {} : {};
+      const usernameAccount = typeof tokenClaims.callingUsername === 'string';
+      if (user && !user.emailVerified && !usernameAccount) {
         await auth.signOut();
-        if (!document.getElementById('callingBackdrop').hidden) showEmailAuth();
-        notify('Verify your calling account email, then sign in again.', true);
+        if (!document.getElementById('callingBackdrop').hidden) showAuthSetup();
+        notify('The Google calling account must have a verified email.', true);
         return;
       }
-      if (user) { awaitingEmailVerification = false; await syncProfile(); showCallingMainIfOpen(); if (!window.__callingProfileRefresh) window.__callingProfileRefresh = setInterval(syncProfile, 60000); }
-      else { profile = null; if (!document.getElementById('callingBackdrop').hidden) showEmailAuth(); closeCall(); }
+      if (user) { await syncProfile(); showCallingMainIfOpen(); if (!window.__callingProfileRefresh) window.__callingProfileRefresh = setInterval(syncProfile, 60000); }
+      else { profile = null; if (!document.getElementById('callingBackdrop').hidden) showAuthSetup(); closeCall(); }
     });
     setInterval(pollIncoming, 1600);
     if (new URLSearchParams(location.search).has('incomingCall')) {

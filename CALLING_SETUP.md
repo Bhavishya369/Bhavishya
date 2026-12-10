@@ -4,7 +4,7 @@ Calling uses the existing Firebase project (`secret-notes-6c2ca`), the existing 
 
 ## Firebase
 
-1. In Firebase Console for `secret-notes-6c2ca`, open **Authentication → Sign-in method** and enable **Google** and **Email/Password**.
+1. In Firebase Console for `secret-notes-6c2ca`, open **Authentication → Sign-in method** and enable **Google**. The no-email User ID/password path uses Render to verify a scrypt password hash and issue a Firebase custom token; Firebase Email/Password sign-in is not used.
 2. Add the production GitHub Pages domain and any custom domain to **Authentication → Settings → Authorized domains**. Add localhost only for local development.
 3. Deploy the checked-in Realtime Database rules before publishing the calling UI:
 
@@ -34,6 +34,6 @@ Calls can still connect with STUN when TURN is unavailable, but restrictive NATs
 4. Publish `login.html`, `login.js` dependencies, `calling.js`, and `calling.css` together. Keep the existing OneSignal workers at their current paths; no second OneSignal app or worker is used.
 5. Confirm the site is served over HTTPS. Microphone and camera access require a secure context. Each recipient must sign into Calling, grant browser notification permission, and have an active OneSignal web subscription for push delivery.
 
-Email/password calling accounts require email verification and a password of at least 12 characters. Google sign-in uses the account's Firebase Auth UID. Calling preferences are stored per browser/device in local storage and synced to that device's calling subscription record.
+Google sign-in uses the account's Firebase Auth UID. The no-email path uses a unique User ID and a password of at least 12 characters; the Render backend stores only a salted scrypt hash in the rules-protected calling database. There is no email-based password reset for these accounts, so users must keep their password safe. Calling preferences are stored per browser/device in local storage and synced to that device's calling subscription record.
 
 Incoming OneSignal notifications open the site to the incoming-call screen. Delivery after a browser is closed depends on browser and operating system push support, the user's notification permission, and the device's push subscription. The page cannot ring or vibrate while fully closed, and closed-browser delivery cannot be guaranteed on every platform.
