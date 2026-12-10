@@ -102,7 +102,7 @@ class MainActivity : Activity() {
         root.addView(pairButton, fullWidthParams())
 
         status = TextView(this).apply {
-            text = "A linked device receives calls for your Calling account. Pairing codes expire after 5 minutes."
+            text = "A linked device receives calls for your Calling account. Pairing codes work for 15 minutes and can link multiple devices."
             textSize = 14f
             setTextColor(android.graphics.Color.LTGRAY)
             setPadding(0, dp(14), 0, 0)

@@ -248,7 +248,7 @@
         codeElement.hidden = false;
         try { await navigator.clipboard?.writeText(code); }
         catch (error) { console.warn('Could not copy native pairing code:', error.message); }
-        notify('Pairing code created and copied if clipboard access is available. It expires in 5 minutes.');
+        notify('Pairing code copied if clipboard access is available. The same code works for 15 minutes and can link multiple plugin devices.');
       } catch (error) { notify(`Unable to create pairing code: ${error.message}`, true); }
       finally { button.disabled = false; }
     };

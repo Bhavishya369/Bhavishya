@@ -3,6 +3,7 @@ const express = require('express');
 const admin = require('firebase-admin');
 const crypto = require('crypto');
 const { registerPrivateChannelRoutes } = require('./private-channels');
+const { issueNativeLinkCode, resolveNativeLinkCode } = require('./native-link-codes');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -660,11 +661,8 @@ app.post('/calling/native-link/code', async (req, res) => {
     const user = await callingUser(req);
     const profile = (await db.ref(`calling/users/${user.uid}`).once('value')).val();
     if (!profile?.uid) throw Object.assign(new Error('Finish setting up Calling before linking this device'), { status: 409 });
-    const code = crypto.randomBytes(32).toString('base64url');
-    const expiresAt = Date.now() + 5 * 60 * 1000;
-    const codeHash = crypto.createHash('sha256').update(code).digest('hex');
-    await db.ref(`calling/nativeLinkCodes/${codeHash}`).set({ uid: user.uid, expiresAt });
-    res.json({ code, expiresAt });
+    const pairing = await issueNativeLinkCode(db, user.uid);
+    res.json(pairing);
   } catch (error) { callError(res, error); }
 });
 
@@ -677,14 +675,8 @@ app.post('/calling/native-link/claim', async (req, res) => {
     if (typeof deviceId !== 'string' || !/^[a-zA-Z0-9_-]{12,80}$/.test(deviceId)) throw Object.assign(new Error('Invalid calling device'), { status: 400 });
     if (typeof playerId !== 'string' || !/^[0-9a-f-]{20,80}$/i.test(playerId)) throw Object.assign(new Error('Enable notifications before pairing this device'), { status: 400 });
 
-    const codeHash = crypto.createHash('sha256').update(code).digest('hex');
-    let uid = '';
-    const transaction = await db.ref(`calling/nativeLinkCodes/${codeHash}`).transaction(current => {
-      if (!current?.uid || Number(current.expiresAt) <= Date.now()) return;
-      uid = current.uid;
-      return null;
-    });
-    if (!transaction.committed || !uid) throw Object.assign(new Error('Invalid or expired pairing code'), { status: 400 });
+    const uid = await resolveNativeLinkCode(db, code);
+    if (!uid) throw Object.assign(new Error('Invalid or expired pairing code'), { status: 400 });
 
     const userRef = db.ref(`calling/users/${uid}`);
     const user = (await userRef.once('value')).val();
