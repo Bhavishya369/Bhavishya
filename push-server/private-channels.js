@@ -522,13 +522,17 @@ function registerPrivateChannelRoutes(app, config) {
     if (after && !Number.isFinite(Date.parse(after))) {
       return res.status(400).json({ error: 'Invalid message cursor.' });
     }
+    const requestedLimit = req.query.limit === undefined ? MESSAGE_LIMIT : Number(req.query.limit);
+    if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > MESSAGE_LIMIT) {
+      return res.status(400).json({ error: 'Invalid message limit.' });
+    }
 
     try {
       const hasCursor = Boolean(after);
       const afterTimestamp = hasCursor ? Date.parse(after) : 0;
       const snapshot = await getPrivateMessagesRef(channelId)
         .orderByChild('createdAt')
-        .limitToLast(MESSAGE_LIMIT)
+        .limitToLast(requestedLimit)
         .once('value');
       const messages = [];
       snapshot.forEach(child => {

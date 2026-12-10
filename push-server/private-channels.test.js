@@ -13,7 +13,9 @@ function createHarness() {
   const emailCodes = [];
   const app = {
     post(path, handler) { routes.set(`POST ${path}`, handler); },
-    get(path, handler) { routes.set(`GET ${path}`, handler); }
+    get(path, handler) { routes.set(`GET ${path}`, handler); },
+    put(path, handler) { routes.set(`PUT ${path}`, handler); },
+    delete(path, handler) { routes.set(`DELETE ${path}`, handler); }
   };
 
   function matches(row, params) {
@@ -178,6 +180,18 @@ function createHarness() {
       const reference = {
         orderByChild() { return this; },
         limitToLast(value) { limit = value; return this; },
+        child(messageId) {
+          return {
+            async transaction(update) {
+              firebaseRooms[roomKey] = firebaseRooms[roomKey] || {};
+              const current = firebaseRooms[roomKey][messageId] || null;
+              const next = update(current);
+              if (next === undefined) return { committed: false };
+              firebaseRooms[roomKey][messageId] = next;
+              return { committed: true };
+            }
+          };
+        },
         async once() {
           const entries = Object.entries(firebaseRooms[roomKey] || {})
             .sort(([, first], [, second]) => first.createdAt - second.createdAt)
@@ -367,6 +381,50 @@ test('private messages require a room token and persist ciphertext without plain
   assert.equal(loaded.statusCode, 200);
   assert.equal(loaded.body.messages.length, 1);
   assert.equal(loaded.body.messages[0].ciphertext, message.ciphertext);
+
+});
+
+test('private message reads honor the requested initial load limit', async () => {
+  const harness = createHarness();
+  const setup = setupFixture('p-321');
+  harness.data.private_channels.push({
+    channel_id: setup.channelId,
+    email: setup.email,
+    password_salt: setup.passwordSalt,
+    password_verifier: setup.passwordVerifier,
+    password_wrapped_key: setup.passwordWrappedKey
+  });
+  const access = await harness.invoke('POST', '/private-channels/access', {
+    body: { channelId: setup.channelId, passwordVerifier: setup.passwordVerifier }
+  });
+  assert.equal(access.statusCode, 200);
+
+  const message = {
+    channelId: setup.channelId,
+    iv: Buffer.alloc(12, 4).toString('base64url'),
+    ciphertext: Buffer.from('encrypted-only').toString('base64url')
+  };
+  for (let index = 1; index <= 51; index += 1) {
+    const sentMessage = await harness.invoke('POST', '/private-channels/messages', {
+      body: { ...message, messageId: `limit_test_${index}` },
+      authorization: `Bearer ${access.body.token}`
+    });
+    assert.equal(sentMessage.statusCode, 201);
+  }
+
+  const limited = await harness.invoke('GET', '/private-channels/messages', {
+    query: { channelId: setup.channelId, after: '', limit: '50' },
+    authorization: `Bearer ${access.body.token}`
+  });
+  assert.equal(limited.statusCode, 200);
+  assert.equal(limited.body.messages.length, 50);
+  assert.equal(limited.body.messages.some(item => item.message_id === 'limit_test_1'), false);
+
+  const invalidLimit = await harness.invoke('GET', '/private-channels/messages', {
+    query: { channelId: setup.channelId, after: '', limit: '501' },
+    authorization: `Bearer ${access.body.token}`
+  });
+  assert.equal(invalidLimit.statusCode, 400);
 });
 
 test('email OTP recovery returns encrypted key metadata and consumes reset authorization', async () => {

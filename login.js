@@ -304,6 +304,120 @@ let chatCacheKey = null;
 let chatCacheWriteQueue = Promise.resolve();
 const optionalScriptLoads = new Map();
 const optionalStylesheetLoads = new Map();
+let chatLoaderFinished = false;
+
+window.addEventListener('chatloader:done', () => {
+  chatLoaderFinished = true;
+}, { once: true });
+
+const backgroundLoadProgress = (() => {
+  const tasks = new Set();
+  let hideTimer = 0;
+  let failedTasks = 0;
+
+  function update() {
+    const indicator = document.getElementById('backgroundHistoryProgress');
+    if (!indicator) return;
+
+    const totalWeight = Array.from(tasks).reduce((total, task) => total + task.weight, 0);
+    if (!totalWeight) {
+      indicator.hidden = true;
+      return;
+    }
+
+    const completedWeight = Array.from(tasks).reduce(
+      (total, task) => total + task.weight * task.progress,
+      0
+    );
+    const percent = Math.floor((completedWeight / totalWeight) * 100);
+    const activeTasks = Array.from(tasks).filter(task => task.progress < 1);
+    const isPending = activeTasks.length > 0;
+    const label = document.getElementById('backgroundHistoryProgressLabel');
+    const ring = document.getElementById('backgroundHistoryProgressRing');
+    const circumference = 2 * Math.PI * 16;
+
+    indicator.setAttribute('aria-valuenow', String(percent));
+    if (isPending) {
+      window.clearTimeout(hideTimer);
+      hideTimer = 0;
+      indicator.hidden = false;
+      indicator.classList.remove('is-complete');
+      indicator.setAttribute(
+        'aria-valuetext',
+        `Loading ${activeTasks[0].label}: ${percent}%`
+      );
+      indicator.title = `Loading ${activeTasks[0].label}: ${percent}%`;
+      if (label) label.textContent = `${percent}%`;
+    } else {
+      indicator.classList.add('is-complete');
+      indicator.setAttribute(
+        'aria-valuetext',
+        failedTasks ? 'Background loading finished with errors' : 'Background loading complete'
+      );
+      indicator.title = failedTasks
+        ? 'Background loading finished with errors'
+        : 'Background loading complete';
+      if (label) label.textContent = failedTasks ? '!' : '✓';
+      window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        indicator.hidden = true;
+        hideTimer = 0;
+      }, 850);
+    }
+
+    if (ring) {
+      ring.style.strokeDashoffset = String(circumference * (1 - percent / 100));
+    }
+  }
+
+  function begin(label, weight = 1) {
+    if (!Number.isFinite(weight) || weight <= 0) {
+      throw new TypeError('Background task weight must be a positive finite number');
+    }
+
+    const task = { label, weight, progress: 0, settled: false };
+    tasks.add(task);
+    update();
+
+    function settle(failed) {
+      if (task.settled) return;
+      task.settled = true;
+      task.progress = 1;
+      if (failed) failedTasks += 1;
+      update();
+    }
+
+    return {
+      setProgress(progress) {
+        if (task.settled) return;
+        task.progress = Math.max(0, Math.min(1, progress));
+        update();
+      },
+      complete() {
+        settle(false);
+      },
+      fail() {
+        settle(true);
+      }
+    };
+  }
+
+  function track(label, promise, weight = 1) {
+    const task = begin(label, weight);
+    Promise.resolve(promise).then(task.complete, task.fail);
+    return promise;
+  }
+
+  return { begin, track };
+})();
+
+function afterChatLoader(callback) {
+  if (chatLoaderFinished) {
+    callback();
+    return;
+  }
+  window.addEventListener('chatloader:done', callback, { once: true });
+}
 
 function loadOptionalScript(key, src, isReady) {
   if (typeof isReady === 'function' && isReady()) return Promise.resolve();
@@ -352,6 +466,39 @@ function loadOptionalStylesheet(path) {
   optionalStylesheetLoads.set(href, promise);
   return promise;
 }
+
+function loadDeferredInterfaceStyles() {
+  const stylesPromise = Promise.all([
+    loadOptionalStylesheet('https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css'),
+    loadOptionalStylesheet('https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700&display=swap'),
+    loadOptionalStylesheet('morse-keyboard.css')
+  ]);
+  const loadingPromise = chatLoaderFinished
+    ? backgroundLoadProgress.track('Interface styles', stylesPromise)
+    : stylesPromise;
+  loadingPromise.catch(error => {
+    console.warn('Unable to load deferred interface styles:', error);
+  });
+  return loadingPromise;
+}
+
+function scheduleDeferredInterfaceStyles() {
+  const schedule = () => window.setTimeout(() => {
+    if (document.documentElement.classList.contains('cbl-loading')) {
+      afterChatLoader(loadDeferredInterfaceStyles);
+    } else {
+      loadDeferredInterfaceStyles();
+    }
+  }, 0);
+
+  if (document.readyState === 'complete') {
+    schedule();
+  } else {
+    document.addEventListener('DOMContentLoaded', schedule, { once: true });
+  }
+}
+
+scheduleDeferredInterfaceStyles();
 
 function getSupabaseClient() {
   if (supabaseClient) return Promise.resolve(supabaseClient);
@@ -521,6 +668,7 @@ async function readEncryptedChatCache() {
 }
 
 const CHAT_CACHE_MESSAGE_LIMIT = 200;
+const INITIAL_CHAT_MESSAGE_LIMIT = 50;
 
 function getLatestChatCacheMessages(messages) {
   const entries = Object.entries(messages || {})
@@ -847,8 +995,10 @@ async function initOneSignalSdk() {
 }
 
 window.addEventListener('chatloader:done', () => {
+  const task = backgroundLoadProgress.begin('Push notifications');
   const initialize = () => {
-    initOneSignalSdk().catch(error => {
+    initOneSignalSdk().then(() => task.complete(), error => {
+      task.fail();
       console.warn('Deferred OneSignal initialization failed:', error);
     });
   };
@@ -1850,7 +2000,7 @@ function startActivityRegistration() {
   activitySessionFinalized = false;
   const entryTimeClient = Date.now();
 
-  activitySessionRef.set({
+  const registrationPromise = activitySessionRef.set({
     username,
     userId,
     page: window.location.href,
@@ -1861,7 +2011,10 @@ function startActivityRegistration() {
     status: 'active',
     userAgent: navigator.userAgent.substring(0, 500),
     viewport: { width: window.innerWidth, height: window.innerHeight }
-  }).catch((error) => console.warn('Unable to start activity registration:', error));
+  }).catch((error) => {
+    console.warn('Unable to start activity registration:', error);
+    throw error;
+  });
 
   activitySessionRef.onDisconnect().update({
     leftTime: firebase.database.ServerValue.TIMESTAMP,
@@ -1897,6 +2050,7 @@ function startActivityRegistration() {
   activityFlushTimer = setInterval(flushActivityQueue, 2000);
   queueActivity('session_started', { page: window.location.href });
   flushActivityQueue();
+  return registrationPromise;
 }
 
 // Diagnostic function to check notification and summon system status
@@ -2583,7 +2737,7 @@ async function appendInitialMessages(snapshot, progressOptions = {}, orderedEntr
       // Collect candidates for marking as seen later in a batch
       initialSeenCandidates.push(key);
     }
-    if (!profileImageCache.has(msg.name) && msg.name) {
+    if (!progressOptions.deferProfileImages && !profileImageCache.has(msg.name) && msg.name) {
       getUserProfileImage(msg.name).then((imageUrl) => {
         if (!imageUrl) return;
         profileImageCache.set(msg.name, imageUrl);
@@ -2848,7 +3002,7 @@ const startupCompleted = {
 
 function markStartupCheckpoint(name, label) {
   if (!STARTUP_CHECKPOINTS[name]) return;
-  const readyRequirements = ['settings', 'messages', 'recent', 'online', 'sync'];
+  const readyRequirements = ['messages'];
   if (name === 'ready' && !readyRequirements.every(checkpoint => startupCompleted[checkpoint])) {
     return;
   }
@@ -5146,10 +5300,6 @@ async function initializeChatApp() {
   let adminChannelStatusHandler = null;
   let onlineUsersStartupResolved = false;
   let onlineUsersInitialSnapshotReceived = false;
-  let resolveOnlineUsersReady;
-  const onlineUsersReady = new Promise(resolve => {
-    resolveOnlineUsersReady = resolve;
-  });
   const typingUserSpan = document.getElementById('typingUser');
   const onlineUsersList = document.getElementById('onlineUsers');
   let crazyModeUsers = {};
@@ -5277,9 +5427,10 @@ async function initializeChatApp() {
     }
     return hydrated;
   }
-  async function fetchPrivateMessages(fullHistory = false) {
+  async function fetchPrivateMessages(fullHistory = false, initialLoad = false) {
     const after = fullHistory ? '' : privateLatestCreatedAt;
-    const path = `/private-channels/messages?channelId=${encodeURIComponent(userChannel)}&after=${encodeURIComponent(after)}`;
+    const limit = initialLoad ? `&limit=${INITIAL_CHAT_MESSAGE_LIMIT}` : '';
+    const path = `/private-channels/messages?channelId=${encodeURIComponent(userChannel)}&after=${encodeURIComponent(after)}${limit}`;
     const result = await privateApi(path);
     const messages = {};
     const presentIds = new Set();
@@ -5372,24 +5523,27 @@ async function initializeChatApp() {
   
   // Load cross-device settings from Firebase and setup sync listener
   // AFTER DOM is cleared, so new settings apply cleanly
-  const settingsReady = loadSettingsFromFirebase().then(async (settingsLoaded) => {
-    // If no settings found in Firebase, migrate existing localStorage settings
-    if (!settingsLoaded) {
-      migrateSettingsToFirebase();
-    }
-    setupSettingsSyncListener();
-    await getUserProfileImage(username);
-    markStartupCheckpoint('settings', 'Settings sync ready');
-    
-    // Log notification diagnostics after settings are loaded
-    setTimeout(() => {
-      console.log('🚀 Chat app initialized, running diagnostics...');
-      logNotificationDiagnostics();
-    }, 2000);
-  }).catch((error) => {
-    console.error('Unable to finish settings and profile startup:', error);
-    showNotification('Unable to load settings and profile updates.', true);
-    markStartupCheckpoint('settings', 'Settings sync unavailable');
+  afterChatLoader(() => {
+    const startupTask = backgroundLoadProgress.begin('Settings and profile');
+    loadSettingsFromFirebase().then(async (settingsLoaded) => {
+      if (!settingsLoaded) {
+        migrateSettingsToFirebase();
+      }
+      setupSettingsSyncListener();
+      await getUserProfileImage(username);
+      markStartupCheckpoint('settings', 'Settings sync ready');
+      startupTask.complete();
+
+      setTimeout(() => {
+        console.log('🚀 Chat app initialized, running diagnostics...');
+        logNotificationDiagnostics();
+      }, 2000);
+    }).catch((error) => {
+      startupTask.fail();
+      console.error('Unable to finish settings and profile startup:', error);
+      showNotification('Unable to load settings and profile updates.', true);
+      markStartupCheckpoint('settings', 'Settings sync unavailable');
+    });
   });
   const sidebarToggle = document.getElementById('sidebarToggle');
   const chatSidebar = document.getElementById('chatSidebar');
@@ -5557,8 +5711,14 @@ async function initializeChatApp() {
     }
   }
 
-  startPresenceMonitoring();
-  startActivityRegistration();
+  afterChatLoader(() => {
+    const startupTask = backgroundLoadProgress.begin('Presence and activity');
+    Promise.all([startPresenceMonitoring(), startActivityRegistration()])
+      .then(() => startupTask.complete(), error => {
+        startupTask.fail();
+        console.error('Unable to finish presence and activity startup:', error);
+      });
+  });
 
   // Load settings from localStorage
   notificationsEnabled = localStorage.getItem('notifications_enabled') !== 'false';
@@ -6523,8 +6683,14 @@ async function initializeChatApp() {
   // Typing indicator
   const typingRef = db.ref(`typing/${userId}_${userChannel}`);
   if (!isPrivateChannel) {
-    typingRef.onDisconnect().remove();
-    typingRef.remove();
+    afterChatLoader(() => {
+      const task = backgroundLoadProgress.begin('Typing status cleanup');
+      Promise.all([typingRef.onDisconnect().remove(), typingRef.remove()])
+        .then(() => task.complete(), error => {
+          task.fail();
+          console.error('Unable to clear stale typing status:', error);
+        });
+    });
   }
 
   function updateTypingStatus(isUserTyping) {
@@ -6548,42 +6714,54 @@ async function initializeChatApp() {
   });
 
   // Listen for reactions changes in real-time
-  if (!isPrivateChannel) db.ref('reactions').on('value', (snapshot) => {
-    allMessageReactions = snapshot.val() || {};
-    document.querySelectorAll('.message[data-key]').forEach((messageDiv) => {
-      const messageKey = messageDiv.dataset.key;
-      const reactions = isPrivateChannel
-        ? privateMessageCache.get(messageKey)?.reactions || {}
-        : allMessageReactions[messageKey] || {};
-      renderMessageReactions(messageKey, reactions);
+  if (!isPrivateChannel) afterChatLoader(() => {
+    const startupTask = backgroundLoadProgress.begin('Initial reactions sync');
+    db.ref('reactions').on('value', (snapshot) => {
+      allMessageReactions = snapshot.val() || {};
+      document.querySelectorAll('.message[data-key]').forEach((messageDiv) => {
+        const messageKey = messageDiv.dataset.key;
+        const reactions = allMessageReactions[messageKey] || {};
+        renderMessageReactions(messageKey, reactions);
+      });
+      startupTask.complete();
+    }, (error) => {
+      startupTask.fail();
+      console.error('Unable to load message reactions:', error);
     });
   });
 
   // Listen for other users typing in the same channel
-  db.ref('typing').on('value', (snapshot) => {
-    const typingData = snapshot.val() || {};
-    const typingUsers = [];
-    const typingActivityWindow = 3000;
-    const currentTime = Date.now();
-    
-    Object.keys(typingData).forEach(key => {
-      const typingEntry = typingData[key];
-      if (key.includes(`_${userChannel}`) &&
-          typingEntry &&
-          typeof typingEntry === 'object' &&
-          typingEntry.username &&
-          currentTime - Number(typingEntry.timestamp) <= typingActivityWindow &&
-          typingEntry.username !== username) {
-        typingUsers.push(typingEntry.username);
+  afterChatLoader(() => {
+    const startupTask = backgroundLoadProgress.begin('Initial typing sync');
+    db.ref('typing').on('value', (snapshot) => {
+      const typingData = snapshot.val() || {};
+      const typingUsers = [];
+      const typingActivityWindow = 3000;
+      const currentTime = Date.now();
+
+      Object.keys(typingData).forEach(key => {
+        const typingEntry = typingData[key];
+        if (key.includes(`_${userChannel}`) &&
+            typingEntry &&
+            typeof typingEntry === 'object' &&
+            typingEntry.username &&
+            currentTime - Number(typingEntry.timestamp) <= typingActivityWindow &&
+            typingEntry.username !== username) {
+          typingUsers.push(typingEntry.username);
+        }
+      });
+
+      if (typingUsers.length > 0) {
+        typingUserSpan.textContent = `${typingUsers[0]}${typingUsers.length > 1 ? ` and ${typingUsers.length - 1} others` : ''}`;
+        typingIndicator.style.display = 'flex';
+      } else {
+        typingIndicator.style.display = 'none';
       }
+      startupTask.complete();
+    }, (error) => {
+      startupTask.fail();
+      console.error('Unable to load typing status:', error);
     });
-    
-    if (typingUsers.length > 0) {
-      typingUserSpan.textContent = `${typingUsers[0]}${typingUsers.length > 1 ? ` and ${typingUsers.length - 1} others` : ''}`;
-      typingIndicator.style.display = 'flex';
-    } else {
-      typingIndicator.style.display = 'none';
-    }
   });
 
   // User presence (online/offline) with channel support
@@ -6662,7 +6840,11 @@ async function initializeChatApp() {
   }
 
   function startPresenceMonitoring() {
-    if (presenceConnectionRef) return;
+    if (presenceConnectionRef) return Promise.resolve();
+    let resolveInitialConnection;
+    const initialConnectionPromise = new Promise(resolve => {
+      resolveInitialConnection = resolve;
+    });
     serverTimeOffsetRef = db.ref('.info/serverTimeOffset');
     serverTimeOffsetHandler = (snapshot) => {
       const offset = snapshot.val();
@@ -6677,20 +6859,23 @@ async function initializeChatApp() {
     presenceConnectionHandler = (snapshot) => {
       presenceConnected = snapshot.val() === true;
       if (presenceConnected) {
-        updateUserPresence(true);
+        updateUserPresence(true).then(resolveInitialConnection);
       } else if (presenceHeartbeatTimer) {
         clearInterval(presenceHeartbeatTimer);
         presenceHeartbeatTimer = null;
       }
+      if (!presenceConnected) resolveInitialConnection();
     };
     presenceConnectionRef.on('value', presenceConnectionHandler, (error) => {
       console.error('Unable to monitor Firebase connection state:', error);
+      resolveInitialConnection();
     });
     presenceResumeHandler = () => {
       if (presenceConnected && !document.hidden) updateUserPresence(true);
     };
     window.addEventListener('focus', presenceResumeHandler);
     document.addEventListener('visibilitychange', presenceResumeHandler);
+    return initialConnectionPromise;
   }
 
   function stopPresenceMonitoring() {
@@ -6831,9 +7016,13 @@ async function initializeChatApp() {
 
   // Listen for online users in the same channel
   onlineUsersStatusRef = db.ref('status');
+  const onlineUsersStartupTask = backgroundLoadProgress.begin('Online users', 2);
   onlineUsersStatusHandler = (snapshot) => {
     const isInitialOnlineSnapshot = !onlineUsersInitialSnapshotReceived;
-    if (isInitialOnlineSnapshot) onlineUsersInitialSnapshotReceived = true;
+    if (isInitialOnlineSnapshot) {
+      onlineUsersInitialSnapshotReceived = true;
+      onlineUsersStartupTask.setProgress(0.5);
+    }
     const initialProfileLoads = [];
     const users = snapshot.val() || {};
     const inactiveStatusRemovals = {};
@@ -7017,26 +7206,30 @@ async function initializeChatApp() {
       markStartupCheckpoint('online', 'Online users loaded');
       if (!onlineUsersStartupResolved) {
         onlineUsersStartupResolved = true;
-        resolveOnlineUsersReady(true);
       }
-      Promise.all([populateRecentChats, ...initialProfileLoads]).catch((error) => {
-        console.error('Unable to finish loading online-user details:', error);
-        showNotification('Unable to finish loading online-user details.', true);
-      });
+      Promise.all([populateRecentChats, ...initialProfileLoads])
+        .then(() => onlineUsersStartupTask.complete())
+        .catch((error) => {
+          onlineUsersStartupTask.fail();
+          console.error('Unable to finish loading online-user details:', error);
+          showNotification('Unable to finish loading online-user details.', true);
+        });
     } else if (isAdmin) {
       populateRecentChats.catch(error => {
         console.error('Unable to populate recent chats from online users:', error);
       });
     }
   };
-  onlineUsersStatusRef.on('value', onlineUsersStatusHandler, (error) => {
-    console.error('Unable to load online users:', error);
-    showNotification('Unable to load online users.', true);
-    if (!onlineUsersStartupResolved) {
-      onlineUsersStartupResolved = true;
-      markStartupCheckpoint('online', 'Online users unavailable');
-      resolveOnlineUsersReady(false);
-    }
+  afterChatLoader(() => {
+    onlineUsersStatusRef.on('value', onlineUsersStatusHandler, (error) => {
+      onlineUsersStartupTask.fail();
+      console.error('Unable to load online users:', error);
+      showNotification('Unable to load online users.', true);
+      if (!onlineUsersStartupResolved) {
+        onlineUsersStartupResolved = true;
+        markStartupCheckpoint('online', 'Online users unavailable');
+      }
+    });
   });
 
   function shouldIncludeRecentChatUser(userData) {
@@ -7459,6 +7652,7 @@ async function populateRecentChatsList() {
 // Load channels list for admin only
   function loadChannelsList() {
     if (!isAdmin) return;
+    const startupTask = backgroundLoadProgress.begin('Admin channels', 2);
     
     // Show channels section for admin
     channelsSection.style.display = 'block';
@@ -7466,6 +7660,7 @@ async function populateRecentChatsList() {
     document.querySelector('.channel-list').style.display = 'block';
 
     let latestStatusUsers = {};
+    let initialChannelStatusReceived = false;
     function getActiveUserCountsByChannel(statusUsers) {
       const usersByChannel = new Map();
       Object.entries(statusUsers).forEach(([statusId, user]) => {
@@ -7495,6 +7690,10 @@ async function populateRecentChatsList() {
     adminChannelStatusHandler = (snapshot) => {
       latestStatusUsers = snapshot.val() || {};
       updateLiveChannelCounts(latestStatusUsers);
+      if (!initialChannelStatusReceived) {
+        initialChannelStatusReceived = true;
+        startupTask.setProgress(0.25);
+      }
     };
     adminChannelStatusRef.on('value', adminChannelStatusHandler, (error) => {
       console.error('Unable to update admin channel presence counts:', error);
@@ -7503,6 +7702,7 @@ async function populateRecentChatsList() {
     
     // Get all users to see what channels exist
     db.ref('status').once('value', (snapshot) => {
+      startupTask.setProgress(0.5);
       const users = snapshot.val() || {};
       const channels = {};
       
@@ -7594,7 +7794,16 @@ async function populateRecentChatsList() {
         });
         channelsList.appendChild(adminLi);
         updateLiveChannelCounts(latestStatusUsers);
+        startupTask.complete();
+      }, (error) => {
+        startupTask.fail();
+        console.error('Unable to load channels from recent messages:', error);
+        showNotification('Unable to load available channels.', true);
       });
+    }, (error) => {
+      startupTask.fail();
+      console.error('Unable to load channel presence:', error);
+      showNotification('Unable to load available channels.', true);
     });
   }
 
@@ -7806,7 +8015,7 @@ async function populateRecentChatsList() {
     return `${transcript.length}:${(firstHash >>> 0).toString(16)}:${(secondHash >>> 0).toString(16)}`;
   }
 
-  const bugGhostQuestionCacheReady = loadBugGhostQuestionCache();
+  let bugGhostQuestionCacheReady;
 
   function preloadBugGhostMessages() {
     return fetch('./bug-mode-messages.txt')
@@ -7826,7 +8035,15 @@ async function populateRecentChatsList() {
       });
   }
 
-  const bugGhostMessagesReady = preloadBugGhostMessages();
+  let bugGhostMessagesReady;
+  afterChatLoader(() => {
+    bugGhostQuestionCacheReady = loadBugGhostQuestionCache();
+    bugGhostMessagesReady = preloadBugGhostMessages();
+    backgroundLoadProgress.track(
+      'Bug mode data',
+      Promise.all([bugGhostQuestionCacheReady, bugGhostMessagesReady])
+    ).catch(error => console.error('Unable to prepare Bug Mode data:', error));
+  });
 
   function prepareBugRadio() {
     if (bugRadioBuffer || bugRadioBufferPromise) return;
@@ -9604,32 +9821,35 @@ async function populateRecentChatsList() {
 
   const ownCrazyModeRef = db.ref(`crazyMode/users/${getCrazyModeUserKey(username)}`);
   let ownCrazyModeListenerInitialized = false;
-  ownCrazyModeRef.on('value', (snapshot) => {
-    const mode = snapshot.val();
-    const enabled = mode?.active === true;
+  afterChatLoader(() => {
+    const startupTask = backgroundLoadProgress.begin('Initial Bug Mode sync');
+    ownCrazyModeRef.on('value', (snapshot) => {
+      const mode = snapshot.val();
+      const enabled = mode?.active === true;
 
-    // Bug Mode is a transient state. Do not restore it after a page refresh;
-    // consume the stale remote state and remove it so it starts normal.
-    if (!ownCrazyModeListenerInitialized) {
-      ownCrazyModeListenerInitialized = true;
-      remoteCrazyModeState = false;
-      if (enabled) {
-        setBugMode(false, false);
-        ownCrazyModeRef.remove().catch((error) => {
-          console.error('Unable to clear transient Bug Mode after refresh:', error);
-        });
+      if (!ownCrazyModeListenerInitialized) {
+        ownCrazyModeListenerInitialized = true;
+        remoteCrazyModeState = false;
+        startupTask.complete();
+        if (enabled) {
+          setBugMode(false, false);
+          ownCrazyModeRef.remove().catch((error) => {
+            console.error('Unable to clear transient Bug Mode after refresh:', error);
+          });
+        }
+        return;
       }
-      return;
-    }
 
-    const wasEnabled = remoteCrazyModeState;
-    remoteCrazyModeState = enabled;
+      const wasEnabled = remoteCrazyModeState;
+      remoteCrazyModeState = enabled;
 
-    if (enabled || wasEnabled === true) {
-      setBugMode(enabled, false);
-    }
-  }, (error) => {
-    console.error('Unable to listen for Crazy Mode state:', error);
+      if (enabled || wasEnabled === true) {
+        setBugMode(enabled, false);
+      }
+    }, (error) => {
+      startupTask.fail();
+      console.error('Unable to listen for Crazy Mode state:', error);
+    });
   });
 
   // Send message
@@ -9794,7 +10014,30 @@ async function populateRecentChatsList() {
 
   async function loadInitialChatMessages() {
     if (isPrivateChannel) {
-      const messages = await fetchPrivateMessages();
+      const messages = await fetchPrivateMessages(false, true);
+      await Promise.all(Object.keys(messages).map(async key => {
+        messages[key] = await hydratePrivateMessage(messages[key]);
+      }));
+      return messages;
+    }
+    if (userChannel === 'general') {
+      const snapshots = await Promise.all([
+        db.ref('chat').orderByChild('channel').equalTo('general').limitToLast(INITIAL_CHAT_MESSAGE_LIMIT).once('value'),
+        db.ref('chat').orderByChild('channel').equalTo(null).limitToLast(INITIAL_CHAT_MESSAGE_LIMIT).once('value')
+      ]);
+      const messages = {};
+      snapshots.forEach(snapshot => Object.assign(messages, snapshot.val() || {}));
+      const entries = await sortChatEntries(Object.entries(messages));
+      return Object.fromEntries(entries.slice(-INITIAL_CHAT_MESSAGE_LIMIT));
+    }
+
+    const snapshot = await query.limitToLast(INITIAL_CHAT_MESSAGE_LIMIT).once('value');
+    return snapshot.val() || {};
+  }
+
+  async function loadAllChatMessages() {
+    if (isPrivateChannel) {
+      const messages = await fetchPrivateMessages(true);
       await Promise.all(Object.keys(messages).map(async key => {
         messages[key] = await hydratePrivateMessage(messages[key]);
       }));
@@ -9887,7 +10130,7 @@ async function populateRecentChatsList() {
   let latestScrollOnLoaderDoneScheduled = false;
   let lastLoadedTimestamp = 0;
   let lastLoadedKey = null;
-  const INITIAL_CHAT_RENDER_LIMIT = CHAT_CACHE_MESSAGE_LIMIT;
+  const INITIAL_CHAT_RENDER_LIMIT = INITIAL_CHAT_MESSAGE_LIMIT;
   let renderedFromCache = false;
   let cachedMessageValues;
   let visibleMessageEntries = [];
@@ -9895,41 +10138,23 @@ async function populateRecentChatsList() {
   let deferredHistoryMessages = {};
   let backgroundHistoryNodes = [];
   let backgroundHistoryRendered = false;
+  let backgroundHistoryLoadStarted = false;
   let backgroundHistoryRenderPending = false;
   let backgroundHistoryGeneration = 0;
   let historyAnchor = null;
   let loaderAnimationDone = false;
-  const historyProgressIndicator = document.getElementById('backgroundHistoryProgress');
-  const historyProgressRing = document.getElementById('backgroundHistoryProgressRing');
-  const historyProgressLabel = document.getElementById('backgroundHistoryProgressLabel');
-  const historyProgressCircumference = 2 * Math.PI * 16;
-  let historyProgressHideTimer = 0;
+  let backgroundHistoryRenderTask = null;
 
   function setBackgroundHistoryProgress(processed, total) {
-    if (!historyProgressIndicator || !total) return;
-    const percent = processed >= total ? 100 : Math.floor((processed / total) * 100);
-    historyProgressIndicator.setAttribute('aria-valuenow', String(percent));
-    historyProgressIndicator.setAttribute('aria-valuetext', `Loading older messages: ${percent}%`);
-    historyProgressIndicator.title = 'Loading older messages';
-    if (historyProgressLabel) historyProgressLabel.textContent = `${percent}%`;
-    if (historyProgressRing) {
-      historyProgressRing.style.strokeDashoffset = String(
-        historyProgressCircumference * (1 - percent / 100)
-      );
+    if (!total) return;
+    if (!backgroundHistoryRenderTask) {
+      backgroundHistoryRenderTask = backgroundLoadProgress.begin('Older messages', total);
     }
-  }
-
-  function hideBackgroundHistoryProgress() {
-    if (historyProgressHideTimer) {
-      clearTimeout(historyProgressHideTimer);
-      historyProgressHideTimer = 0;
-    }
-    if (historyProgressIndicator) historyProgressIndicator.hidden = true;
+    backgroundHistoryRenderTask.setProgress(processed / total);
   }
 
   updateAppLoaderProgress(20, 'Loading profile and online-user updates');
   const encryptedChatCachePromise = readEncryptedChatCache();
-  await Promise.all([settingsReady, onlineUsersReady]);
   cachedMessageValues = await encryptedChatCachePromise;
 
   function cacheChatMessage(key, message) {
@@ -9975,7 +10200,10 @@ async function populateRecentChatsList() {
   function clearBackgroundHistory() {
     const hadRenderedHistory = backgroundHistoryRendered;
     backgroundHistoryGeneration += 1;
-    hideBackgroundHistoryProgress();
+    if (backgroundHistoryRenderTask) {
+      backgroundHistoryRenderTask.complete();
+      backgroundHistoryRenderTask = null;
+    }
     removeRenderedHistoryNodes(backgroundHistoryNodes);
     backgroundHistoryNodes = [];
     backgroundHistoryRendered = false;
@@ -9988,6 +10216,10 @@ async function populateRecentChatsList() {
   async function renderDeferredHistory(generation) {
     if (generation !== backgroundHistoryGeneration) {
       backgroundHistoryRenderPending = false;
+      if (backgroundHistoryRenderTask) {
+        backgroundHistoryRenderTask.complete();
+        backgroundHistoryRenderTask = null;
+      }
       scheduleDeferredHistoryRender();
       return;
     }
@@ -9996,14 +10228,6 @@ async function populateRecentChatsList() {
       return;
     }
 
-    if (historyProgressHideTimer) {
-      clearTimeout(historyProgressHideTimer);
-      historyProgressHideTimer = 0;
-    }
-    if (historyProgressIndicator) {
-      historyProgressIndicator.classList.remove('is-complete');
-      historyProgressIndicator.hidden = false;
-    }
     setBackgroundHistoryProgress(0, deferredHistoryEntries.length);
 
     const renderedNodes = [];
@@ -10018,7 +10242,10 @@ async function populateRecentChatsList() {
       }, deferredHistoryEntries);
       if (generation !== backgroundHistoryGeneration) {
         removeRenderedHistoryNodes(renderedNodes);
-        hideBackgroundHistoryProgress();
+        if (backgroundHistoryRenderTask) {
+          backgroundHistoryRenderTask.complete();
+          backgroundHistoryRenderTask = null;
+        }
         return;
       }
       backgroundHistoryNodes = renderedNodes;
@@ -10026,21 +10253,16 @@ async function populateRecentChatsList() {
       refreshDateSeparators();
       refreshMessageGroups();
       setBackgroundHistoryProgress(deferredHistoryEntries.length, deferredHistoryEntries.length);
-      if (historyProgressIndicator) {
-        historyProgressIndicator.classList.add('is-complete');
-        historyProgressIndicator.setAttribute('aria-valuetext', 'Older messages loaded');
-        historyProgressIndicator.title = 'Older messages loaded';
-        if (historyProgressLabel) historyProgressLabel.textContent = '✓';
-        historyProgressHideTimer = setTimeout(() => {
-          historyProgressHideTimer = 0;
-          if (generation === backgroundHistoryGeneration && backgroundHistoryRendered) {
-            historyProgressIndicator.hidden = true;
-          }
-        }, 850);
+      if (backgroundHistoryRenderTask) {
+        backgroundHistoryRenderTask.complete();
+        backgroundHistoryRenderTask = null;
       }
     } catch (error) {
       removeRenderedHistoryNodes(renderedNodes);
-      hideBackgroundHistoryProgress();
+      if (backgroundHistoryRenderTask) {
+        backgroundHistoryRenderTask.fail();
+        backgroundHistoryRenderTask = null;
+      }
       console.error('Unable to render older chat history in the background:', error);
     } finally {
       backgroundHistoryRenderPending = false;
@@ -10070,9 +10292,32 @@ async function populateRecentChatsList() {
     }
   }
 
+  function scheduleBackgroundHistoryLoad() {
+    if (!loaderAnimationDone || !initialLoadComplete || backgroundHistoryLoadStarted) return;
+    backgroundHistoryLoadStarted = true;
+    const historyFetchTask = backgroundLoadProgress.begin('Older messages');
+    loadAllChatMessages().then(async messages => {
+      const entries = await sortChatEntries(Object.entries(messages)
+        .filter(([, message]) => isMessageInCurrentChannel(message)));
+      historyFetchTask.complete();
+      clearBackgroundHistory();
+      deferredHistoryMessages = messages;
+      deferredHistoryEntries = entries.filter(([key]) => !currentMessages[key]);
+      if (!isPrivateChannel) {
+        cachedMessageValues = getLatestChatCacheMessages(messages);
+        saveEncryptedChatCache(cachedMessageValues);
+      }
+      scheduleDeferredHistoryRender();
+    }).catch(error => {
+      historyFetchTask.fail();
+      console.error('Unable to load older chat history in the background:', error);
+      scheduleDeferredHistoryRender();
+    });
+  }
+
   window.addEventListener('chatloader:done', () => {
     loaderAnimationDone = true;
-    scheduleDeferredHistoryRender();
+    scheduleBackgroundHistoryLoad();
   }, { once: true });
 
   if (!isPrivateChannel && cachedMessageValues) {
@@ -10087,16 +10332,29 @@ async function populateRecentChatsList() {
     cachedMessageValues = Object.fromEntries(visibleMessageEntries);
     void saveEncryptedChatCache(cachedMessageValues);
     if (visibleMessageEntries.length) {
-      void prefetchProfileImagesForMessages(visibleMessageEntries);
+      afterChatLoader(() => {
+        backgroundLoadProgress.track(
+          'Message profile images',
+          prefetchProfileImagesForMessages(visibleMessageEntries)
+        )
+          .catch(error => console.error('Unable to load message profile images in the background:', error));
+      });
       await appendInitialMessages(storedCacheMessages, {
         startPercent: 25,
         endPercent: 60,
-        label: 'Loading latest cached messages'
+        label: 'Loading latest cached messages',
+        deferProfileImages: true
       }, visibleMessageEntries);
       renderedFromCache = true;
-      await seedRecentChatsFromMessages(Object.fromEntries(visibleMessageEntries));
+      afterChatLoader(() => {
+        backgroundLoadProgress.track(
+          'Recent chats',
+          seedRecentChatsFromMessages(Object.fromEntries(visibleMessageEntries))
+        )
+          .then(() => markStartupCheckpoint('recent', 'Recent chats loaded'))
+          .catch(error => console.error('Unable to load recent chats in the background:', error));
+      });
       markStartupCheckpoint('messages', 'Latest cached messages loaded');
-      markStartupCheckpoint('recent', 'Recent chats loaded');
       ensureHistoryAnchor();
       scrollMessagesToBottom();
       const cachedChatApp = document.getElementById('chat-app');
@@ -10203,7 +10461,13 @@ async function populateRecentChatsList() {
     }
     const firebaseVisibleEntries = initialPage.entries.slice(-INITIAL_CHAT_RENDER_LIMIT);
     const firebaseHistoryEntries = initialPage.entries.slice(0, -INITIAL_CHAT_RENDER_LIMIT);
-    void prefetchProfileImagesForMessages(firebaseVisibleEntries);
+    afterChatLoader(() => {
+      backgroundLoadProgress.track(
+        'Message profile images',
+        prefetchProfileImagesForMessages(firebaseVisibleEntries)
+      )
+        .catch(error => console.error('Unable to load message profile images in the background:', error));
+    });
     const cacheLatestMatchesFirebase = renderedFromCache &&
       cachedMessagesMatchSnapshot(
         cachedMessageValues,
@@ -10243,7 +10507,8 @@ async function populateRecentChatsList() {
         {
           startPercent: 75,
           endPercent: 90,
-          label: 'Applying Firebase updates'
+          label: 'Applying Firebase updates',
+          deferProfileImages: true
         },
         firebaseVisibleEntries
       );
@@ -10256,7 +10521,8 @@ async function populateRecentChatsList() {
           startPercent: 30,
           endPercent: 75,
           label: isPrivateChannel ? 'Decrypting private messages' : 'Loading latest messages from Firebase',
-          markSeen: !isPrivateChannel
+          markSeen: !isPrivateChannel,
+          deferProfileImages: true
         },
         firebaseVisibleEntries
       );
@@ -10275,18 +10541,23 @@ async function populateRecentChatsList() {
     ) {
       backgroundHistoryGeneration += 1;
     }
-    deferredHistoryEntries = firebaseHistoryEntries;
-    deferredHistoryMessages = initialPage.messages;
     if (!isPrivateChannel) {
       cachedMessageValues = getLatestChatCacheMessages(initialPage.messages);
       saveEncryptedChatCache(cachedMessageValues);
     }
     const chatAppEl = document.getElementById('chat-app');
     if (chatAppEl) chatAppEl.style.display = 'flex';
-    if (!isPrivateChannel) await seedRecentChatsFromMessages(Object.fromEntries(firebaseVisibleEntries));
+    if (!isPrivateChannel) {
+      afterChatLoader(() => {
+        backgroundLoadProgress.track(
+          'Recent chats',
+          seedRecentChatsFromMessages(Object.fromEntries(firebaseVisibleEntries))
+        )
+          .then(() => markStartupCheckpoint('recent', 'Recent chats loaded'))
+          .catch(error => console.error('Unable to load recent chats in the background:', error));
+      });
+    }
     markStartupCheckpoint('messages', 'Latest messages loaded');
-    markStartupCheckpoint('recent', 'Recent chats loaded');
-    scheduleDeferredHistoryRender();
 
     const filteredEntries = initialPage.entries;
     if (filteredEntries.length > 0) {
@@ -10303,12 +10574,18 @@ async function populateRecentChatsList() {
         }
       });
     }
-    if (!isPrivateChannel) requestBugGhostQuestions({ preload: true });
+    if (!isPrivateChannel) {
+      afterChatLoader(() => {
+        backgroundLoadProgress.track(
+          'Background chat content',
+          requestBugGhostQuestions({ preload: true })
+        ).catch(error => console.error('Unable to preload background chat content:', error));
+      });
+    }
     lastDateSeparator = '';
     if (!renderedFromCache) scrollMessagesToBottom();
-    // Load the local emoji dataset after initial UI is ready.
-    setTimeout(() => {
-      loadEmojiData().then(() => {
+    afterChatLoader(() => setTimeout(() => {
+      backgroundLoadProgress.track('Emoji data', loadEmojiData()).then(() => {
         renderEmojiCategories();
         renderEmojiPicker();
       }).catch(error => {
@@ -10316,29 +10593,42 @@ async function populateRecentChatsList() {
         document.getElementById('emojiGrid').innerHTML =
           '<div class="emoji-loading">Unable to load emoji data.</div>';
       });
-    }, 400);
+    }, 400));
 
     if (isPrivateChannel) {
-      updateAppLoaderProgress(92, 'Connecting private channel updates');
-      privatePollTimer = window.setInterval(() => {
-        syncPrivateMessages().catch(error => {
-          console.error('Unable to sync private channel messages:', error);
-          if (error.status === 401) {
-            sessionStorage.removeItem(`${privateSessionPrefix}token`);
-            sessionStorage.removeItem(`${privateSessionPrefix}key`);
-            window.location.replace(`private-channel.html?channel=${encodeURIComponent(userChannel)}`);
-            return;
+      afterChatLoader(() => {
+        updateAppLoaderProgress(92, 'Connecting private channel updates');
+        const initialPrivateSyncTask = backgroundLoadProgress.begin('Private message sync');
+        let initialPrivateSyncStarted = false;
+        privatePollTimer = window.setInterval(() => {
+          const syncPromise = syncPrivateMessages();
+          if (!initialPrivateSyncStarted) {
+            initialPrivateSyncStarted = true;
+            syncPromise.then(
+              () => initialPrivateSyncTask.complete(),
+              () => initialPrivateSyncTask.fail()
+            );
           }
-          showNotification(error.message || 'Unable to refresh private messages.', true);
-        });
-      }, 3000);
-      privateReconcileTimer = window.setInterval(() => {
-        syncPrivateMessages(true).catch(error => {
-          console.error('Unable to reconcile private channel messages:', error);
-        });
-      }, 30000);
-      markStartupCheckpoint('sync', 'Private message updates ready');
-      markStartupCheckpoint('ready', 'Ready');
+          syncPromise.catch(error => {
+            console.error('Unable to sync private channel messages:', error);
+            if (error.status === 401) {
+              sessionStorage.removeItem(`${privateSessionPrefix}token`);
+              sessionStorage.removeItem(`${privateSessionPrefix}key`);
+              window.location.replace(`private-channel.html?channel=${encodeURIComponent(userChannel)}`);
+              return;
+            }
+            showNotification(error.message || 'Unable to refresh private messages.', true);
+          });
+        }, 3000);
+        privateReconcileTimer = window.setInterval(() => {
+          syncPrivateMessages(true).catch(error => {
+            console.error('Unable to reconcile private channel messages:', error);
+          });
+        }, 30000);
+        markStartupCheckpoint('sync', 'Private message updates ready');
+        markStartupCheckpoint('ready', 'Ready');
+        scheduleBackgroundHistoryLoad();
+      });
       return;
     }
 
@@ -10355,8 +10645,15 @@ async function populateRecentChatsList() {
     }
 
     messageListener = realtimeQuery;
-    updateAppLoaderProgress(92, 'Connecting live chat updates');
-    messageListener.on('child_added', async (snapshot, prevChildKey) => {
+    afterChatLoader(() => {
+      updateAppLoaderProgress(92, 'Connecting live chat updates');
+      const initialSyncTask = backgroundLoadProgress.begin('Initial live chat sync');
+      let initialSyncReceived = false;
+      messageListener.on('child_added', async (snapshot, prevChildKey) => {
+      if (!initialSyncReceived) {
+        initialSyncReceived = true;
+        initialSyncTask.complete();
+      }
       const msg = snapshot.val();
       const key = snapshot.key;
 
@@ -10449,9 +10746,18 @@ async function populateRecentChatsList() {
       if (initialLoadComplete) {
         addRecentChatMessage(msg);
       }
+      }, (error) => {
+        initialSyncTask.fail();
+        console.error('Unable to synchronize live chat messages:', error);
+      });
+      if (!lastLoadedKey) {
+        initialSyncReceived = true;
+        initialSyncTask.complete();
+      }
+      markStartupCheckpoint('sync', 'Live chat updates ready');
+      markStartupCheckpoint('ready', 'Ready');
+      scheduleBackgroundHistoryLoad();
     });
-    markStartupCheckpoint('sync', 'Live chat updates ready');
-    markStartupCheckpoint('ready', 'Ready');
   }).catch((error) => {
     console.error('Error fetching initial chat messages:', error);
     const chatAppEl = document.getElementById('chat-app');
@@ -13606,7 +13912,7 @@ async function populateRecentChatsList() {
 
     // Load channels list if admin
     if (isAdmin) {
-      loadChannelsList();
+      afterChatLoader(() => loadChannelsList());
     }
     
     // Hide login back button when in chat
@@ -13623,7 +13929,7 @@ async function populateRecentChatsList() {
       }
     }, 1000);
 
-    markChatVisited();
+    afterChatLoader(() => markChatVisited());
     
   }
 
