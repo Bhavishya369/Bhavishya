@@ -5649,13 +5649,28 @@ async function initializeChatApp() {
     menuDownloadApk = document.createElement('div');
     menuDownloadApk.className = 'menu-item';
     menuDownloadApk.id = 'menuDownloadApk';
-    menuDownloadApk.innerHTML = '<i class="fas fa-download"></i><span>Download APK for call notification with ringtone outside browser</span>';
+    menuDownloadApk.innerHTML = '<i class="fas fa-download"></i><span>Download APK for call notifications outside browser</span>';
     const menuHeader = menuContainer.querySelector('.menu-header');
     if (menuHeader && menuHeader.nextSibling) {
       menuContainer.insertBefore(menuDownloadApk, menuHeader.nextSibling);
     } else {
       menuContainer.prepend(menuDownloadApk);
     }
+  }
+  const desktopDownloadMedia = window.matchMedia('(min-width: 769px)');
+  const updateDownloadMenuLabel = () => {
+    const label = menuDownloadApk?.querySelector('span');
+    if (label) {
+      label.textContent = desktopDownloadMedia.matches
+        ? 'Download Desktop Calling Plugin'
+        : 'Download APK for call notifications outside browser';
+    }
+  };
+  updateDownloadMenuLabel();
+  if (desktopDownloadMedia.addEventListener) {
+    desktopDownloadMedia.addEventListener('change', updateDownloadMenuLabel);
+  } else {
+    desktopDownloadMedia.addListener(updateDownloadMenuLabel);
   }
   const menuSwitchChannel = document.getElementById('menuSwitchChannel');
   const menuUsers = document.getElementById('menuUsers');
@@ -12453,15 +12468,24 @@ async function populateRecentChatsList() {
 
   menuDownloadApk?.addEventListener('click', () => {
     closeOpenMenus();
-    const apkUrl = new URL('Bhavishya-Call-Alerts.apk', window.location.href).href;
+    const isDesktop = desktopDownloadMedia.matches;
+    const fileName = isDesktop
+      ? 'BhavishyaCallingPlugin-win-x64.zip'
+      : 'Bhavishya-Call-Alerts.apk';
+    const filePath = isDesktop
+      ? 'windows-app/BhavishyaCallingPlugin/publish/BhavishyaCallingPlugin-win-x64.zip'
+      : fileName;
+    const downloadUrl = new URL(filePath, window.location.href).href;
     const link = document.createElement('a');
-    link.href = apkUrl;
-    link.download = 'Bhavishya-Call-Alerts.apk';
+    link.href = downloadUrl;
+    link.download = fileName;
     link.rel = 'noopener';
     document.body.appendChild(link);
     link.click();
     link.remove();
-    showNotification('Starting call alerts APK download...');
+    showNotification(isDesktop
+      ? 'Starting desktop calling plugin download...'
+      : 'Starting call alerts APK download...');
   });
 
   menuSwitchChannel.addEventListener('click', () => {

@@ -104,7 +104,7 @@ window.ChatLoader.cacheReady=window.ChatLoader.prepare().catch(error=>{
   </script>
 
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="login.css?v=35">
+  <link rel="stylesheet" href="login.css?v=44">
   <link rel="stylesheet" href="calling.css?v=9">
   
   <style>
@@ -721,8 +721,8 @@ html[data-cbl-theme="dark"] #loader .moon{display:block;position:absolute;left:1
 </style>
   <!-- Custom JavaScript -->
   <script src="site-cache.js?v=7" defer></script>
-  <script src="login.js?v=65" defer></script>
-  <script src="calling.js?v=7" defer></script>
+  <script src="login.js?v=66" defer></script>
+  <script src="calling.js?v=8" defer></script>
 </head>
 
 <body>
@@ -1141,41 +1141,43 @@ function begin(){
   <!-- Messenger Pro Chat App -->
   <div id="chat-app">
     <div id="chat">
-      <div class="chat__header">
-        <div class="header__left">
-          <button class="chat-back-button" id="chatBackBtn" title="Back to Login">
-            <i class="fas fa-arrow-left"></i>
-          </button>
-          <div class="chat__avatar" id="userAvatar">U</div>
-          <div class="chat__title">
-            <h2 id="chatTitle">Messenger</h2>
-            <div class="online-indicator">
-              <div class="online-dot"></div>
-              <span id="onlineCount">1 online</span>
+      <div class="chat-header-shell">
+        <div class="chat__header">
+          <div class="header__left">
+            <button class="chat-back-button" id="chatBackBtn" title="Back to Login">
+              <i class="fas fa-arrow-left"></i>
+            </button>
+            <div class="chat__avatar" id="userAvatar">U</div>
+            <div class="chat__title">
+              <h2 id="chatTitle">Messenger</h2>
+              <div class="online-indicator">
+                <div class="online-dot"></div>
+                <span id="onlineCount">1 online</span>
+              </div>
             </div>
           </div>
-        </div>
-        <div class="call-icon-row" role="group" aria-label="Call options">
-          <div class="call-icon-droplet">
-            <button class="action-btn call-header-btn" id="callVoiceBtn" title="Voice call" aria-label="Start a voice call"><i class="fas fa-phone"></i></button>
-            <button class="action-btn call-header-btn" id="callVideoBtn" title="Video call" aria-label="Start a video call"><i class="fas fa-video"></i></button>
-          </div>
-        </div>
-        <div class="chat__actions">
-          <button class="action-btn" id="searchBtn" title="Search">
-            <i class="fas fa-search"></i>
-          </button>
-          <button class="action-btn" id="menuBtn" title="Menu">
-            <i class="fas fa-ellipsis-v"></i>
-          </button>
-          <label class="theme-switch" title="Toggle theme">
-            <input type="checkbox" id="themeSwitch">
-            <span class="theme-slider"></span>
-            <div class="theme-icons">
-              <i class="fas fa-moon"></i>
-              <i class="fas fa-sun"></i>
+          <div class="call-icon-row" role="group" aria-label="Call options">
+            <div class="call-icon-box">
+              <button class="action-btn call-header-btn" id="callVoiceBtn" title="Voice call" aria-label="Start a voice call"><i class="fas fa-phone"></i></button>
+              <button class="action-btn call-header-btn" id="callVideoBtn" title="Video call" aria-label="Start a video call"><i class="fas fa-video"></i></button>
             </div>
-          </label>
+          </div>
+          <div class="chat__actions">
+            <button class="action-btn" id="searchBtn" title="Search">
+              <i class="fas fa-search"></i>
+            </button>
+            <button class="action-btn" id="menuBtn" title="Menu">
+              <i class="fas fa-ellipsis-v"></i>
+            </button>
+            <label class="theme-switch" title="Toggle theme">
+              <input type="checkbox" id="themeSwitch">
+              <span class="theme-slider"></span>
+              <div class="theme-icons">
+                <i class="fas fa-moon"></i>
+                <i class="fas fa-sun"></i>
+              </div>
+            </label>
+          </div>
         </div>
       </div>
       
@@ -1552,7 +1554,7 @@ function begin(){
       </div>
       <div class="menu-item" id="menuDownloadApk">
         <i class="fas fa-download"></i>
-        <span>Download APK for call notification with ringtone outside browser</span>
+        <span>Download APK for call notifications outside browser</span>
       </div>
       <div class="menu-item" id="menuConfigureNotifications">
         <i class="fas fa-bell"></i>

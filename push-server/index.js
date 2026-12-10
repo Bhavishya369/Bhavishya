@@ -4,6 +4,11 @@ const admin = require('firebase-admin');
 const crypto = require('crypto');
 const { registerPrivateChannelRoutes } = require('./private-channels');
 const { issueNativeLinkCode, resolveNativeLinkCode } = require('./native-link-codes');
+const {
+  hashDesktopDeviceSecret,
+  isDesktopDeviceAuthorized,
+  isValidDesktopDeviceSecret
+} = require('./desktop-device-auth');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -607,6 +612,27 @@ async function releaseCallIndexes(call) {
   ]);
 }
 
+async function incomingCallsForUser(uid) {
+  const index = (await db.ref(`calling/incoming/${uid}`).once('value')).val() || {};
+  const entries = await Promise.all(Object.keys(index).map(async callId => [
+    callId,
+    (await db.ref(`calling/calls/${callId}`).once('value')).val()
+  ]));
+  const calls = [];
+  const now = Date.now();
+  for (const [callId, call] of entries) {
+    if (call?.status === 'ringing' && call.expiresAt > now) calls.push(call);
+    else {
+      if (call?.status === 'ringing' && call.expiresAt <= now) {
+        await db.ref(`calling/calls/${callId}`).update({ status: 'missed', endedAt: now, updatedAt: now });
+        if (call) await releaseCallIndexes({ ...call, callId });
+        await db.ref(`calling/signals/${callId}`).remove();
+      } else await db.ref(`calling/incoming/${uid}/${callId}`).remove();
+    }
+  }
+  return calls;
+}
+
 async function usernameCallingAuth(req, res, mode) {
   try {
     if (!adminApp || !db) throw Object.assign(new Error('Calling service is unavailable'), { status: 503 });
@@ -669,11 +695,16 @@ app.post('/calling/native-link/code', async (req, res) => {
 app.post('/calling/native-link/claim', async (req, res) => {
   try {
     if (!adminApp || !db) throw Object.assign(new Error('Calling service is unavailable'), { status: 503 });
-    const { deviceId, playerId } = req.body || {};
+    const { deviceId, playerId, platform, deviceSecret } = req.body || {};
+    const isWindows = platform === 'windows';
     const code = typeof req.body?.code === 'string' ? req.body.code.replace(/\s+/g, '') : '';
     if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{40,50}$/.test(code)) throw Object.assign(new Error('Invalid or expired pairing code'), { status: 400 });
     if (typeof deviceId !== 'string' || !/^[a-zA-Z0-9_-]{12,80}$/.test(deviceId)) throw Object.assign(new Error('Invalid calling device'), { status: 400 });
-    if (typeof playerId !== 'string' || !/^[0-9a-f-]{20,80}$/i.test(playerId)) throw Object.assign(new Error('Enable notifications before pairing this device'), { status: 400 });
+    if (isWindows) {
+      if (!isValidDesktopDeviceSecret(deviceSecret)) throw Object.assign(new Error('Invalid Windows device credentials'), { status: 400 });
+    } else if (typeof playerId !== 'string' || !/^[0-9a-f-]{20,80}$/i.test(playerId)) {
+      throw Object.assign(new Error('Enable notifications before pairing this device'), { status: 400 });
+    }
 
     const uid = await resolveNativeLinkCode(db, code);
     if (!uid) throw Object.assign(new Error('Invalid or expired pairing code'), { status: 400 });
@@ -681,15 +712,80 @@ app.post('/calling/native-link/claim', async (req, res) => {
     const userRef = db.ref(`calling/users/${uid}`);
     const user = (await userRef.once('value')).val();
     if (!user?.uid) throw Object.assign(new Error('Calling account is no longer available'), { status: 404 });
-    await userRef.child(`devices/${getFirebaseSafeDeviceKey(deviceId)}`).set({
+    const deviceKey = getFirebaseSafeDeviceKey(deviceId);
+    const now = Date.now();
+    const device = {
       deviceId,
-      playerId,
+      ...(isWindows ? {} : { playerId }),
       native: true,
-      deviceName: 'Bhavishya Calling Plugin',
+      platform: isWindows ? 'windows' : 'android',
+      deviceName: isWindows ? 'Bhavishya Calling Plugin for Windows' : 'Bhavishya Calling Plugin',
       preferences: { notifications: true, ringtone: true, vibration: true, tone: 'classic' },
-      updatedAt: Date.now()
-    });
+      updatedAt: now
+    };
+    const updates = {
+      [`calling/users/${uid}/devices/${deviceKey}`]: device
+    };
+    if (isWindows) {
+      updates[`calling/desktopDevices/${deviceKey}`] = {
+        uid,
+        deviceId,
+        secretHash: hashDesktopDeviceSecret(deviceSecret),
+        updatedAt: now
+      };
+    }
+    await db.ref().update(updates);
     res.json({ ok: true, name: user.name || 'Calling account' });
+  } catch (error) { callError(res, error); }
+});
+
+app.post('/calling/desktop/incoming', async (req, res) => {
+  try {
+    if (!adminApp || !db) throw Object.assign(new Error('Calling service is unavailable'), { status: 503 });
+    const { deviceId, deviceSecret } = req.body || {};
+    if (typeof deviceId !== 'string' || !/^[a-zA-Z0-9_-]{12,80}$/.test(deviceId)
+      || !isValidDesktopDeviceSecret(deviceSecret)) {
+      throw Object.assign(new Error('Invalid Windows device credentials'), { status: 400 });
+    }
+    const deviceKey = getFirebaseSafeDeviceKey(deviceId);
+    const device = (await db.ref(`calling/desktopDevices/${deviceKey}`).once('value')).val();
+    if (!isDesktopDeviceAuthorized(device, deviceId, deviceSecret)) {
+      throw Object.assign(new Error('This PC is not linked. Pair it from Calling settings again.'), { status: 401 });
+    }
+
+    const calls = await incomingCallsForUser(device.uid);
+    res.json({
+      calls: calls.map(call => {
+        return {
+          callId: call.callId,
+          callerName: call.callerName,
+          callerPhoto: call.callerPhoto || '',
+          type: call.type,
+          expiresAt: call.expiresAt
+        };
+      })
+    });
+  } catch (error) { callError(res, error); }
+});
+
+app.post('/calling/desktop/unlink', async (req, res) => {
+  try {
+    if (!adminApp || !db) throw Object.assign(new Error('Calling service is unavailable'), { status: 503 });
+    const { deviceId, deviceSecret } = req.body || {};
+    if (typeof deviceId !== 'string' || !/^[a-zA-Z0-9_-]{12,80}$/.test(deviceId)
+      || !isValidDesktopDeviceSecret(deviceSecret)) {
+      throw Object.assign(new Error('Invalid Windows device credentials'), { status: 400 });
+    }
+    const deviceKey = getFirebaseSafeDeviceKey(deviceId);
+    const device = (await db.ref(`calling/desktopDevices/${deviceKey}`).once('value')).val();
+    if (!isDesktopDeviceAuthorized(device, deviceId, deviceSecret)) {
+      throw Object.assign(new Error('This PC is not linked.'), { status: 401 });
+    }
+    await db.ref().update({
+      [`calling/desktopDevices/${deviceKey}`]: null,
+      [`calling/users/${device.uid}/devices/${deviceKey}`]: null
+    });
+    res.json({ ok: true });
   } catch (error) { callError(res, error); }
 });
 
@@ -819,20 +915,7 @@ app.post('/calling/calls', async (req, res) => {
 app.get('/calling/incoming', async (req, res) => {
   try {
     const user = await callingUser(req);
-    const index = (await db.ref(`calling/incoming/${user.uid}`).once('value')).val() || {};
-    const entries = await Promise.all(Object.keys(index).map(async callId => [callId, (await db.ref(`calling/calls/${callId}`).once('value')).val()]));
-    const calls = [];
-    for (const [callId, call] of entries) {
-      if (call?.status === 'ringing' && call.expiresAt > Date.now()) calls.push(call);
-      else {
-        if (call?.status === 'ringing' && call.expiresAt <= Date.now()) {
-          await db.ref(`calling/calls/${callId}`).update({ status: 'missed', endedAt: Date.now(), updatedAt: Date.now() });
-          if (call) await releaseCallIndexes({ ...call, callId });
-          await db.ref(`calling/signals/${callId}`).remove();
-        } else await db.ref(`calling/incoming/${user.uid}/${callId}`).remove();
-      }
-    }
-    res.json({ calls });
+    res.json({ calls: await incomingCallsForUser(user.uid) });
   } catch (error) { callError(res, error); }
 });
 

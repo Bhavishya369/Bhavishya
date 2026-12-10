@@ -117,7 +117,7 @@
               <p class="calling-muted">In the Bhavishya Calling Plugin, enter this one-time code to receive call notifications outside the browser.</p>
               <code id="callNativePairCode" hidden></code>
             </div>
-            <p class="calling-muted">These ringtone settings apply to calls in this browser only. The Android plugin uses your phone's default ringtone; change it in Android sound settings. Custom ringtones play only while this page is open.</p>
+            <p class="calling-muted">These ringtone settings apply to calls in this browser only. The Android plugin uses your phone's default ringtone, and the Windows plugin uses the Windows system alert sound. Custom ringtones play only while this page is open.</p>
           </div></section>
         </div>
       </section>`;
