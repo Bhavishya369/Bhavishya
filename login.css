@@ -5195,6 +5195,10 @@ html.bug-mode .bug-random-disturbance {
     width: 42px;
   }
 
+  input:checked + .theme-slider:before {
+    transform: translateX(16px);
+  }
+
   .chat__title h2 {
     font-size: 15px;
   }

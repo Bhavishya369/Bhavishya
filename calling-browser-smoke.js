@@ -220,6 +220,74 @@ async function assertNoMobileOverlap(page, label) {
   if (overlap) throw new Error(`${label}: call details overlap controls: ${JSON.stringify(boxes)}`);
 }
 
+async function assertIncomingCallControls(page, label) {
+  const controls = await page.evaluate(() => {
+    const buttons = [...document.querySelectorAll('.calling-call-screen .call-controls button')];
+    const visible = buttons.filter(button => !button.hidden && getComputedStyle(button).display !== 'none');
+    const positions = ['callAccept', 'callDecline'].map(id => {
+      const button = document.getElementById(id);
+      const icon = button.querySelector('i');
+      const buttonBox = button.getBoundingClientRect();
+      const iconBox = icon.getBoundingClientRect();
+      return {
+        id,
+        width: buttonBox.width,
+        height: buttonBox.height,
+        centerOffsetX: Math.abs((buttonBox.left + buttonBox.right) / 2 - (iconBox.left + iconBox.right) / 2),
+        centerOffsetY: Math.abs((buttonBox.top + buttonBox.bottom) / 2 - (iconBox.top + iconBox.bottom) / 2),
+        label: button.textContent.trim()
+      };
+    });
+    return { visible: visible.map(button => button.id), positions };
+  });
+  if (controls.visible.join(',') !== 'callAccept,callDecline') {
+    throw new Error(`${label}: expected only accept and decline actions, got ${controls.visible.join(',')}`);
+  }
+  for (const button of controls.positions) {
+    if (Math.abs(button.width - button.height) > 1 || button.centerOffsetX > 2 || button.centerOffsetY > 2 || button.label) {
+      throw new Error(`${label}: incoming ${button.id} is not a centered icon-only circle: ${JSON.stringify(button)}`);
+    }
+  }
+}
+
+async function assertEnableMediaButtonBox(page, label) {
+  const style = await page.locator('#callEnableMedia').evaluate(button => {
+    const computed = getComputedStyle(button);
+    const box = button.getBoundingClientRect();
+    return {
+      width: box.width,
+      height: box.height,
+      borderStyle: computed.borderStyle,
+      borderWidth: parseFloat(computed.borderWidth),
+      borderColor: computed.borderColor,
+      backgroundImage: computed.backgroundImage,
+      boxShadow: computed.boxShadow
+    };
+  });
+  if (style.width === 0 || style.height === 0 || style.borderStyle !== 'solid' || style.borderWidth < 2
+    || style.borderColor === 'rgba(0, 0, 0, 0)' || style.backgroundImage === 'none' || style.boxShadow === 'none') {
+    throw new Error(`${label}: microphone enable button is missing its visible box: ${JSON.stringify(style)}`);
+  }
+}
+
+async function assertDesktopVideoLayout(page, label) {
+  const layout = await page.evaluate(() => {
+    const video = document.querySelector('#callRemoteVideo');
+    const controls = document.querySelector('#callingScreen .call-controls');
+    const box = controls.getBoundingClientRect();
+    return {
+      objectFit: getComputedStyle(video).objectFit,
+      controlsPosition: getComputedStyle(controls).position,
+      controlsBottom: innerHeight - box.bottom,
+      controlsCenter: (box.left + box.right) / 2
+    };
+  });
+  if (layout.objectFit !== 'contain' || layout.controlsPosition !== 'absolute'
+    || Math.abs(layout.controlsBottom - 32) > 1 || Math.abs(layout.controlsCenter - 640) > 1) {
+    throw new Error(`${label}: desktop video layout should preserve the full frame and anchor controls at bottom center: ${JSON.stringify(layout)}`);
+  }
+}
+
 async function waitForConnection(page, label) {
   await page.waitForFunction(() => {
     const status = document.getElementById('callStatusText')?.textContent || '';
@@ -249,11 +317,15 @@ async function runCall(alice, bob, type) {
   await alice.locator('#callingBackdrop:not([hidden])').waitFor({ state: 'visible' });
   await alice.getByRole('button', { name }).click();
   await bob.locator('#callingScreen.incoming').waitFor({ state: 'visible', timeout: 15000 });
+  await bob.setViewportSize({ width: 320, height: 480 });
+  await assertNoMobileOverlap(bob, `${type} incoming 320x480`);
+  await assertIncomingCallControls(bob, `${type} incoming 320x480`);
   await bob.locator('#callAccept').click();
   await Promise.all([
     alice.locator('#callEnableMedia:not([hidden])').waitFor({ state: 'visible', timeout: 10000 }),
     bob.locator('#callEnableMedia:not([hidden])').waitFor({ state: 'visible', timeout: 10000 })
   ]);
+  await assertEnableMediaButtonBox(alice, `${type} caller`);
 
   for (const [label, page] of [['Alice', alice], ['Bob', bob]]) {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -264,11 +336,24 @@ async function runCall(alice, bob, type) {
 
   await Promise.all([alice.locator('#callEnableMedia').click(), bob.locator('#callEnableMedia').click()]);
   await Promise.all([waitForConnection(alice, `${type} Alice`), waitForConnection(bob, `${type} Bob`)]);
+  for (const [label, page] of [['Alice', alice], ['Bob', bob]]) {
+    await page.locator('#callSpeaker').click();
+    const muted = await page.locator('#callRemoteAudio').evaluate(audio => audio.muted);
+    const muteLabel = await page.locator('#callSpeaker').getAttribute('aria-label');
+    if (!muted || muteLabel !== 'Unmute speaker') throw new Error(`${type} ${label}: speaker mute did not mute remote call audio`);
+    await page.locator('#callSpeaker').click();
+    const unmuted = await page.locator('#callRemoteAudio').evaluate(audio => !audio.muted);
+    if (!unmuted) throw new Error(`${type} ${label}: speaker unmute did not restore remote call audio`);
+  }
   if (type === 'video') {
     await Promise.all([alice, bob].map(page => page.waitForFunction(() => {
       const stream = document.getElementById('callRemoteVideo')?.srcObject;
       return stream?.getVideoTracks().some(track => track.readyState === 'live');
     }, null, { timeout: 10000 })));
+    for (const [label, page] of [['Alice', alice], ['Bob', bob]]) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await assertDesktopVideoLayout(page, `video ${label} desktop`);
+    }
   }
 
   await alice.locator('#callEnd').click();

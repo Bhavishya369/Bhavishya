@@ -1061,7 +1061,12 @@ async function subscribeOneSignal() {
       return;
     }
 
-    if (notificationPromptInProgress) {
+    const pushSubscription = OneSignal?.User?.PushSubscription;
+    if (Notification.permission === 'granted') {
+      if (!pushSubscription?.optedIn && typeof pushSubscription?.optIn === 'function') {
+        await pushSubscription.optIn();
+      }
+    } else if (notificationPromptInProgress) {
       console.log('⏳ OneSignal prompt already in progress');
     } else {
       notificationPromptInProgress = true;
@@ -5556,6 +5561,7 @@ async function initializeChatApp() {
   const joinChannelInput = document.getElementById('joinChannelInput');
   const joinChannelBtn = document.getElementById('joinChannelBtn');
   const scrollToBottomBtn = document.getElementById('scrollToBottomBtn');
+  let scrollToBottomHideTimer = null;
   
   // Voice recording elements
   const voiceRecording = document.getElementById('voiceRecording');
@@ -5819,7 +5825,7 @@ async function initializeChatApp() {
 
   if (messagesDiv) {
     messagesDiv.addEventListener('scroll', () => {
-      updateScrollToBottomButton();
+      updateScrollToBottomButton(true);
     });
   }
   if (scrollToBottomBtn) {
@@ -10387,8 +10393,23 @@ async function populateRecentChatsList() {
 
   function hideScrollToBottomButton() {
     if (!scrollToBottomBtn) return;
+    clearTimeout(scrollToBottomHideTimer);
+    scrollToBottomHideTimer = null;
     scrollToBottomBtn.classList.remove('show');
     scrollToBottomBtn.classList.add('hidden');
+  }
+
+  function showScrollToBottomButton(resetIdleTimer = false) {
+    if (!scrollToBottomBtn) return;
+    scrollToBottomBtn.classList.add('show');
+    scrollToBottomBtn.classList.remove('hidden');
+    if (resetIdleTimer || scrollToBottomHideTimer === null) {
+      clearTimeout(scrollToBottomHideTimer);
+      scrollToBottomHideTimer = setTimeout(() => {
+        scrollToBottomHideTimer = null;
+        hideScrollToBottomButton();
+      }, 5000);
+    }
   }
 
   function closeOpenMenus() {
@@ -10428,7 +10449,7 @@ async function populateRecentChatsList() {
     }
   }
 
-  function updateScrollToBottomButton() {
+  function updateScrollToBottomButton(isScrollActivity = false) {
     if (!messagesDiv || !scrollToBottomBtn) return;
     if ((menuOverlay && menuOverlay.style.display === 'block') ||
         (menuContainer && menuContainer.classList.contains('show')) ||
@@ -10439,8 +10460,7 @@ async function populateRecentChatsList() {
     const nearBottom = messagesDiv.scrollHeight - messagesDiv.scrollTop - messagesDiv.clientHeight <= 10;
     isAtBottom = nearBottom;
     if (!nearBottom) {
-      scrollToBottomBtn.classList.add('show');
-      scrollToBottomBtn.classList.remove('hidden');
+      showScrollToBottomButton(isScrollActivity);
     } else {
       hideScrollToBottomButton();
     }

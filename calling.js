@@ -124,7 +124,7 @@
       </section>`;
     const screen = document.createElement('div');
     screen.id = 'callingScreen'; screen.className = 'calling-call-screen'; screen.hidden = true;
-    screen.innerHTML = `<video class="remote" id="callRemoteVideo" autoplay playsinline></video><video class="local" id="callLocalVideo" autoplay playsinline muted></video><audio id="callRemoteAudio" autoplay></audio><div class="call-copy"><img class="call-avatar" id="callAvatar" alt=""><h2 id="callName"></h2><p id="callStatusText">Connecting…</p><button id="callEnableMedia" hidden>Enable microphone</button><button id="callEnableAudio" hidden>Enable call audio</button></div><div class="call-controls"><button id="callMic" title="Mute microphone" aria-label="Mute microphone"><i class="fas fa-microphone"></i></button><button id="callSpeaker" title="Speaker output" aria-label="Speaker output"><i class="fas fa-volume-up"></i></button><button id="callCamera" title="Turn camera off" aria-label="Turn camera off"><i class="fas fa-video"></i></button><button id="callSwitchCamera" title="Switch camera" aria-label="Switch camera"><i class="fas fa-camera-rotate"></i></button><button class="accept" id="callAccept" title="Accept call" aria-label="Accept call"><i class="fas fa-phone"></i><span>Accept</span></button><button class="decline" id="callDecline" title="Decline call" aria-label="Decline call"><i class="fas fa-phone-slash"></i><span>Decline</span></button><button class="end" id="callEnd" title="End call" aria-label="End call"><i class="fas fa-phone-slash"></i></button></div>`;
+    screen.innerHTML = `<video class="remote" id="callRemoteVideo" autoplay playsinline></video><video class="local" id="callLocalVideo" autoplay playsinline muted></video><audio id="callRemoteAudio" autoplay></audio><div class="call-copy"><img class="call-avatar" id="callAvatar" alt=""><h2 id="callName"></h2><p id="callStatusText">Connecting…</p><button id="callEnableMedia" hidden>Enable microphone</button><button id="callEnableAudio" hidden>Enable call audio</button></div><div class="call-controls"><button id="callMic" title="Mute microphone" aria-label="Mute microphone" hidden><i class="fas fa-microphone"></i></button><button id="callSpeaker" title="Mute speaker" aria-label="Mute speaker" aria-pressed="false" hidden><i class="fas fa-volume-up"></i></button><button id="callCamera" title="Turn camera off" aria-label="Turn camera off" hidden><i class="fas fa-video"></i></button><button id="callSwitchCamera" title="Switch camera" aria-label="Switch camera" hidden><i class="fas fa-camera-rotate"></i></button><button class="accept" id="callAccept" title="Accept call" aria-label="Accept call" hidden><i class="fas fa-phone"></i></button><button class="decline" id="callDecline" title="Decline call" aria-label="Decline call" hidden><i class="fas fa-phone-slash"></i></button><button class="end" id="callEnd" title="End call" aria-label="End call" hidden><i class="fas fa-phone-slash"></i></button></div>`;
     document.body.append(backdrop, screen);
     bindUi(backdrop);
   }
@@ -730,6 +730,15 @@
     localStream?.getTracks().forEach(track => track.stop()); localStream = null;
     remoteStream?.getTracks().forEach(track => track.stop()); remoteStream = null;
     ['callLocalVideo', 'callRemoteVideo', 'callRemoteAudio'].forEach(id => { const el = document.getElementById(id); if (el) el.srcObject = null; });
+    const speakerButton = document.getElementById('callSpeaker');
+    if (speakerButton) {
+      const audio = document.getElementById('callRemoteAudio');
+      audio.muted = false;
+      speakerButton.title = 'Mute speaker';
+      speakerButton.setAttribute('aria-label', 'Mute speaker');
+      speakerButton.setAttribute('aria-pressed', 'false');
+      speakerButton.innerHTML = '<i class="fas fa-volume-up"></i>';
+    }
     const screen = document.getElementById('callingScreen'); if (screen) { screen.hidden = true; screen.classList.remove('connected', 'incoming'); }
     const enableMedia = document.getElementById('callEnableMedia'); if (enableMedia) { enableMedia.hidden = true; enableMedia.disabled = false; }
     const enableAudio = document.getElementById('callEnableAudio'); if (enableAudio) enableAudio.hidden = true;
@@ -765,15 +774,15 @@
       document.getElementById('callLocalVideo').srcObject = localStream;
     } catch (error) { notify(error.message || 'Unable to switch camera.', true); }
   }
-  async function toggleSpeaker() {
+  function toggleSpeaker() {
     const audio = document.getElementById('callRemoteAudio');
-    if (typeof audio.setSinkId !== 'function') return notify('Speaker output selection is not supported by this browser.');
-    try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const outputs = devices.filter(device => device.kind === 'audiooutput');
-      if (outputs.length < 2) return notify('No alternate audio output is available.');
-      await audio.setSinkId(outputs.find(device => device.deviceId !== audio.sinkId)?.deviceId || 'default');
-    } catch (error) { notify(error.message, true); }
+    const button = document.getElementById('callSpeaker');
+    audio.muted = !audio.muted;
+    const label = audio.muted ? 'Unmute speaker' : 'Mute speaker';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-pressed', String(audio.muted));
+    button.innerHTML = `<i class="fas ${audio.muted ? 'fa-volume-mute' : 'fa-volume-up'}"></i>`;
   }
 
   function startRingtone(preview = false) {
