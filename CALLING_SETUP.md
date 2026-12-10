@@ -34,6 +34,18 @@ Calls can still connect with STUN when TURN is unavailable, but restrictive NATs
 4. Publish `login.html`, `login.js` dependencies, `calling.js`, and `calling.css` together. Keep the existing OneSignal workers at their current paths; no second OneSignal app or worker is used.
 5. Confirm the site is served over HTTPS. Microphone and camera access require a secure context. Each recipient must sign into Calling, grant browser notification permission, and have an active OneSignal web subscription for push delivery.
 
+## Calling buttons
+
+The Calling panel gives its buttons visible bordered boxes. Its controls are:
+
+- **Sign-in/setup:** Close, Continue with Google, Continue with User ID, I already have a User ID, Create a User ID, Back to setup options, Sign in, and Back to User ID options.
+- **Calling account:** Sign out; People, History, and This device tabs; Voice call and Video call buttons for each listed account.
+- **This device:** Preview ringtone and Restore defaults.
+- **Active call:** Mute microphone, Speaker output, Turn camera off/on, Switch camera, Accept call, and End call.
+- **Chat header shortcuts:** Start a voice call and Start a video call.
+
+After signing in or creating a Calling account once, Firebase keeps the account signed in. Opening Calling later defaults to **People** and refreshes the list of other accounts that have Calling registered on a device. If no other accounts have registered yet, the empty-state message is expected.
+
 Google sign-in uses the account's Firebase Auth UID. The no-email path uses a unique User ID and a password of at least 12 characters; the Render backend stores only a salted scrypt hash in the rules-protected calling database. There is no email-based password reset for these accounts, so users must keep their password safe. Calling preferences are stored per browser/device in local storage and synced to that device's calling subscription record.
 
 Incoming OneSignal notifications open the site to the incoming-call screen. Delivery after a browser is closed depends on browser and operating system push support, the user's notification permission, and the device's push subscription. The page cannot ring or vibrate while fully closed, and closed-browser delivery cannot be guaranteed on every platform.

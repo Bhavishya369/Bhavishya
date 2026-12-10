@@ -289,6 +289,7 @@
     document.getElementById('callingMain').hidden = false;
     document.getElementById('callingTitle').textContent = 'Bhavishya Calling';
     document.getElementById('callingSubtitle').textContent = 'Private voice and video calls';
+    showTab('people');
     renderIdentity(); updateSettingsUi();
     loadPeople(); loadHistory();
   }
@@ -300,7 +301,6 @@
     if (!auth?.currentUser) showAuthSetup();
     else {
       showCallingMain();
-      if (type) showTab('people');
       if (profile) renderIdentity();
     }
   }
@@ -312,6 +312,7 @@
   async function loadPeople() {
     const holder = document.getElementById('callingUsers');
     if (!holder || !auth?.currentUser) return;
+    holder.innerHTML = '<div class="calling-empty">Loading calling accounts…</div>';
     try {
       const { users = [] } = await api('/calling/users');
       holder.replaceChildren();
