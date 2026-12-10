@@ -60,17 +60,19 @@
         <div id="callingAuth" class="calling-section">
           <div id="callingAuthActions" class="calling-login">
             <button class="calling-google" id="callingGoogle"><span aria-hidden="true">G</span> Continue with Google</button>
-            <p class="calling-muted">Or use an email and a secure password for a separate calling account.</p>
+            <div class="calling-divider"><span>OR</span></div>
+            <p class="calling-choice-note">Choose one option. You only need <strong>either</strong> Google or email and password; you don’t need both.</p>
+            <p class="calling-muted">Email calling account</p>
             <div class="calling-email-row"><button class="calling-secondary" id="callingEmailSignIn">Sign in with email</button><button class="calling-secondary" id="callingEmailCreate">Create calling account</button></div>
           </div>
           <form id="callingEmailForm" class="calling-login" hidden>
-            <input id="callingDisplayName" type="text" maxlength="80" autocomplete="name" placeholder="Your name" aria-label="Your name">
-            <input id="callingEmail" type="email" maxlength="254" autocomplete="email" placeholder="Email address" aria-label="Email address" required>
-            <input id="callingPassword" type="password" minlength="12" autocomplete="current-password" placeholder="Password (12+ characters)" aria-label="Password, at least 12 characters" required>
+            <div class="calling-field" id="callingNameField" hidden><label for="callingDisplayName">Display name</label><input id="callingDisplayName" type="text" maxlength="80" autocomplete="name" placeholder="Your name" aria-label="Your name"></div>
+            <div class="calling-field"><label for="callingEmail">Email address</label><input id="callingEmail" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com" aria-label="Email address" required></div>
+            <div class="calling-field"><label for="callingPassword">Password</label><input id="callingPassword" type="password" minlength="12" autocomplete="current-password" placeholder="12 or more characters" aria-label="Password, at least 12 characters" required></div>
             <p id="callingPasswordHint" class="calling-muted">Use a long, unique password. Don’t reuse your messenger password.</p>
             <button class="calling-primary" id="callingEmailSubmit" type="submit">Sign in</button>
             <button class="calling-reset" id="callingForgot" type="button">Forgot password?</button>
-            <button class="calling-reset" id="callingAuthBack" type="button">Back</button>
+            <button class="calling-reset" id="callingAuthBack" type="button">Back to sign-in options</button>
           </form>
         </div>
         <div id="callingMain" class="calling-section" hidden>
@@ -202,8 +204,10 @@
     document.getElementById('callingAuthActions').hidden = true;
     const form = document.getElementById('callingEmailForm');
     form.hidden = false; form.dataset.mode = create ? 'create' : 'signin';
-    document.getElementById('callingDisplayName').hidden = !create;
+    document.getElementById('callingNameField').hidden = !create;
     document.getElementById('callingPassword').setAttribute('autocomplete', create ? 'new-password' : 'current-password');
+    document.getElementById('callingPassword').minLength = create ? 12 : 6;
+    document.getElementById('callingPassword').placeholder = create ? '12 or more characters' : 'Your calling account password';
     document.getElementById('callingPasswordHint').textContent = create
       ? 'Use at least 12 characters and a password you do not use elsewhere.'
       : 'Use the password for your calling account.';
