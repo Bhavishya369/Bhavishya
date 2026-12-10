@@ -1,6 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const admin = require('firebase-admin');
+const crypto = require('crypto');
 const { registerPrivateChannelRoutes } = require('./private-channels');
 
 const app = express();
@@ -38,6 +39,9 @@ const ADMIN_API_KEY = process.env.ADMIN_API_KEY || '';
 const NOTIFICATION_ICON_URL = process.env.NOTIFICATION_ICON_URL || '';
 const ONESIGNAL_APP_ID = process.env.ONESIGNAL_APP_ID || '';
 const ONESIGNAL_REST_API_KEY = process.env.ONESIGNAL_REST_API_KEY || '';
+const TURN_SERVER_URLS = (process.env.TURN_SERVER_URL || '').split(',').map(value => value.trim()).filter(Boolean);
+const TURN_SHARED_SECRET = process.env.TURN_SHARED_SECRET || '';
+const CALLING_APP_URL = process.env.CALLING_APP_URL || 'https://bhavishya369.github.io/Bhavishya/login.html';
 const CLOUDINARY_CLOUD_NAME = process.env.CLOUDINARY_CLOUD_NAME || '';
 const CLOUDINARY_API_KEY = process.env.CLOUDINARY_API_KEY || '';
 const CLOUDINARY_API_SECRET = process.env.CLOUDINARY_API_SECRET || '';
@@ -100,6 +104,7 @@ async function cleanupInvalidOneSignalPlayerIds(playerIdsToRemove) {
 
   console.log('Cleaning up invalid OneSignal player IDs:', uniquePlayerIds.length);
   const usersSnap = await db.ref('users').once('value');
+  const callingUsersSnap = await db.ref('calling/users').once('value');
   const cleanupPromises = [];
 
   usersSnap.forEach((u) => {
@@ -118,6 +123,14 @@ async function cleanupInvalidOneSignalPlayerIds(playerIdsToRemove) {
     if (fallbackPid && uniquePlayerIds.includes(fallbackPid)) {
       cleanupPromises.push(db.ref(`users/${userKey}/oneSignalPlayerId`).remove().catch(() => {}));
     }
+  });
+
+  callingUsersSnap.forEach((userSnap) => {
+    userSnap.child('devices').forEach((deviceSnap) => {
+      if (uniquePlayerIds.includes(deviceSnap.child('playerId').val())) {
+        cleanupPromises.push(deviceSnap.ref.remove().catch(() => {}));
+      }
+    });
   });
 
   await Promise.allSettled(cleanupPromises);
@@ -207,6 +220,11 @@ app.get('/health', (req, res) => {
       SUPABASE_URL &&
       SUPABASE_SERVICE_ROLE_KEY
     ),
+    calling: {
+      available: !!(adminApp && db),
+      pushConfigured: !!(ONESIGNAL_APP_ID && ONESIGNAL_REST_API_KEY),
+      turnConfigured: !!(TURN_SERVER_URLS.length && TURN_SHARED_SECRET)
+    },
     message: db ? 'Push sender ready' : 'Push sender waiting for Firebase credentials'
   });
 });
@@ -444,7 +462,8 @@ if (db) {
 }
 
 async function sendOneSignalNotification(playerIds, notification, data = {}) {
-  if (!playerIds || playerIds.length === 0) return;
+  const uniquePlayerIds = Array.from(new Set((Array.isArray(playerIds) ? playerIds : [playerIds]).filter(Boolean)));
+  if (!uniquePlayerIds.length) return;
   if (!ONESIGNAL_REST_API_KEY || !ONESIGNAL_APP_ID) {
     throw new Error('OneSignal app id or rest api key missing');
   }
@@ -462,11 +481,13 @@ async function sendOneSignalNotification(playerIds, notification, data = {}) {
 
   const payload = {
     app_id: ONESIGNAL_APP_ID,
-    include_player_ids: Array.isArray(playerIds) ? playerIds : [playerIds],
+    include_player_ids: uniquePlayerIds,
     headings: { en: notification.title || 'Secret Messenger' },
     contents: { en: notification.body || 'New message' },
     data: data || {}
   };
+  if (data?.url) payload.url = data.url;
+  if (data?.icon && /^https:\/\//i.test(data.icon)) payload.chrome_web_icon = data.icon;
 
   const res = await fetchFn('https://onesignal.com/api/v1/notifications', {
     method: 'POST',
@@ -491,6 +512,317 @@ async function sendOneSignalNotification(playerIds, notification, data = {}) {
 
   return json;
 }
+
+// Calling is deliberately mediated by this API. The legacy chat database rules
+// are public, so call records and SDP data must never be written by clients.
+async function callingUser(req) {
+  if (!adminApp || !db) throw Object.assign(new Error('Calling service is unavailable'), { status: 503 });
+  const match = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/i);
+  if (!match) throw Object.assign(new Error('Sign in to calling first'), { status: 401 });
+  let user;
+  try { user = await admin.auth(adminApp).verifyIdToken(match[1]); }
+  catch (error) {
+    throw Object.assign(new Error('Calling sign-in expired. Sign in again.'), { status: 401 });
+  }
+  if (!user.email_verified) throw Object.assign(new Error('Verify your calling account email before using calls'), { status: 403 });
+  return user;
+}
+
+function callError(res, error) {
+  console.error('calling API error:', error.message);
+  res.status(error.status || 500).json({ error: error.message || 'Calling request failed' });
+}
+
+async function participantCall(uid, callId) {
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(String(callId || ''))) throw Object.assign(new Error('Invalid call id'), { status: 400 });
+  const ref = db.ref(`calling/calls/${callId}`);
+  const snap = await ref.once('value');
+  const call = snap.val();
+  if (!call) throw Object.assign(new Error('Call not found'), { status: 404 });
+  if (![call.callerUid, call.recipientUid].includes(uid)) throw Object.assign(new Error('You are not a participant in this call'), { status: 403 });
+  return { ref, call };
+}
+
+async function activeCallForUser(uid) {
+  const activeRef = db.ref(`calling/active/${uid}`);
+  const activeId = (await activeRef.once('value')).val();
+  if (!activeId) return null;
+  const call = (await db.ref(`calling/calls/${activeId}`).once('value')).val();
+  if (call && ['ringing', 'accepted'].includes(call.status) && call.expiresAt > Date.now()) return call;
+  if (call && ['ringing', 'accepted'].includes(call.status)) {
+    const now = Date.now();
+    const status = call.status === 'ringing' ? 'missed' : 'ended';
+    await Promise.all([
+      db.ref(`calling/calls/${activeId}`).update({ status, endedAt: now, updatedAt: now }),
+      releaseCallIndexes({ ...call, callId: activeId }),
+      db.ref(`calling/signals/${activeId}`).remove()
+    ]);
+    return null;
+  }
+  await activeRef.transaction(current => current === activeId ? null : current);
+  return null;
+}
+
+async function reserveCallUser(uid, callId) {
+  if (await activeCallForUser(uid)) throw Object.assign(new Error('A participant is already on a call'), { status: 409 });
+  const result = await db.ref(`calling/active/${uid}`).transaction(current => current == null ? callId : undefined);
+  if (!result.committed) throw Object.assign(new Error('A participant is already on a call'), { status: 409 });
+}
+
+async function releaseCallUser(uid, callId) {
+  await db.ref(`calling/active/${uid}`).transaction(current => current === callId ? null : current);
+}
+
+async function releaseCallIndexes(call) {
+  if (!call) return;
+  await Promise.all([
+    releaseCallUser(call.callerUid, call.callId),
+    releaseCallUser(call.recipientUid, call.callId),
+    db.ref(`calling/incoming/${call.recipientUid}/${call.callId}`).remove()
+  ]);
+}
+
+app.post('/calling/profile', async (req, res) => {
+  try {
+    const user = await callingUser(req);
+    const { playerId, deviceId, preferences = {} } = req.body || {};
+    if (typeof deviceId !== 'string' || !/^[a-zA-Z0-9_-]{12,80}$/.test(deviceId)) throw Object.assign(new Error('Invalid calling device'), { status: 400 });
+    const ref = db.ref(`calling/users/${user.uid}`);
+    const allowedRingtones = ['classic', 'soft', 'chime'];
+    const cleanPreferences = {
+      notifications: preferences.notifications !== false,
+      ringtone: preferences.ringtone !== false,
+      vibration: preferences.vibration !== false,
+      tone: allowedRingtones.includes(preferences.tone) ? preferences.tone : 'classic'
+    };
+    const profile = {
+      uid: user.uid,
+      name: String(user.name || user.email || 'Bhavishya user').slice(0, 100),
+      photoURL: /^https:\/\//.test(user.picture || '') ? String(user.picture).slice(0, 1000) : '',
+      email: String(user.email || '').slice(0, 254),
+      updatedAt: Date.now()
+    };
+    const deviceRef = ref.child(`devices/${getFirebaseSafeDeviceKey(deviceId)}`);
+    const oldDevice = (await deviceRef.once('value')).val() || {};
+    const validPlayerId = typeof playerId === 'string' && /^[0-9a-f-]{20,80}$/i.test(playerId);
+    await Promise.all([
+      ref.update(profile),
+      deviceRef.set({ deviceId, playerId: validPlayerId ? playerId : (oldDevice.playerId || ''), preferences: cleanPreferences, updatedAt: Date.now() })
+    ]);
+    res.json({ profile: { uid: profile.uid, name: profile.name, photoURL: profile.photoURL, preferences: cleanPreferences } });
+  } catch (error) { callError(res, error); }
+});
+
+app.delete('/calling/profile/device', async (req, res) => {
+  try {
+    const user = await callingUser(req);
+    const deviceId = req.body?.deviceId;
+    if (typeof deviceId !== 'string' || !/^[a-zA-Z0-9_-]{12,80}$/.test(deviceId)) throw Object.assign(new Error('Invalid calling device'), { status: 400 });
+    await db.ref(`calling/users/${user.uid}/devices/${getFirebaseSafeDeviceKey(deviceId)}`).remove();
+    res.json({ ok: true });
+  } catch (error) { callError(res, error); }
+});
+
+app.get('/calling/users', async (req, res) => {
+  try {
+    const user = await callingUser(req);
+    const snap = await db.ref('calling/users').once('value');
+    const users = Object.values(snap.val() || {}).filter(item => item && item.uid !== user.uid && Object.keys(item.devices || {}).length > 0)
+      .map(({ uid, name, photoURL }) => ({ uid, name, photoURL }));
+    res.json({ users });
+  } catch (error) { callError(res, error); }
+});
+
+app.get('/calling/ice', async (req, res) => {
+  try {
+    const user = await callingUser(req);
+    const iceServers = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+    if (TURN_SERVER_URLS.length && TURN_SHARED_SECRET) {
+      const username = `${Math.floor(Date.now() / 1000) + 3600}:${user.uid}`;
+      const credential = crypto.createHmac('sha1', TURN_SHARED_SECRET).update(username).digest('base64');
+      iceServers.push({ urls: TURN_SERVER_URLS, username, credential });
+    }
+    res.json({ iceServers, turnConfigured: iceServers.length > 1 });
+  } catch (error) { callError(res, error); }
+});
+
+app.post('/calling/calls', async (req, res) => {
+  try {
+    const user = await callingUser(req);
+    const { recipientUid, type } = req.body || {};
+    if (!['audio', 'video'].includes(type) || typeof recipientUid !== 'string' || !/^[A-Za-z0-9_-]{20,128}$/.test(recipientUid) || recipientUid === user.uid) {
+      throw Object.assign(new Error('Choose a valid recipient and call type'), { status: 400 });
+    }
+    const [callerSnap, recipientSnap] = await Promise.all([
+      db.ref(`calling/users/${user.uid}`).once('value'),
+      db.ref(`calling/users/${recipientUid}`).once('value')
+    ]);
+    const caller = callerSnap.val();
+    const recipient = recipientSnap.val();
+    if (!caller || !recipient || !Object.keys(recipient.devices || {}).length) throw Object.assign(new Error('Both people need to enable calling first'), { status: 404 });
+    const now = Date.now();
+    const rateRef = db.ref(`calling/rate/${user.uid}`);
+    const rateResult = await rateRef.transaction(current => {
+      const recent = (Array.isArray(current) ? current : []).filter(timestamp => Number(timestamp) > now - 300000);
+      if (recent.length >= 8) return undefined;
+      recent.push(now);
+      return recent;
+    });
+    if (!rateResult.committed) throw Object.assign(new Error('Too many calls in a short time. Try again in a few minutes.'), { status: 429 });
+    const callId = db.ref('calling/calls').push().key;
+    const call = {
+      callId, callerUid: user.uid, callerName: caller.name, callerPhoto: caller.photoURL || '',
+      recipientUid, recipientName: recipient.name, recipientPhoto: recipient.photoURL || '',
+      type, status: 'ringing', createdAt: now, updatedAt: now, expiresAt: now + 45000
+    };
+    await reserveCallUser(user.uid, callId);
+    try { await reserveCallUser(recipientUid, callId); }
+    catch (error) { await releaseCallUser(user.uid, callId); throw error; }
+    try {
+      const updates = {};
+      updates[`calling/calls/${callId}`] = call;
+      updates[`calling/historyByUser/${user.uid}/${callId}`] = true;
+      updates[`calling/historyByUser/${recipientUid}/${callId}`] = true;
+      updates[`calling/incoming/${recipientUid}/${callId}`] = true;
+      await db.ref().update(updates);
+    } catch (error) {
+      await Promise.all([releaseCallUser(user.uid, callId), releaseCallUser(recipientUid, callId)]);
+      throw error;
+    }
+    const recipientDevices = Object.values(recipient.devices || {}).filter(device => device?.playerId && device.preferences?.notifications !== false);
+    if (recipientDevices.length) {
+      const callUrl = new URL(CALLING_APP_URL);
+      callUrl.searchParams.set('incomingCall', callId);
+      const url = callUrl.toString();
+      try {
+        await sendOneSignalNotification(recipientDevices.map(device => device.playerId), {
+          title: `${caller.name} is calling`,
+          body: `Incoming ${type === 'video' ? 'video' : 'voice'} call`
+        }, { callId, callType: type, url, icon: caller.photoURL || '' });
+      } catch (error) { console.warn('Call push could not be sent:', error.message); }
+    }
+    res.status(201).json({ call });
+  } catch (error) { callError(res, error); }
+});
+
+app.get('/calling/incoming', async (req, res) => {
+  try {
+    const user = await callingUser(req);
+    const index = (await db.ref(`calling/incoming/${user.uid}`).once('value')).val() || {};
+    const entries = await Promise.all(Object.keys(index).map(async callId => [callId, (await db.ref(`calling/calls/${callId}`).once('value')).val()]));
+    const calls = [];
+    for (const [callId, call] of entries) {
+      if (call?.status === 'ringing' && call.expiresAt > Date.now()) calls.push(call);
+      else {
+        if (call?.status === 'ringing' && call.expiresAt <= Date.now()) {
+          await db.ref(`calling/calls/${callId}`).update({ status: 'missed', endedAt: Date.now(), updatedAt: Date.now() });
+          if (call) await releaseCallIndexes({ ...call, callId });
+          await db.ref(`calling/signals/${callId}`).remove();
+        } else await db.ref(`calling/incoming/${user.uid}/${callId}`).remove();
+      }
+    }
+    res.json({ calls });
+  } catch (error) { callError(res, error); }
+});
+
+app.get('/calling/history', async (req, res) => {
+  try {
+    const user = await callingUser(req);
+    const index = (await db.ref(`calling/historyByUser/${user.uid}`).orderByKey().limitToLast(100).once('value')).val() || {};
+    const now = Date.now();
+    const entries = await Promise.all(Object.keys(index).map(async callId => [callId, (await db.ref(`calling/calls/${callId}`).once('value')).val()]));
+    const calls = [];
+    for (const [callId, call] of entries) {
+      if (!call) continue;
+      if (['ringing', 'accepted'].includes(call.status) && call.expiresAt <= now) {
+        const status = call.status === 'ringing' ? 'missed' : 'ended';
+        call.status = status; call.endedAt = now;
+        await Promise.all([
+          db.ref(`calling/calls/${callId}`).update({ status, endedAt: now, updatedAt: now }),
+          db.ref(`calling/signals/${callId}`).remove(),
+          releaseCallIndexes({ ...call, callId })
+        ]);
+      }
+      calls.push(call);
+    }
+    calls.sort((a, b) => b.createdAt - a.createdAt);
+    calls.splice(100);
+    res.json({ calls });
+  } catch (error) { callError(res, error); }
+});
+
+app.post('/calling/calls/:callId/respond', async (req, res) => {
+  try {
+    const user = await callingUser(req);
+    const { ref, call } = await participantCall(user.uid, req.params.callId);
+    if (call.recipientUid !== user.uid || call.status !== 'ringing' || call.expiresAt <= Date.now()) throw Object.assign(new Error('This call is no longer available'), { status: 409 });
+    const accepted = req.body?.action === 'accept';
+    if (!accepted && req.body?.action !== 'reject') throw Object.assign(new Error('Invalid call response'), { status: 400 });
+    const now = Date.now();
+    const updated = { ...call, status: accepted ? 'accepted' : 'rejected', answeredAt: accepted ? now : null, endedAt: accepted ? null : now, expiresAt: accepted ? now + 21600000 : call.expiresAt, updatedAt: now };
+    await ref.set(updated);
+    if (accepted) await db.ref(`calling/incoming/${call.recipientUid}/${call.callId}`).remove();
+    else {
+      await releaseCallIndexes(call);
+      await db.ref(`calling/signals/${req.params.callId}`).remove();
+    }
+    res.json({ call: updated });
+  } catch (error) { callError(res, error); }
+});
+
+app.post('/calling/calls/:callId/end', async (req, res) => {
+  try {
+    const user = await callingUser(req);
+    const { ref, call } = await participantCall(user.uid, req.params.callId);
+    if (['ended', 'rejected', 'missed', 'cancelled'].includes(call.status)) return res.json({ call });
+    const status = call.status === 'ringing' ? (call.callerUid === user.uid ? 'cancelled' : 'missed') : 'ended';
+    const updated = { ...call, status, endedAt: Date.now(), updatedAt: Date.now() };
+    await ref.set(updated);
+    await Promise.all([releaseCallIndexes(call), db.ref(`calling/signals/${req.params.callId}`).remove()]);
+    res.json({ call: updated });
+  } catch (error) { callError(res, error); }
+});
+
+app.get('/calling/calls/:callId', async (req, res) => {
+  try {
+    const user = await callingUser(req);
+    const { call } = await participantCall(user.uid, req.params.callId);
+    if (['ringing', 'accepted'].includes(call.status) && call.expiresAt <= Date.now()) {
+      const now = Date.now();
+      const updated = { ...call, status: call.status === 'ringing' ? 'missed' : 'ended', endedAt: now, updatedAt: now };
+      await db.ref(`calling/calls/${req.params.callId}`).set(updated);
+      await Promise.all([releaseCallIndexes(call), db.ref(`calling/signals/${req.params.callId}`).remove()]);
+      return res.json({ call: updated });
+    }
+    res.json({ call });
+  } catch (error) { callError(res, error); }
+});
+
+app.post('/calling/calls/:callId/signals', async (req, res) => {
+  try {
+    const user = await callingUser(req);
+    const { call } = await participantCall(user.uid, req.params.callId);
+    if (call.status !== 'accepted') throw Object.assign(new Error('Call is not active'), { status: 409 });
+    const { kind, payload } = req.body || {};
+    if (!['offer', 'answer', 'candidate'].includes(kind) || !payload || JSON.stringify(payload).length > 20000) throw Object.assign(new Error('Invalid call signal'), { status: 400 });
+    if (kind === 'offer' && user.uid !== call.callerUid || kind === 'answer' && user.uid !== call.recipientUid) throw Object.assign(new Error('Invalid signaling participant'), { status: 403 });
+    const signalRef = db.ref(`calling/signals/${req.params.callId}`).push();
+    await signalRef.set({ fromUid: user.uid, kind, payload, createdAt: Date.now() });
+    res.status(201).json({ id: signalRef.key });
+  } catch (error) { callError(res, error); }
+});
+
+app.get('/calling/calls/:callId/signals', async (req, res) => {
+  try {
+    const user = await callingUser(req);
+    const { call } = await participantCall(user.uid, req.params.callId);
+    if (call.status !== 'accepted') return res.json({ signals: [] });
+    const snap = await db.ref(`calling/signals/${req.params.callId}`).once('value');
+    const signals = Object.entries(snap.val() || {}).filter(([, signal]) => signal?.fromUid !== user.uid && (!req.query.after || Number(signal.createdAt) > Number(req.query.after)))
+      .map(([id, signal]) => ({ id, ...signal }));
+    res.json({ signals });
+  } catch (error) { callError(res, error); }
+});
 
 // Protected test endpoint to send to a single token
 app.post('/send-test', async (req, res) => {

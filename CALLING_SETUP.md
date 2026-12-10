@@ -1,0 +1,39 @@
+# Calling feature setup
+
+Calling uses the existing Firebase project (`secret-notes-6c2ca`), the existing Render push server, and the existing OneSignal app and worker. Supabase, Cloudinary, and EmailJS are unchanged.
+
+## Firebase
+
+1. In Firebase Console for `secret-notes-6c2ca`, open **Authentication → Sign-in method** and enable **Google** and **Email/Password**.
+2. Add the production GitHub Pages domain and any custom domain to **Authentication → Settings → Authorized domains**. Add localhost only for local development.
+3. Deploy the checked-in Realtime Database rules before publishing the calling UI:
+
+   ```sh
+   firebase deploy --only database --project secret-notes-6c2ca
+   ```
+
+   The rules grant the same access to the existing chat roots that the current application uses, while denying browser reads and writes under `/calling`. Calling records and WebRTC signaling are accessed only through authenticated Render endpoints. Check the Firebase Console rules after deployment.
+
+## Render and TURN
+
+The existing Render service needs its current Firebase Admin credentials and OneSignal App ID/REST key. The calling endpoints use those existing secrets. Set these additional environment variables:
+
+- `CALLING_APP_URL=https://bhavishya369.github.io/Bhavishya/login.html` (use the actual deployed site URL if it differs)
+- `TURN_SERVER_URL=turn:turn.example.net:3478?transport=udp,turn:turn.example.net:3478?transport=tcp,turns:turn.example.net:5349`
+- `TURN_SHARED_SECRET=<same secret configured on your TURN server>`
+
+Run a TURN service that supports coturn's time-limited shared-secret credentials (`use-auth-secret` and `static-auth-secret`). The Render API issues one-hour credentials and returns them only to a signed-in calling account. Permit the TURN service's UDP/TCP listening ports and relay port range through its firewall. Use a TLS TURN endpoint for networks that block UDP. Render's existing HTTP service is not itself a TURN relay.
+
+Calls can still connect with STUN when TURN is unavailable, but restrictive NATs and firewalls may prevent those connections. Configure TURN for reliable production use.
+
+## Release
+
+1. Enable the Firebase providers and authorized domains above.
+2. Deploy database rules before enabling the calling UI.
+3. Add the Render environment variables, deploy the existing Render service, and verify `/health` reports `calling.available`, `calling.pushConfigured`, and `calling.turnConfigured` as `true`.
+4. Publish `login.html`, `login.js` dependencies, `calling.js`, and `calling.css` together. Keep the existing OneSignal workers at their current paths; no second OneSignal app or worker is used.
+5. Confirm the site is served over HTTPS. Microphone and camera access require a secure context. Each recipient must sign into Calling, grant browser notification permission, and have an active OneSignal web subscription for push delivery.
+
+Email/password calling accounts require email verification and a password of at least 12 characters. Google sign-in uses the account's Firebase Auth UID. Calling preferences are stored per browser/device in local storage and synced to that device's calling subscription record.
+
+Incoming OneSignal notifications open the site to the incoming-call screen. Delivery after a browser is closed depends on browser and operating system push support, the user's notification permission, and the device's push subscription. The page cannot ring or vibrate while fully closed, and closed-browser delivery cannot be guaranteed on every platform.
