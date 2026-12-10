@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Bhavishya Call Alerts</string>
+    <color name="call_icon_background">#050713</color>
+    <string name="app_name">Bhavishya Calling Plugin</string>
     <style name="CallAlertsTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#6A59E7</item>
