@@ -19,6 +19,10 @@
   let pollTimer = 0;
   let signalTimer = 0;
   let ringtoneTimer = 0;
+  let ringbackContext = null;
+  let ringbackTimer = 0;
+  let ringbackOscillators = [];
+  let ringbackActive = false;
   let vibrationTimer = 0;
   let callStartedAt = 0;
   let mediaAccessMessage = '';
@@ -500,11 +504,12 @@
     try {
       selectedCallType = type;
       mediaAccessMessage = '';
+      startRingback();
       await syncProfile();
       const { call } = await api('/calling/calls', { method: 'POST', body: { recipientUid: user.uid, type } });
       activeCall = call;
       closeHub(); renderCallScreen(call, false); startCallPolling();
-    } catch (error) { notify(error.message, true); }
+    } catch (error) { stopRingback(); notify(error.message, true); }
   }
   function renderCallScreen(call, incoming) {
     const screen = document.getElementById('callingScreen');
@@ -540,6 +545,7 @@
       const { call } = await api(`/calling/calls/${encodeURIComponent(activeCall.callId)}`);
       activeCall = call;
       if (call.status === 'accepted') {
+        stopRingback();
         const screen = document.getElementById('callingScreen');
         screen.classList.remove('incoming');
         document.getElementById('callAccept').hidden = true;
@@ -588,6 +594,7 @@
         }
         document.getElementById('callAccept').hidden = true;
       } else if (['rejected', 'ended', 'missed', 'cancelled'].includes(call.status)) {
+        stopRingback();
         const message = call.status === 'rejected' ? 'Call declined' : call.status === 'missed' ? 'Call unanswered' : call.status === 'cancelled' ? 'Call cancelled' : 'Call ended';
         document.getElementById('callStatusText').textContent = message;
         setTimeout(() => closeCall(message), 1100);
@@ -794,7 +801,7 @@
     closeCall('Call ended');
   }
   function closeCall(message = 'Call ended') {
-    stopRingtone(); stopVibration(); clearInterval(pollTimer); clearInterval(signalTimer);
+    stopRingback(); stopRingtone(); stopVibration(); clearInterval(pollTimer); clearInterval(signalTimer);
     if (peer) { peer.ontrack = null; peer.onicecandidate = null; peer.close(); peer = null; }
     localStream?.getTracks().forEach(track => track.stop()); localStream = null;
     remoteStream?.getTracks().forEach(track => track.stop()); remoteStream = null;
@@ -970,6 +977,59 @@
     } catch (error) {
       document.getElementById('callAudioOutputStatus').textContent = error.message || 'Could not select an audio output.';
     }
+  }
+
+  function startRingback() {
+    if (ringbackActive) return;
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    try {
+      ringbackContext ||= new AudioContextClass();
+      ringbackActive = true;
+      const screen = document.getElementById('callingScreen');
+      if (screen) screen.dataset.ringbackActive = 'false';
+      ringbackContext.resume().then(() => {
+        if (!ringbackActive) return;
+        const playPattern = () => {
+          if (!ringbackActive) return stopRingback();
+          const playBurst = (delay) => {
+            [440, 480].forEach(frequency => {
+              const oscillator = ringbackContext.createOscillator();
+              const gain = ringbackContext.createGain();
+              oscillator.type = 'sine';
+              oscillator.frequency.value = frequency;
+              gain.gain.setValueAtTime(0.0001, ringbackContext.currentTime + delay);
+              gain.gain.exponentialRampToValueAtTime(0.055, ringbackContext.currentTime + delay + 0.035);
+              gain.gain.setValueAtTime(0.055, ringbackContext.currentTime + delay + 0.28);
+              gain.gain.exponentialRampToValueAtTime(0.0001, ringbackContext.currentTime + delay + 0.36);
+              oscillator.connect(gain);
+              gain.connect(ringbackContext.destination);
+              oscillator.start(ringbackContext.currentTime + delay);
+              oscillator.stop(ringbackContext.currentTime + delay + 0.38);
+              ringbackOscillators.push(oscillator);
+              oscillator.onended = () => { ringbackOscillators = ringbackOscillators.filter(item => item !== oscillator); };
+            });
+          };
+          playBurst(0);
+          playBurst(0.58);
+          if (screen) screen.dataset.ringbackActive = 'true';
+        };
+        playPattern();
+        ringbackTimer = setInterval(playPattern, 4000);
+      }).catch(() => stopRingback());
+    } catch (error) {
+      stopRingback();
+      console.info('Outgoing call ringback is unavailable:', error.message);
+    }
+  }
+  function stopRingback() {
+    ringbackActive = false;
+    clearInterval(ringbackTimer);
+    ringbackTimer = 0;
+    ringbackOscillators.forEach(oscillator => { try { oscillator.stop(); } catch (_) {} });
+    ringbackOscillators = [];
+    const screen = document.getElementById('callingScreen');
+    if (screen) screen.dataset.ringbackActive = 'false';
   }
 
   function startRingtone(preview = false) {
