@@ -26,7 +26,7 @@ Run a TURN service that supports coturn's time-limited shared-secret credentials
 
 Calls can still connect with STUN when TURN is unavailable, but restrictive NATs and firewalls may prevent those connections. Configure TURN for reliable production use.
 
-On desktop, video capture targets up to 720p at 30 fps, while audio requests low-latency capture with echo cancellation and noise suppression. Signaling checks run frequently during calls to reduce setup delay; real call latency still depends on the network path and TURN availability.
+Video calls request 720p (1280×720) at 30 fps on desktop and mobile, with ideal constraints so browsers can adapt to the camera, device load, and network conditions. Actual resolution and frame rate depend on device and connection capability; the browser may negotiate a lower quality to keep the call stable. Audio requests low-latency capture with echo cancellation and noise suppression. Signaling checks run frequently during calls to reduce setup delay; real call latency still depends on the network path and TURN availability.
 
 ## Release
 
