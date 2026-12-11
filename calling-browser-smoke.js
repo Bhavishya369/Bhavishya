@@ -379,6 +379,7 @@ async function runCall(alice, bob, type) {
   await alice.locator('#callingBackdrop:not([hidden])').waitFor({ state: 'visible' });
   await alice.getByRole('button', { name }).click();
   await bob.locator('#callingScreen.incoming').waitFor({ state: 'visible', timeout: 15000 });
+  await alice.waitForFunction(() => document.getElementById('callingScreen')?.dataset.ringbackActive === 'true', null, { timeout: 5000 });
   await bob.setViewportSize({ width: 320, height: 480 });
   await assertNoMobileOverlap(bob, `${type} incoming 320x480`);
   await assertIncomingCallControls(bob, `${type} incoming 320x480`);
@@ -387,6 +388,8 @@ async function runCall(alice, bob, type) {
     waitForConnection(alice, `${type} Alice`),
     waitForConnection(bob, `${type} Bob`)
   ]);
+  const ringbackStopped = await alice.locator('#callingScreen').evaluate(screen => screen.dataset.ringbackActive === 'false');
+  if (!ringbackStopped) throw new Error(`${type}: outgoing ringback continued after the recipient accepted`);
   if (await alice.locator('#callEnableMedia').isVisible() || await bob.locator('#callEnableMedia').isVisible()) {
     throw new Error(`${type}: microphone permission was already granted but the enable-media button is still visible`);
   }
