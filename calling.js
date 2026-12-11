@@ -602,10 +602,15 @@
     const state = peer?.connectionState || 'connecting';
     return state === 'connected' ? 'Connected' : state === 'disconnected' ? 'Reconnecting…' : state === 'failed' ? 'Network connection failed' : 'Connecting…';
   }
-  function desktopVideoConstraints() {
-    return window.matchMedia?.('(min-width: 900px) and (hover: hover) and (pointer: fine)').matches
-      ? { width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 }, frameRate: { ideal: 30, max: 30 } }
-      : true;
+  function videoCallConstraints() {
+    // Request 720p/30fps on both desktop and mobile. "ideal" values let the
+    // browser adapt to the camera, device load, and available network capacity.
+    return {
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
+      aspectRatio: { ideal: 16 / 9 },
+      frameRate: { ideal: 30 }
+    };
   }
   async function acquireCallMedia(call) {
     if (localStream) return localStream;
@@ -613,7 +618,7 @@
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser does not support microphone or camera access.');
     prepareCallAudioSession();
     const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, latency: { ideal: 0.02 } };
-    const video = call.type === 'video' ? desktopVideoConstraints() : false;
+    const video = call.type === 'video' ? videoCallConstraints() : false;
     localStream = await navigator.mediaDevices.getUserMedia({ audio, video });
     return localStream;
   }
