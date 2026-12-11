@@ -1,0 +1,60 @@
+name: Calling browser smoke test
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "calling.js"
+      - "calling.css"
+      - "calling-browser-smoke.js"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/calling-smoke.yml"
+  push:
+    branches: [main]
+    paths:
+      - "calling.js"
+      - "calling.css"
+      - "calling-browser-smoke.js"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/calling-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: calling-smoke-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  calling-smoke:
+    name: Two-browser calling test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install project dependencies
+        run: npm ci
+
+      - name: Install Chromium and system dependencies
+        run: npx playwright-core install --with-deps chromium
+
+      - name: Run calling browser smoke test
+        run: |
+          CHROME_PATH="$(find "$HOME/.cache/ms-playwright" -type f -name chrome | head -n 1)"
+          if [ -z "$CHROME_PATH" ]; then
+            echo "Chromium executable was not found after installation."
+            exit 1
+          fi
+          echo "Using Chromium: $CHROME_PATH"
+          CHROME_PATH="$CHROME_PATH" npm run test:calling
