@@ -945,6 +945,18 @@ app.get('/calling/history', async (req, res) => {
   } catch (error) { callError(res, error); }
 });
 
+app.post('/calling/calls/:callId/ringing', async (req, res) => {
+  try {
+    const user = await callingUser(req);
+    const { ref, call } = await participantCall(user.uid, req.params.callId);
+    if (call.recipientUid !== user.uid || call.status !== 'ringing' || call.expiresAt <= Date.now()) throw Object.assign(new Error('This call is no longer ringing'), { status: 409 });
+    if (call.recipientRingingAt) return res.json({ call });
+    const updated = { ...call, recipientRingingAt: Date.now(), updatedAt: Date.now() };
+    await ref.update({ recipientRingingAt: updated.recipientRingingAt, updatedAt: updated.updatedAt });
+    res.json({ call: updated });
+  } catch (error) { callError(res, error); }
+});
+
 app.post('/calling/calls/:callId/respond', async (req, res) => {
   try {
     const user = await callingUser(req);
