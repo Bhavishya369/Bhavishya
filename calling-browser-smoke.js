@@ -127,6 +127,13 @@ function makeServer() {
         const incoming = [...calls.values()].filter(call => call.recipientUid === user.uid && call.status === 'ringing');
         return json(res, 200, { calls: incoming });
       }
+      if (parts[0] === 'calling' && parts[1] === 'calls' && parts.length === 4 && parts[3] === 'ringing' && req.method === 'POST') {
+        const call = calls.get(callId);
+        if (!call || call.recipientUid !== user.uid || call.status !== 'ringing') return json(res, 409, { error: 'Call unavailable' });
+        call.recipientRingingAt ||= Date.now();
+        call.updatedAt = Date.now();
+        return json(res, 200, { call });
+      }
       if (url.pathname === '/calling/ice' && req.method === 'GET') return json(res, 200, { iceServers: [] });
       if (url.pathname === '/calling/calls' && req.method === 'POST') {
         const body = await readJson(req);
@@ -378,7 +385,10 @@ async function runCall(alice, bob, type) {
   await alice.locator(buttonId).click();
   await alice.locator('#callingBackdrop:not([hidden])').waitFor({ state: 'visible' });
   await alice.getByRole('button', { name }).click();
+  await alice.locator('#callStatusText').waitFor({ state: 'visible' });
+  await alice.waitForFunction(() => document.getElementById('callStatusText')?.textContent === 'Calling…', null, { timeout: 5000 });
   await bob.locator('#callingScreen.incoming').waitFor({ state: 'visible', timeout: 15000 });
+  await alice.waitForFunction(() => document.getElementById('callStatusText')?.textContent === 'Ringing…', null, { timeout: 5000 });
   await alice.waitForFunction(() => document.getElementById('callingScreen')?.dataset.ringbackActive === 'true', null, { timeout: 5000 });
   await bob.setViewportSize({ width: 320, height: 480 });
   await assertNoMobileOverlap(bob, `${type} incoming 320x480`);
