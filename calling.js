@@ -991,7 +991,7 @@
       ringbackContext.resume().then(() => {
         if (!ringbackActive) return;
         const playPattern = () => {
-          if (!ringbackActive || !activeCall || activeCall.status !== 'ringing') return stopRingback();
+          if (!ringbackActive) return stopRingback();
           const playBurst = (delay) => {
             [440, 480].forEach(frequency => {
               const oscillator = ringbackContext.createOscillator();
