@@ -593,10 +593,10 @@ async function activeCallForUser(uid) {
   return null;
 }
 
-async function reserveCallUser(uid, callId) {
-  if (await activeCallForUser(uid)) throw Object.assign(new Error('A participant is already on a call'), { status: 409 });
+async function reserveCallUser(uid, callId, busyMessage = 'You are already on another call') {
+  if (await activeCallForUser(uid)) throw Object.assign(new Error(busyMessage), { status: 409 });
   const result = await db.ref(`calling/active/${uid}`).transaction(current => current == null ? callId : undefined);
-  if (!result.committed) throw Object.assign(new Error('A participant is already on a call'), { status: 409 });
+  if (!result.committed) throw Object.assign(new Error(busyMessage), { status: 409 });
 }
 
 async function releaseCallUser(uid, callId) {
@@ -883,7 +883,7 @@ app.post('/calling/calls', async (req, res) => {
       type, status: 'ringing', createdAt: now, updatedAt: now, expiresAt: now + 45000
     };
     await reserveCallUser(user.uid, callId);
-    try { await reserveCallUser(recipientUid, callId); }
+    try { await reserveCallUser(recipientUid, callId, 'Recipient is already on another call'); }
     catch (error) { await releaseCallUser(user.uid, callId); throw error; }
     try {
       const updates = {};
