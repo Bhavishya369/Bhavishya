@@ -544,6 +544,9 @@
     try {
       const { call } = await api(`/calling/calls/${encodeURIComponent(activeCall.callId)}`);
       activeCall = call;
+      if (call.status === 'ringing' && call.callerUid === auth.currentUser.uid) {
+        document.getElementById('callStatusText').textContent = call.recipientRingingAt ? 'Ringing…' : 'Calling…';
+      }
       if (call.status === 'accepted') {
         stopRingback();
         const screen = document.getElementById('callingScreen');
@@ -731,8 +734,9 @@
       const call = calls.find(item => item.status === 'ringing' && !incomingIds.has(item.callId)
         && (!requestedCallId || item.callId === requestedCallId));
       if (!call) return;
-      incomingIds.add(call.callId); activeCall = call; mediaAccessMessage = '';
-      renderCallScreen(call, true);
+      const { call: acknowledgedCall } = await api(`/calling/calls/${encodeURIComponent(call.callId)}/ringing`, { method: 'POST', body: {} });
+      incomingIds.add(call.callId); activeCall = acknowledgedCall || call; mediaAccessMessage = '';
+      renderCallScreen(activeCall, true);
       if (requestedCallId) history.replaceState(null, '', `${location.pathname}${location.hash}`);
       if (prefs.notifications && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
         try { new Notification(`${call.callerName} is calling`, { body: `Incoming ${call.type} call`, icon: call.callerPhoto || undefined, tag: call.callId }); } catch (_) {}
