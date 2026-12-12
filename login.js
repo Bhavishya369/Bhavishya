@@ -6884,6 +6884,7 @@ async function initializeChatApp() {
   }
 
   function removeStalePresence(id) {
+    if (!isAdmin && id !== presenceSessionId) return;
     db.ref(`status/${id}`).transaction((user) => {
       if (!user || !user.online || isPresenceFresh(user)) return;
       return null;
