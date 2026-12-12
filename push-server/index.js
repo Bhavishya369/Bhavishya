@@ -3,7 +3,7 @@ const express = require('express');
 const admin = require('firebase-admin');
 const crypto = require('crypto');
 const { registerPrivateChannelRoutes } = require('./private-channels');
-const { registerMessengerAuthRoutes } = require('./messenger-auth');
+const { registerMessengerAuthRoutes, migrateLegacyMessengerCredentials } = require('./messenger-auth');
 const { issueNativeLinkCode, resolveNativeLinkCode } = require('./native-link-codes');
 const {
   hashDesktopDeviceSecret,
@@ -1203,6 +1203,19 @@ registerPrivateChannelRoutes(app, {
   supabaseServiceRoleKey: SUPABASE_SERVICE_ROLE_KEY
 });
 
-app.listen(port, () => console.log('Push server listening on port', port));
+async function startServer() {
+  if (db) {
+    const migration = await migrateLegacyMessengerCredentials(db);
+    if (migration.migrated) {
+      console.log('Migrated legacy messenger credentials into private server-only storage:', migration.users);
+    }
+  }
+  app.listen(port, () => console.log('Push server listening on port', port));
+}
+
+startServer().catch(error => {
+  console.error('Push server startup security migration failed:', error.message);
+  process.exit(1);
+});
 
 
