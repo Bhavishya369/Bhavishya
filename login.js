@@ -2172,43 +2172,26 @@ function extractChannel(roboId) {
   return 'general'; // Default to general chat
 }
 
-function getUserCredentialRef(userName) {
-  return db.ref(`users/${getFirebaseSafeUserKey(userName)}/loginCredential`);
-}
-
-function bytesToHex(bytes) {
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
-async function hashUserPassword(password, salt) {
-  const input = new TextEncoder().encode(`${salt}:${password}`);
-  const digest = await crypto.subtle.digest('SHA-256', input);
-  return bytesToHex(new Uint8Array(digest));
-}
-
-async function checkUserPassword(userName, password) {
-  try {
-    const snapshot = await getUserCredentialRef(userName).once('value');
-    const credential = snapshot.val();
-    if (!credential?.salt || !credential?.passwordHash) {
-      return { configured: false, valid: false };
-    }
-    const passwordHash = await hashUserPassword(password, credential.salt);
-    return { configured: true, valid: passwordHash === credential.passwordHash };
-  } catch (error) {
-    console.error('Error checking user password:', error);
-    return { configured: true, valid: false };
-  }
+async function messengerAuthRequest(path, body, idToken = '') {
+  const response = await fetch(`${PUSH_SERVER_URL}${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+    },
+    body: JSON.stringify(body || {})
+  });
+  const result = await response.json().catch(() => ({}));
+  if (response.status === 401 && path === '/auth/login') return { allowed: false };
+  if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
+  return result;
 }
 
 async function saveUserPassword(password) {
-  const salt = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
-  const passwordHash = await hashUserPassword(password, salt);
-  await getUserCredentialRef(username).set({
-    salt,
-    passwordHash,
-    updatedAt: firebase.database.ServerValue.TIMESTAMP
-  });
+  const currentUser = firebase.auth().currentUser;
+  if (!currentUser) throw new Error('Your sign-in expired. Sign in again before changing your password.');
+  const idToken = await currentUser.getIdToken();
+  await messengerAuthRequest('/auth/change-password', { password }, idToken);
 }
 
 // Date formatting function (like WhatsApp)
@@ -4635,41 +4618,20 @@ function createLinkPreviewHTML(previewData) {
 
 async function checkSecretAndProceed(data) {
   try {
-    const roboId = data.robo_id || '';
-    const isPrivateChannelLogin = /^p-\d{3}$/i.test(roboId);
-    if (!isPrivateChannelLogin) {
-      const newRef = db.ref("loginAttempts").push();
-      await newRef.set(data);
-    }
-
-    // Check admin password from Firebase
-    const secretCode2Ref = db.ref("secretCode2");
-    const secretCode2Snap = await secretCode2Ref.once('value');
-    const adminSecretCode = secretCode2Snap.exists() ? String(secretCode2Snap.val()).trim() : '';
-    const isAdminLogin = adminSecretCode && String(data.password || '').trim() === adminSecretCode;
-
-    if (isAdminLogin) {
-      isAdmin = true;
-      userChannel = 'admin';
-    } else {
-      isAdmin = false;
-      userChannel = extractChannel(roboId);
-    }
-
-    const passwordCheck = !isAdminLogin
-      ? await checkUserPassword(data.username, data.password)
-      : { configured: false, valid: false };
-
-    const secretSnap = await db.ref("secretCode").once('value');
-    const secretCode = secretSnap.exists() ? String(secretSnap.val()).trim() : "";
-    const containsSecret = Object.values(data).some(value =>
-      value && typeof value === 'string' && value.includes(secretCode)
-    );
-
-    const isAllowedLogin = isAdminLogin || passwordCheck.valid || (!passwordCheck.configured && containsSecret);
-
+    const authResult = await messengerAuthRequest('/auth/login', {
+      username: data.username,
+      password: data.password,
+      robo_id: data.robo_id
+    });
+    const isAllowedLogin = authResult.allowed === true;
     if (isAllowedLogin) {
-      username = (data.username || data.robo_id || `User${Math.floor(Math.random() * 1000)}`).trim();
+      username = authResult.username;
+      userChannel = authResult.channel;
+      isAdmin = authResult.isAdmin === true;
+      if (!authResult.privateChannel) {
+        if (!authResult.token) throw new Error('The sign-in service did not return a secure session.');
+        await firebase.auth().signInWithCustomToken(authResult.token);
+      }
       if (/^p-\d{3}$/.test(userChannel)) {
         const previousChannel = localStorage.getItem('user_channel') || 'general';
         localStorage.setItem(
@@ -14067,11 +14029,42 @@ function updateLoginBackground() {
 window.addEventListener('online', updateLoginBackground);
 window.addEventListener('offline', updateLoginBackground);
 
+function waitForMessengerAuthState() {
+  return new Promise((resolve) => {
+    let unsubscribe = null;
+    unsubscribe = firebase.auth().onAuthStateChanged((user) => {
+      if (unsubscribe) unsubscribe();
+      resolve(user || null);
+    }, () => resolve(null));
+  });
+}
+
 window.addEventListener("DOMContentLoaded", async () => {
   updateLoginBackground();
   // Check if user is already logged in AND session is still valid
   const storedUsername = localStorage.getItem('chat_username');
-  const isSessionValid = sessionStorage.getItem('session_valid') === 'true';
+  let isSessionValid = sessionStorage.getItem('session_valid') === 'true';
+
+  // A same-tab reload may restore the messenger UI only when Firebase also
+  // restores the signed-in custom-token session for this account and channel.
+  if (storedUsername && isSessionValid) {
+    const restoredChannel = localStorage.getItem('user_channel') || 'general';
+    if (!/^p-\\d{3}$/.test(restoredChannel)) {
+      const authUser = await waitForMessengerAuthState();
+      let claims = {};
+      try {
+        claims = authUser ? (await authUser.getIdTokenResult()).claims || {} : {};
+      } catch (_) {}
+      const adminStored = localStorage.getItem('user_is_admin') === 'true';
+      const validAdminSession = adminStored && claims.admin === true;
+      const validUserSession = !adminStored &&
+        claims.admin !== true &&
+        typeof claims.username === 'string' &&
+        normalizeName(claims.username) === normalizeName(storedUsername) &&
+        claims.channel === restoredChannel;
+      if (!validAdminSession && !validUserSession) isSessionValid = false;
+    }
+  }
   
   // Only auto-login if BOTH conditions are true:
   // 1. Username is stored in localStorage (from previous session)
