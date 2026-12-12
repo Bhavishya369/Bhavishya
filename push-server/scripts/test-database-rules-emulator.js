@@ -82,15 +82,16 @@ async function main() {
     }));
     await assertSucceeds(set(ref(alice, 'chat/g1/text'), 'Edited by Alice'));
     await assertFails(set(ref(alice, 'chat/g2/text'), 'Edited by Alice'));
-    await assertFails(remove(ref(alice, 'chat/g2')));
-    await assertSucceeds(remove(ref(alice, 'chat/g1')));
-    await assertFails(remove(ref(alice, 'chat/c1')));
     await assertSucceeds(set(ref(alice, 'chat/g2/seenBy/alice'), { name: 'Alice' }));
     await assertFails(set(ref(alice, 'chat/g1/seenBy/bob'), { name: 'Bob' }));
 
     await assertSucceeds(get(ref(alice, 'reactions/g1')));
     await assertFails(get(ref(alice, 'reactions/c1')));
     await assertFails(set(ref(alice, 'reactions/g1/👍/alice'), 'forged'));
+
+    await assertFails(remove(ref(alice, 'chat/g2')));
+    await assertSucceeds(remove(ref(alice, 'chat/g1')));
+    await assertFails(remove(ref(alice, 'chat/c1')));
 
     await assertSucceeds(get(query(ref(alice, 'status'), orderByChild('channel'), equalTo('general'))));
     await assertFails(get(ref(alice, 'status')));
