@@ -13573,12 +13573,12 @@ async function populateRecentChatsList() {
       const renameQueries = isAdmin
         ? [db.ref('chat').orderByChild('userId').equalTo(oldUserId).once('value')]
         : userChannel === 'general'
-          ? Promise.all([
+          ? [
               db.ref('chat').orderByChild('channel').equalTo('general').once('value'),
               db.ref('chat').orderByChild('channel').equalTo(null).once('value')
-            ])
+            ]
           : [db.ref('chat').orderByChild('channel').equalTo(userChannel).once('value')];
-      Promise.resolve(renameQueries).then(snapshots => {
+      Promise.all(renameQueries).then(snapshots => {
         const updates = [];
         snapshots.forEach(snapshot => snapshot.forEach(childSnap => {
           if (childSnap.val()?.userId === oldUserId) {
