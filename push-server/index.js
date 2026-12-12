@@ -3,6 +3,13 @@ const express = require('express');
 const admin = require('firebase-admin');
 const crypto = require('crypto');
 const { registerPrivateChannelRoutes } = require('./private-channels');
+const {
+  getMessengerChannel,
+  getMessengerUid,
+  timingSafeTextEqual,
+  validateLoginInput,
+  verifyLegacyPassword
+} = require('./messenger-auth');
 const { issueNativeLinkCode, resolveNativeLinkCode } = require('./native-link-codes');
 const {
   hashDesktopDeviceSecret,
@@ -49,6 +56,7 @@ const TURN_SERVER_URLS = (process.env.TURN_SERVER_URL || '').split(',').map(valu
 const TURN_SHARED_SECRET = process.env.TURN_SHARED_SECRET || '';
 const CALLING_APP_URL = process.env.CALLING_APP_URL || 'https://bhavishya369.github.io/Bhavishya/login.html';
 const callingLoginAttempts = new Map();
+const messengerLoginAttempts = new Map();
 const DUMMY_CALLING_SALT = Buffer.alloc(16, 31).toString('base64url');
 const CLOUDINARY_CLOUD_NAME = process.env.CLOUDINARY_CLOUD_NAME || '';
 const CLOUDINARY_API_KEY = process.env.CLOUDINARY_API_KEY || '';
@@ -1183,6 +1191,94 @@ app.post('/summon-user', async (req, res) => {
   } catch (err) {
     console.error('summon-user error', err);
     res.status(500).json({ error: err.message || String(err) });
+  }
+});
+
+function allowMessengerLogin(req, username) {
+  const now = Date.now();
+  for (const [key, record] of messengerLoginAttempts) {
+    if (now - record.startedAt > 15 * 60 * 1000) messengerLoginAttempts.delete(key);
+  }
+  const address = crypto.createHash('sha256')
+    .update(String(req.ip || req.socket?.remoteAddress || 'unknown'))
+    .digest('hex');
+  const key = `${address}:${String(username).toLowerCase()}`;
+  const record = messengerLoginAttempts.get(key);
+  if (!record || now - record.startedAt > 15 * 60 * 1000) {
+    messengerLoginAttempts.set(key, { startedAt: now, count: 1 });
+    return true;
+  }
+  if (record.count >= 8) return false;
+  record.count += 1;
+  return true;
+}
+
+// Legacy Messenger credentials are verified here, never in the browser.
+// The returned Firebase custom token is intended for the Messenger Firebase app.
+app.post('/messenger/auth/login', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+  try {
+    if (!adminApp || !db) {
+      return res.status(503).json({ error: 'Messenger authentication is temporarily unavailable.' });
+    }
+
+    const input = validateLoginInput(req.body || {});
+    if (!input) return res.status(400).json({ error: 'Enter a valid username and password.' });
+    if (!allowMessengerLogin(req, input.username)) {
+      return res.status(429).json({ error: 'Too many login attempts. Try again in 15 minutes.' });
+    }
+
+    const userKey = getFirebaseSafeUserKey(input.username);
+    if (!userKey || userKey === 'unknown') {
+      return res.status(400).json({ error: 'Enter a valid username.' });
+    }
+
+    const [adminSecretSnap, sharedSecretSnap, credentialSnap] = await Promise.all([
+      db.ref('secretCode2').once('value'),
+      db.ref('secretCode').once('value'),
+      db.ref(`users/${userKey}/loginCredential`).once('value')
+    ]);
+
+    const adminSecret = String(adminSecretSnap.val() || '').trim();
+    const isAdmin = Boolean(adminSecret) && timingSafeTextEqual(input.password.trim(), adminSecret);
+    let allowed = isAdmin;
+
+    if (!isAdmin) {
+      const credential = credentialSnap.val();
+      const hasIndividualPassword = Boolean(credential?.salt && credential?.passwordHash);
+      if (hasIndividualPassword) {
+        // An individual password always replaces the shared password for this username.
+        allowed = verifyLegacyPassword(input.password, credential);
+      } else {
+        const sharedSecret = String(sharedSecretSnap.val() || '').trim();
+        // The shared password is accepted only in the password field, not in arbitrary form fields.
+        allowed = Boolean(sharedSecret) && timingSafeTextEqual(input.password.trim(), sharedSecret);
+      }
+    }
+
+    if (!allowed) return res.status(401).json({ error: 'Username or password is incorrect.' });
+
+    const channel = isAdmin ? 'admin' : getMessengerChannel(input.roboId);
+    const uid = getMessengerUid(userKey);
+    const token = await admin.auth(adminApp).createCustomToken(uid, {
+      messenger: true,
+      messengerUsername: input.username,
+      messengerUserKey: userKey,
+      messengerChannel: channel,
+      messengerAdmin: isAdmin
+    });
+
+    return res.json({
+      token,
+      username: input.username,
+      channel,
+      isAdmin,
+      privateChannel: /^p-\\d{3}$/.test(channel)
+    });
+  } catch (error) {
+    console.error('Messenger login failed:', error.message);
+    return res.status(500).json({ error: 'Unable to sign in right now. Please try again.' });
   }
 });
 
