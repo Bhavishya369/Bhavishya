@@ -4699,6 +4699,10 @@ async function checkSecretAndProceed(data) {
       return;
     }
 
+    const submittedUsername = username;
+    username = String(result.username || username).trim();
+    localStorage.setItem(`chat_userId_${username}`, userId);
+    localStorage.setItem(`chat_userId_${submittedUsername}`, userId);
     await messengerAuth.signInWithCustomToken(result.customToken);
     isAdmin = result.isAdmin === true;
     userChannel = String(result.channel || 'general');
