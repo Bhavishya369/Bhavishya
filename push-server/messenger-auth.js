@@ -110,6 +110,7 @@ function registerMessengerAuthRoutes(app, config = {}) {
   const allowLogin = createRateLimiter(LOGIN_WINDOW_MS, LOGIN_MAX_ATTEMPTS);
   const allowPasswordChange = createRateLimiter(PASSWORD_WINDOW_MS, PASSWORD_MAX_ATTEMPTS);
   const allowReactionChanges = createRateLimiter(10 * 1000, 30);
+  const allowPublicSettingsReads = createRateLimiter(60 * 1000, 20);
 
   app.post('/messenger/login', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -336,6 +337,45 @@ function registerMessengerAuthRoutes(app, config = {}) {
       return res.status(401).json({ error: 'Could not update the password. Sign in again and retry.' });
     }
   });
+  app.get('/messenger/public-settings', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!firebaseDb || !firebaseAuth) {
+      return res.status(503).json({ error: 'User settings are temporarily unavailable.' });
+    }
+
+    try {
+      const idToken = getBearerToken(req);
+      if (!idToken) return res.status(401).json({ error: 'Sign in again to view shared settings.' });
+      const decoded = await firebaseAuth.verifyIdToken(idToken);
+      if (decoded.messenger !== true || typeof decoded.userKey !== 'string') {
+        return res.status(403).json({ error: 'A valid messenger session is required.' });
+      }
+      if (!allowPublicSettingsReads(String(decoded.userKey))) {
+        return res.status(429).json({ error: 'Please wait before refreshing shared settings again.' });
+      }
+
+      const snapshot = await firebaseDb.ref('users').once('value');
+      const source = snapshot.val() || {};
+      const users = {};
+      Object.entries(source).forEach(([key, value]) => {
+        if (!value || typeof value !== 'object') return;
+        const username = typeof value.username === 'string' && value.username.trim()
+          ? value.username.trim()
+          : key;
+        users[key] = {
+          username,
+          betterUi: value.settings && value.settings.betterUi && typeof value.settings.betterUi === 'object'
+            ? value.settings.betterUi
+            : null
+        };
+      });
+      return res.json({ users });
+    } catch (error) {
+      console.error('Shared user settings read failed:', error.message);
+      return res.status(401).json({ error: 'Unable to load shared user settings.' });
+    }
+  });
+
   app.post('/messenger/reactions', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!firebaseDb || !firebaseAuth) {
