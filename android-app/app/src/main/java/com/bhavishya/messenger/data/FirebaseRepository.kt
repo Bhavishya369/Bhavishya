@@ -245,8 +245,7 @@ class FirebaseRepository {
             )
         } else if (userChannel == "general") {
             listOf(
-                db.getReference("chat").orderByChild("channel").equalTo("general").limitToLast(250).get().await(),
-                db.getReference("chat").orderByChild("channel").equalTo(null).limitToLast(250).get().await()
+                db.getReference("chat").orderByChild("channel").equalTo("general").limitToLast(250).get().await()
             )
         } else {
             listOf(
@@ -279,8 +278,7 @@ class FirebaseRepository {
             )
         } else if (userChannel == "general") {
             listOf(
-                db.getReference("chat").orderByChild("channel").equalTo("general").get().await(),
-                db.getReference("chat").orderByChild("channel").equalTo(null).get().await()
+                db.getReference("chat").orderByChild("channel").equalTo("general").get().await()
             )
         } else {
             listOf(db.getReference("chat").orderByChild("channel").equalTo(userChannel).get().await())
@@ -415,13 +413,6 @@ class FirebaseRepository {
             val key = child.key ?: return@forEach
             updates["chat/$key"] = null
         }
-        if (channel == "general") {
-            val legacyGeneral = db.getReference("chat").orderByChild("channel").equalTo(null).get().await()
-            legacyGeneral.children.forEach { child ->
-                val key = child.key ?: return@forEach
-                updates["chat/$key"] = null
-            }
-        }
         updates.forEach { (path, value) -> db.getReference(path).setValue(value).await() }
     }
 
@@ -455,8 +446,7 @@ class FirebaseRepository {
             listOf(db.getReference("chat").orderByChild("userId").equalTo(userId).get().await())
         } else if (userChannel == "general") {
             listOf(
-                db.getReference("chat").orderByChild("channel").equalTo("general").get().await(),
-                db.getReference("chat").orderByChild("channel").equalTo(null).get().await()
+                db.getReference("chat").orderByChild("channel").equalTo("general").get().await()
             )
         } else {
             listOf(db.getReference("chat").orderByChild("channel").equalTo(userChannel).get().await())
