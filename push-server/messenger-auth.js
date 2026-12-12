@@ -131,7 +131,7 @@ function registerMessengerAuthRoutes(app, config = {}) {
     }
 
     const userKey = safeUserKey(username);
-    if (!userKey || userKey === 'unknown') {
+    if (!userKey) {
       return res.status(400).json({ error: 'Enter a valid username.' });
     }
 
@@ -141,6 +141,23 @@ function registerMessengerAuthRoutes(app, config = {}) {
     }
 
     try {
+      // Resolve old usernames after a rename so existing sign-in details keep working.
+      let effectiveUsername = username;
+      let userRecord = null;
+      const visitedUserKeys = new Set();
+      for (let depth = 0; depth < 5; depth += 1) {
+        if (visitedUserKeys.has(userKey)) throw new Error('Invalid messenger account alias.');
+        visitedUserKeys.add(userKey);
+        const accountSnapshot = await firebaseDb.ref('users/' + userKey).once('value');
+        userRecord = accountSnapshot.val() || {};
+        if (typeof userRecord.renamedTo !== 'string' || !userRecord.renamedTo.trim()) {
+          effectiveUsername = String(userRecord.username || effectiveUsername).trim();
+          break;
+        }
+        effectiveUsername = userRecord.renamedTo.trim();
+        userKey = safeUserKey(effectiveUsername);
+      }
+
       const adminSecretSnapshot = await firebaseDb.ref('secretCode2').once('value');
       const adminSecret = String(adminSecretSnapshot.val() || '').trim();
       const isAdmin = Boolean(adminSecret && safeEqual(password.trim(), adminSecret));
@@ -179,20 +196,87 @@ function registerMessengerAuthRoutes(app, config = {}) {
         }
       }
 
-      const uid = createMessengerUid(userKey);
+      const accountUidSnapshot = await firebaseDb.ref('users/' + userKey + '/messengerUid').once('value');
+      const uid = String(accountUidSnapshot.val() || createMessengerUid(userKey));
+      if (!accountUidSnapshot.exists()) {
+        await firebaseDb.ref('users/' + userKey + '/messengerUid').set(uid);
+      }
       const claims = {
         messenger: true,
         userKey,
-        username,
+        username: effectiveUsername,
         channel,
         admin: isAdmin,
         deviceUserId: deviceUserId || ''
       };
       const customToken = await firebaseAuth.createCustomToken(uid, claims);
-      return res.json({ ok: true, customToken, username, channel, isAdmin });
+      return res.json({ ok: true, customToken, username: effectiveUsername, channel, isAdmin });
     } catch (error) {
       console.error('Messenger sign-in failed:', error.message);
       return res.status(503).json({ error: 'Unable to verify your login right now. Please try again.' });
+    }
+  });
+
+  app.post('/messenger/rename', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    if (!firebaseDb || !firebaseAuth) {
+      return res.status(503).json({ error: 'Username updates are temporarily unavailable.' });
+    }
+
+    try {
+      const idToken = getBearerToken(req);
+      if (!idToken) return res.status(401).json({ error: 'Sign in again before changing your username.' });
+      const decoded = await firebaseAuth.verifyIdToken(idToken);
+      if (decoded.messenger !== true || typeof decoded.userKey !== 'string' || !decoded.userKey) {
+        return res.status(403).json({ error: 'This account cannot change its username.' });
+      }
+
+      const newUsername = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+      if (!newUsername || newUsername.length > 100 || newUsername.includes('/')) {
+        return res.status(400).json({ error: 'Enter a valid username.' });
+      }
+      const newUserKey = safeUserKey(newUsername);
+      if (!newUserKey) return res.status(400).json({ error: 'Enter a valid username.' });
+
+      const oldUserKey = decoded.userKey;
+      if (newUserKey !== oldUserKey) {
+        const [oldSnapshot, targetSnapshot] = await Promise.all([
+          firebaseDb.ref('users/' + oldUserKey).once('value'),
+          firebaseDb.ref('users/' + newUserKey).once('value')
+        ]);
+        const oldRecord = oldSnapshot.val() || {};
+        const targetRecord = targetSnapshot.val() || {};
+        if (targetSnapshot.exists() && targetRecord.messengerUid !== decoded.uid) {
+          return res.status(409).json({ error: 'That username is already in use.' });
+        }
+
+        const mergedRecord = Object.assign({}, targetRecord, oldRecord, {
+          username: newUsername,
+          messengerUid: decoded.uid
+        });
+        const updates = {};
+        updates['users/' + newUserKey] = mergedRecord;
+        updates['users/' + oldUserKey + '/renamedTo'] = newUsername;
+        updates['users/' + oldUserKey + '/renamedAt'] = Date.now();
+        await firebaseDb.ref().update(updates);
+      } else {
+        await firebaseDb.ref('users/' + oldUserKey + '/username').set(newUsername);
+      }
+
+      const claims = {
+        messenger: true,
+        userKey: newUserKey,
+        username: newUsername,
+        channel: typeof decoded.channel === 'string' ? decoded.channel : 'general',
+        admin: decoded.admin === true,
+        deviceUserId: typeof decoded.deviceUserId === 'string' ? decoded.deviceUserId : ''
+      };
+      const customToken = await firebaseAuth.createCustomToken(decoded.uid, claims);
+      return res.json({ ok: true, customToken, username: newUsername });
+    } catch (error) {
+      console.error('Messenger username update failed:', error.message);
+      return res.status(401).json({ error: 'Could not update the username. Sign in again and retry.' });
     }
   });
 
