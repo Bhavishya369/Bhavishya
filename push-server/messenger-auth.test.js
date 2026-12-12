@@ -85,6 +85,7 @@ function makeDb(initial = {}) {
           return { committed: true, snapshot: { val: () => next } };
         }
       };
+      return ref;
     }
   };
 }
