@@ -334,8 +334,8 @@ test('setup requires verified email OTP and stores only encrypted key material',
   const created = await harness.invoke('POST', '/private-channels/setup', { body: setupBody });
   assert.equal(created.statusCode, 201);
   const duplicateSetup = await harness.invoke('POST', '/private-channels/setup', { body: setupBody });
-  assert.equal(duplicateSetup.statusCode, created.statusCode);
-  assert.deepEqual(duplicateSetup.body, created.body);
+  assert.equal(duplicateSetup.statusCode, 200);
+  assert.deepEqual(duplicateSetup.body, { ok: true, created: false });
   assert.equal(harness.data.private_channels[0].email, setup.email);
   assert.equal(harness.data.private_channels[0].password_verifier, setup.passwordVerifier);
   assert.equal(Object.hasOwn(harness.data.private_channels[0], 'password'), false);
@@ -477,7 +477,8 @@ test('email OTP recovery returns encrypted key metadata and consumes reset autho
     authorization: `Bearer ${verified.body.resetToken}`
   });
   assert.equal(metadata.statusCode, 200);
-  assert.deepEqual(metadata.body.recoveryWrappedKey, setup.recoveryWrappedKey);
+  assert.equal(metadata.body.roomKey, setup.roomKey);
+  assert.equal(Object.hasOwn(metadata.body, 'passwordWrappedKey'), false);
 
   const reset = await harness.invoke('POST', '/private-channels/recovery/reset', {
     body: {
