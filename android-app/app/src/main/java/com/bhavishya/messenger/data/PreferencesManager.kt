@@ -56,6 +56,11 @@ class PreferencesManager(private val context: Context) {
         return created
     }
 
+    fun associateUserId(username: String, userId: String) {
+        if (username.isBlank() || userId.isBlank()) return
+        prefs.edit().putString("chat_userId_$username", userId).apply()
+    }
+
     fun saveSession(session: UserSession) {
         prefs.edit()
             .putString("chat_username", session.username)

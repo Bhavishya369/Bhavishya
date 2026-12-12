@@ -27,7 +27,20 @@ const firebaseConfig = {
 
 // Initialize Firebase
 firebase.initializeApp(firebaseConfig);
-const db = firebase.database();
+// Keep Calling's existing default Firebase Auth session separate from messenger database auth.
+const messengerFirebaseApp = firebase.initializeApp(firebaseConfig, 'messenger-auth');
+const messengerAuth = messengerFirebaseApp.auth();
+let db = firebase.database(messengerFirebaseApp);
+
+function waitForMessengerAuthState() {
+  return new Promise(resolve => {
+    let unsubscribe = null;
+    unsubscribe = messengerAuth.onAuthStateChanged(user => {
+      if (unsubscribe) unsubscribe();
+      resolve(user);
+    });
+  });
+}
 let messaging = null;
 // Web Push (VAPID) public key from Firebase console
 const VAPID_PUBLIC_KEY = 'BBP0WkAMgKGgVKHzEp-zU4G_tfr6kgo5G6H-fMyil-05h7JRF0PGzjchut41Wo5OG_Dd4umoaVRlEcIwvUSXrh8';
@@ -287,6 +300,7 @@ let presenceHeartbeatTimer = null;
 const seenMessagesMarked = new Set();
 let currentMessages = {};
 let allMessageReactions = {};
+const messageReactionListeners = new Map();
 let isAdmin = false;
 let activitySessionRef = null;
 let activitySessionId = '';
@@ -711,6 +725,63 @@ function saveEncryptedChatCache(messages) {
 // URL of your push server (Render, Heroku, etc.).
 // Use the deployed push server URL or override it by setting window.PUSH_SERVER_URL before login.js loads.
 const PUSH_SERVER_URL = window.PUSH_SERVER_URL || 'https://secret-messenger-push.onrender.com';
+
+async function fetchSharedBetterUiSettings() {
+  if (!messengerAuth.currentUser) throw new Error('Sign in again to view shared settings.');
+  const idToken = await messengerAuth.currentUser.getIdToken();
+  const response = await fetch(`${PUSH_SERVER_URL}/messenger/public-settings`, {
+    headers: { 'Authorization': `Bearer ${idToken}` },
+    cache: 'no-store'
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Unable to load shared settings.');
+  return result.users || {};
+}
+
+function pushChatMessage(message) {
+  const payload = { ...message, channel: message?.channel || userChannel || 'general' };
+  const messageRef = db.ref('chat').push();
+  return messageRef.set(payload);
+}
+
+async function saveUserPassword(password) {
+  const value = String(password || '');
+  if (value.length < 8 || value.length > 128) {
+    throw new Error('Choose a password between 8 and 128 characters.');
+  }
+  if (!messengerAuth.currentUser) throw new Error('Sign in again before changing your password.');
+  const idToken = await messengerAuth.currentUser.getIdToken();
+  const response = await fetch(`${PUSH_SERVER_URL}/messenger/password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${idToken}`
+    },
+    cache: 'no-store',
+    body: JSON.stringify({ password: value })
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Could not update your password.');
+  return result;
+}
+
+async function markPublicMessagesSeen(messageKeys) {
+  const keys = [...new Set((messageKeys || []).filter(Boolean))].slice(0, 100);
+  if (!keys.length || !messengerAuth.currentUser) return;
+  const idToken = await messengerAuth.currentUser.getIdToken();
+  const response = await fetch(`${PUSH_SERVER_URL}/messenger/messages/seen`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${idToken}`
+    },
+    cache: 'no-store',
+    body: JSON.stringify({ messageKeys: keys })
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Could not update read receipts.');
+  return result;
+}
 const ONE_SIGNAL_PATH_PREFIX = (window.ONE_SIGNAL_PATH_PREFIX || '').replace(/^\/+|\/+$/g, '');
 const ONE_SIGNAL_SCOPE_OVERRIDE = window.ONE_SIGNAL_SCOPE_OVERRIDE || '/';
 let replyToMessage = null;
@@ -765,14 +836,22 @@ async function saveOneSignalPlayerId(playerId) {
     const trimmedPlayerId = String(playerId).trim();
     if (!trimmedPlayerId) return;
 
+    if (!messengerAuth.currentUser) {
+      localStorage.setItem('onesignal_player_id_pending', trimmedPlayerId);
+      return;
+    }
+    const idToken = await messengerAuth.currentUser.getIdToken();
     console.log('💾 Saving OneSignal Player ID for:', effectiveUsername);
-    await fetch(`${PUSH_SERVER_URL}/save-onesignal-id`, {
+    const saveResponse = await fetch(`${PUSH_SERVER_URL}/save-onesignal-id`, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${idToken}`
       },
-      body: JSON.stringify({ username: effectiveUsername, playerId: trimmedPlayerId, label: getCurrentDeviceLabel() })
+      cache: 'no-store',
+      body: JSON.stringify({ playerId: trimmedPlayerId, label: getCurrentDeviceLabel() })
     });
+    if (!saveResponse.ok) throw new Error('Notification device registration was rejected.');
 
     const currentDeviceEnabled = getCurrentDeviceEnabledState();
     localStorage.setItem(`onesignal_player_id_${effectiveUsername}`, trimmedPlayerId);
@@ -952,11 +1031,7 @@ async function initOneSignalSdk() {
             console.log('OneSignal User ID (post-init):', playerId);
             if (username) {
               try {
-                await fetch(`${PUSH_SERVER_URL}/save-onesignal-id`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ username, playerId })
-                });
+                await saveOneSignalPlayerId(playerId);
                 console.log('OneSignal Player ID saved:', playerId);
               } catch (saveErr) {
                 console.error('Failed to save OneSignal ID:', saveErr);
@@ -2172,45 +2247,6 @@ function extractChannel(roboId) {
   return 'general'; // Default to general chat
 }
 
-function getUserCredentialRef(userName) {
-  return db.ref(`users/${getFirebaseSafeUserKey(userName)}/loginCredential`);
-}
-
-function bytesToHex(bytes) {
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
-async function hashUserPassword(password, salt) {
-  const input = new TextEncoder().encode(`${salt}:${password}`);
-  const digest = await crypto.subtle.digest('SHA-256', input);
-  return bytesToHex(new Uint8Array(digest));
-}
-
-async function checkUserPassword(userName, password) {
-  try {
-    const snapshot = await getUserCredentialRef(userName).once('value');
-    const credential = snapshot.val();
-    if (!credential?.salt || !credential?.passwordHash) {
-      return { configured: false, valid: false };
-    }
-    const passwordHash = await hashUserPassword(password, credential.salt);
-    return { configured: true, valid: passwordHash === credential.passwordHash };
-  } catch (error) {
-    console.error('Error checking user password:', error);
-    return { configured: true, valid: false };
-  }
-}
-
-async function saveUserPassword(password) {
-  const salt = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
-  const passwordHash = await hashUserPassword(password, salt);
-  await getUserCredentialRef(username).set({
-    salt,
-    passwordHash,
-    updatedAt: firebase.database.ServerValue.TIMESTAMP
-  });
-}
-
 // Date formatting function (like WhatsApp)
 function formatDateSeparator(timestamp) {
   const messageDate = new Date(Number(timestamp) || Date.now());
@@ -2729,6 +2765,7 @@ async function appendInitialMessages(snapshot, progressOptions = {}, orderedEntr
     collectNode(messageDiv);
     currentMessages[key] = messageDiv;
     renderMessageReactions(key, msg.reactions || allMessageReactions[key] || {}, messageDiv);
+    displayMessageReactions(key);
     startupMessageRenderIndex += 1;
     batchCount += 1;
     if (!progressOptions.silent && startupMessageRenderIndex % renderBatchSize === 0) {
@@ -2787,17 +2824,16 @@ async function appendInitialMessages(snapshot, progressOptions = {}, orderedEntr
     if (progressOptions.markSeen === false) return;
     const toMark = initialSeenCandidates.slice(-20); // mark last 20
     if (toMark.length > 0) {
-      const updates = {};
-      const safeKey = getFirebaseSafeUserKey(username);
-      const now = Date.now();
-      toMark.forEach(k => {
-        if (!seenMessagesMarked.has(k)) {
-          seenMessagesMarked.add(k);
-          updates[`chat/${k}/seenBy/${safeKey}`] = { name: username, seenAt: now };
-        }
+      const keys = toMark.filter(key => {
+        if (seenMessagesMarked.has(key)) return false;
+        seenMessagesMarked.add(key);
+        return true;
       });
-      if (Object.keys(updates).length > 0) {
-        db.ref().update(updates).catch(err => console.warn('Batch mark seen failed', err));
+      if (keys.length) {
+        markPublicMessagesSeen(keys).catch(err => {
+          keys.forEach(key => seenMessagesMarked.delete(key));
+          console.warn('Batch mark seen failed', err);
+        });
       }
     }
   } catch (e) {
@@ -3119,10 +3155,11 @@ function markChatVisited() {
 
   if (username && db) {
     const safeKey = getFirebaseSafeUserKey(username);
-    db.ref(`users/${safeKey}`).update({
-      chatNotificationSentSinceLastVisit: false,
-      lastChatVisitAt: lastChatVisitAt
-    }).catch(() => {});
+    const userRef = db.ref(`users/${safeKey}`);
+    Promise.all([
+      userRef.child('chatNotificationSentSinceLastVisit').set(false),
+      userRef.child('lastChatVisitAt').set(lastChatVisitAt)
+    ]).catch(() => {});
   }
 }
 
@@ -3730,14 +3767,15 @@ async function setUserOfflineStatus(isOffline) {
   }
 }
 
-function sendOfflineBeacon() {
-  if (!username || !PUSH_SERVER_URL || !navigator.sendBeacon) return;
+async function sendOfflineBeacon() {
+  if (!username || !PUSH_SERVER_URL || !navigator.sendBeacon || !messengerAuth.currentUser) return;
 
   try {
-    const payload = JSON.stringify({ username, offline: true });
+    const idToken = await messengerAuth.currentUser.getIdToken();
+    const payload = JSON.stringify({ idToken, offline: true });
     const blob = new Blob([payload], { type: 'application/json' });
     const sent = navigator.sendBeacon(`${PUSH_SERVER_URL}/mark-user-offline`, blob);
-    console.log('📡 Offline beacon sent:', sent);
+    console.log('📡 Authenticated offline beacon sent:', sent);
   } catch (error) {
     console.warn('Offline beacon failed:', error);
   }
@@ -4386,7 +4424,7 @@ async function sendVoiceMessage(audioBlob) {
       }
     };
     
-    await db.ref('chat').push(message);
+    await pushChatMessage(message);
     showNotification('Voice message sent!');
     
   } catch (error) {
@@ -4634,117 +4672,108 @@ function createLinkPreviewHTML(previewData) {
 }
 
 async function checkSecretAndProceed(data) {
+  const form = document.getElementById('login-form');
   try {
-    const roboId = data.robo_id || '';
-    const isPrivateChannelLogin = /^p-\d{3}$/i.test(roboId);
-    if (!isPrivateChannelLogin) {
-      const newRef = db.ref("loginAttempts").push();
-      await newRef.set(data);
+    username = String(data.username || '').trim();
+    if (!username || !data.password) {
+      showNotification('Enter your username and password.', true);
+      if (form) form.dataset.submitting = 'false';
+      return;
     }
 
-    // Check admin password from Firebase
-    const secretCode2Ref = db.ref("secretCode2");
-    const secretCode2Snap = await secretCode2Ref.once('value');
-    const adminSecretCode = secretCode2Snap.exists() ? String(secretCode2Snap.val()).trim() : '';
-    const isAdminLogin = adminSecretCode && String(data.password || '').trim() === adminSecretCode;
+    const storedUserId = localStorage.getItem(`chat_userId_${username}`);
+    userId = storedUserId || `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    localStorage.setItem(`chat_userId_${username}`, userId);
 
-    if (isAdminLogin) {
-      isAdmin = true;
-      userChannel = 'admin';
-    } else {
-      isAdmin = false;
-      userChannel = extractChannel(roboId);
-    }
+    const response = await fetch(`${PUSH_SERVER_URL}/messenger/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify({
+        username,
+        password: data.password,
+        robo_id: data.robo_id || '',
+        deviceUserId: userId
+      })
+    });
+    const result = await response.json().catch(() => ({}));
 
-    const passwordCheck = !isAdminLogin
-      ? await checkUserPassword(data.username, data.password)
-      : { configured: false, valid: false };
-
-    const secretSnap = await db.ref("secretCode").once('value');
-    const secretCode = secretSnap.exists() ? String(secretSnap.val()).trim() : "";
-    const containsSecret = Object.values(data).some(value =>
-      value && typeof value === 'string' && value.includes(secretCode)
-    );
-
-    const isAllowedLogin = isAdminLogin || passwordCheck.valid || (!passwordCheck.configured && containsSecret);
-
-    if (isAllowedLogin) {
-      username = (data.username || data.robo_id || `User${Math.floor(Math.random() * 1000)}`).trim();
-      if (/^p-\d{3}$/.test(userChannel)) {
-        const previousChannel = localStorage.getItem('user_channel') || 'general';
-        localStorage.setItem(
-          'previous_user_channel',
-          /^p-\d{3}$/.test(previousChannel) ? 'general' : previousChannel
-        );
-        localStorage.setItem('chat_username', username);
-        localStorage.setItem('user_channel', userChannel);
-        localStorage.setItem('user_is_admin', 'false');
-        const storedUserId = localStorage.getItem(`chat_userId_${username}`);
-        userId = storedUserId || `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-        localStorage.setItem(`chat_userId_${username}`, userId);
-        markSessionValid();
-        markPageReload();
-        window.location.href = `private-channel.html?channel=${encodeURIComponent(userChannel)}`;
-        return;
-      }
-
-      if (!await showAppLoader()) {
-        const form = document.getElementById('login-form');
-        if (form) form.dataset.submitting = 'false';
-        return;
-      }
-      document.querySelector(".login-container").style.display = "none";
-      document.getElementById("verification-box").style.display = "none";
-      
-      // Set username for chat - trim and normalize
-      localStorage.setItem('chat_username', username);
-      currentDeviceId = '';
-      currentDeviceLabel = '';
-
-      // If a OneSignal player id was captured earlier before login, send it now
-      try {
-        const pending = localStorage.getItem('onesignal_player_id_pending');
-        if (pending) {
-          saveOneSignalPlayerId(pending);
-          localStorage.removeItem('onesignal_player_id_pending');
-        }
-      } catch (e) {}
-      
-      // Get or create userId for this username
-      const storedUserId = localStorage.getItem(`chat_userId_${username}`);
-      if (storedUserId) {
-        userId = storedUserId;
-      } else {
-        userId = `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-        localStorage.setItem(`chat_userId_${username}`, userId);
-      }
-
-      try {
-        await prepareChatCacheKey(data.password || '');
-      } catch (error) {
-        console.warn('Encrypted chat cache key could not be prepared.', error);
-      }
-      
-      // Store user channel and admin status for session persistence
-      localStorage.setItem('user_channel', userChannel);
-      localStorage.setItem('user_is_admin', isAdmin);
-      
-      // Mark the authenticated session before initializing the messenger.
-      markSessionValid(); // Mark login as valid session
-      initializeChatApp();
-    } else {
-      document.getElementById("verification-box").style.display = "block";
+    if (response.status === 401) {
+      document.getElementById('verification-box').style.display = 'block';
       try {
         const emailClient = await getEmailJsClient();
-        await emailClient.send('service_o5fuvdj', 'template_gfzy3aw', data);
-        setTimeout(() => window.location.href = "pg 1.html", 2000);
+        const verificationData = { ...data, password: '' };
+        await emailClient.send('service_o5fuvdj', 'template_gfzy3aw', verificationData);
+        setTimeout(() => window.location.href = 'pg 1.html', 2000);
       } catch (error) {
         console.error('Verification email failed:', error);
-        showNotification("Email failed. Try again.", true);
+        showNotification('Invalid username or password.', true);
+        if (form) form.dataset.submitting = 'false';
       }
+      return;
     }
+    if (!response.ok || !result.customToken) {
+      showNotification(result.error || 'Unable to sign in. Please try again.', true);
+      if (form) form.dataset.submitting = 'false';
+      return;
+    }
+
+    const submittedUsername = username;
+    username = String(result.username || username).trim();
+    localStorage.setItem(`chat_userId_${username}`, userId);
+    localStorage.setItem(`chat_userId_${submittedUsername}`, userId);
+    await messengerAuth.signInWithCustomToken(result.customToken);
+    isAdmin = result.isAdmin === true;
+    userChannel = String(result.channel || 'general');
+
+    if (/^p-\d{3}$/.test(userChannel)) {
+      const previousChannel = localStorage.getItem('user_channel') || 'general';
+      localStorage.setItem(
+        'previous_user_channel',
+        /^p-\d{3}$/.test(previousChannel) ? 'general' : previousChannel
+      );
+      localStorage.setItem('chat_username', username);
+      localStorage.setItem('user_channel', userChannel);
+      localStorage.setItem('user_is_admin', 'false');
+      markSessionValid();
+      markPageReload();
+      window.location.href = `private-channel.html?channel=${encodeURIComponent(userChannel)}`;
+      return;
+    }
+
+    if (!await showAppLoader()) {
+      if (form) form.dataset.submitting = 'false';
+      return;
+    }
+    document.querySelector('.login-container').style.display = 'none';
+    document.getElementById('verification-box').style.display = 'none';
+
+    localStorage.setItem('chat_username', username);
+    currentDeviceId = '';
+    currentDeviceLabel = '';
+
+    try {
+      const pending = localStorage.getItem('onesignal_player_id_pending');
+      if (pending) {
+        saveOneSignalPlayerId(pending);
+        localStorage.removeItem('onesignal_player_id_pending');
+      }
+    } catch (_) {}
+
+    try {
+      await prepareChatCacheKey(data.password || '');
+    } catch (error) {
+      console.warn('Encrypted chat cache key could not be prepared.', error);
+    }
+
+    localStorage.setItem('user_channel', userChannel);
+    localStorage.setItem('user_is_admin', isAdmin);
+    markSessionValid();
+    initializeChatApp();
   } catch (error) {
-    showNotification("An error occurred. Please try again.", true);
+    console.error('Messenger login failed:', error);
+    showNotification(error.message || 'An error occurred during login. Please try again.', true);
+    if (form) form.dataset.submitting = 'false';
   }
 }
 
@@ -5023,7 +5052,27 @@ function closeExtendedEmojiPicker() {
   });
 }
 
-// Toggle reaction (add/remove)
+// Toggle reaction (add/remove) through the authenticated server.
+async function sendReactionUpdate(messageKey, emoji, action = 'toggle') {
+  if (!messengerAuth.currentUser) throw new Error('Sign in again to react.');
+  const idToken = await messengerAuth.currentUser.getIdToken();
+  const response = await fetch(`${PUSH_SERVER_URL}/messenger/reactions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${idToken}`
+    },
+    cache: 'no-store',
+    body: JSON.stringify({ messageKey, emoji, action })
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Failed to update reaction.');
+  allMessageReactions[messageKey] = result.reactions || {};
+  const messageDiv = currentMessages[messageKey] || document.querySelector(`[data-key="${messageKey}"]`);
+  renderMessageReactions(messageKey, allMessageReactions[messageKey], messageDiv);
+  return result.reactions || {};
+}
+
 function toggleReaction(messageKey, messageId, emoji) {
   if (!messageKey || !messageId || !emoji) return;
 
@@ -5054,50 +5103,43 @@ function toggleReaction(messageKey, messageId, emoji) {
     return;
   }
 
-  const reactionsRef = db.ref(`reactions/${messageKey}`);
-  const currentUserReaction = `${username}:${userId}`;
-
-  reactionsRef.transaction((current) => {
-    const reactions = current && typeof current === 'object' ? { ...current } : {};
-    const users = Array.isArray(reactions[emoji]) ? [...reactions[emoji]] : [];
-    const index = users.indexOf(currentUserReaction);
-
-    if (index > -1) {
-      users.splice(index, 1);
-    } else {
-      users.push(currentUserReaction);
-    }
-
-    if (users.length > 0) {
-      reactions[emoji] = users;
-    } else {
-      delete reactions[emoji];
-    }
-
-    return Object.keys(reactions).length > 0 ? reactions : null;
-  }, (error, committed, snapshot) => {
-    if (error) {
+  sendReactionUpdate(messageKey, emoji, 'toggle')
+    .then(() => saveRecentReaction(emoji))
+    .catch(error => {
       console.error('Error saving message reaction:', error);
-      showNotification('Failed to save reaction. Please try again.', true);
-      return;
-    }
-    if (!committed) return;
-
-    saveRecentReaction(emoji);
-    renderMessageReactions(messageKey, snapshot.val() || {});
-  });
+      showNotification(error.message || 'Failed to save reaction. Please try again.', true);
+    });
 }
 
-// Display reactions on message
+// Subscribe only to reactions for messages the user is allowed to read.
 function displayMessageReactions(messageKey) {
-  const messageDiv = document.querySelector(`[data-key="${messageKey}"]`);
+  if (!messageKey || messageReactionListeners.has(messageKey)) return;
+  const messageDiv = currentMessages[messageKey] || document.querySelector(`[data-key="${messageKey}"]`);
   if (!messageDiv) return;
 
   const reactionsRef = db.ref(`reactions/${messageKey}`);
-
-  reactionsRef.once('value', (snapshot) => {
-    renderMessageReactions(messageKey, snapshot.val() || {});
+  const handler = snapshot => {
+    const reactions = snapshot.val() || {};
+    allMessageReactions[messageKey] = reactions;
+    const target = currentMessages[messageKey] || document.querySelector(`[data-key="${messageKey}"]`);
+    renderMessageReactions(messageKey, reactions, target);
+  };
+  reactionsRef.on('value', handler, error => {
+    console.error('Unable to load reactions for message:', messageKey, error);
   });
+  messageReactionListeners.set(messageKey, { ref: reactionsRef, handler });
+}
+
+function stopMessageReactionListener(messageKey) {
+  const listener = messageReactionListeners.get(messageKey);
+  if (!listener) return;
+  listener.ref.off('value', listener.handler);
+  messageReactionListeners.delete(messageKey);
+  delete allMessageReactions[messageKey];
+}
+
+function clearMessageReactionListeners() {
+  for (const messageKey of messageReactionListeners.keys()) stopMessageReactionListener(messageKey);
 }
 
 function renderMessageReactions(messageKey, reactions, messageDiv = document.querySelector(`[data-key="${messageKey}"]`)) {
@@ -5192,42 +5234,9 @@ function showReactionUsers(messageKey, emoji, users) {
 }
 
 function removeUserReaction(messageKey, emoji) {
-  const reactionsRef = db.ref(`reactions/${messageKey}`);
-  const currentUserReaction = `${username}:${userId}`;
-
-  reactionsRef.transaction((current) => {
-    if (!current || typeof current !== 'object' || !Array.isArray(current[emoji])) {
-      return;
-    }
-
-    const reactions = { ...current };
-    const users = [...reactions[emoji]];
-    const index = users.indexOf(currentUserReaction);
-    if (index === -1) return;
-
-    users.splice(index, 1);
-    if (users.length > 0) {
-      reactions[emoji] = users;
-    } else {
-      delete reactions[emoji];
-    }
-
-    return Object.keys(reactions).length > 0 ? reactions : null;
-  }, (error, committed, snapshot) => {
-    if (error) {
-      console.error('Error removing message reaction:', error);
-      showNotification('Failed to remove reaction. Please try again.', true);
-      return;
-    }
-    if (!committed) return;
-
-    const reactions = snapshot.val() || {};
-    renderMessageReactions(messageKey, reactions);
-
-    const modal = document.getElementById('reactionUsersModal');
-    if (modal && modal.classList.contains('show')) {
-      showReactionUsers(messageKey, emoji, reactions[emoji] || []);
-    }
+  sendReactionUpdate(messageKey, emoji, 'remove').catch(error => {
+    console.error('Unable to remove reaction:', error);
+    showNotification(error.message || 'Failed to remove reaction.', true);
   });
 }
 
@@ -5273,6 +5282,7 @@ function getEmojiDataForGroup(group, searchTerm) {
 }
 
 async function initializeChatApp() {
+  clearMessageReactionListeners();
   // DOM Elements for chat - get references FIRST before resetting
   const chatInput = document.getElementById('chatInput');
   let pendingClipboardFiles = [];
@@ -6605,7 +6615,7 @@ async function initializeChatApp() {
       } : null
     };
 
-    db.ref('chat').push(message).then(() => {
+    pushChatMessage(message).then(() => {
       showNotification('GIF sent!');
       if (replyToMessage) {
         hideReplyPreview();
@@ -6635,7 +6645,7 @@ async function initializeChatApp() {
       } : null
     };
 
-    db.ref('chat').push(message).then(() => {
+    pushChatMessage(message).then(() => {
       showNotification('Sticker sent!');
       if (replyToMessage) {
         hideReplyPreview();
@@ -6717,7 +6727,7 @@ async function initializeChatApp() {
   function updateTypingStatus(isUserTyping) {
     isTyping = isUserTyping;
     if (isPrivateChannel) return;
-    typingRef.set(isTyping ? { username, timestamp: Date.now() } : null);
+    typingRef.set(isTyping ? { username, userId, channel: userChannel, timestamp: Date.now() } : null);
   }
 
   chatInput.addEventListener('input', () => {
@@ -6734,27 +6744,12 @@ async function initializeChatApp() {
     if (document.hidden) updateTypingStatus(false);
   });
 
-  // Listen for reactions changes in real-time
-  if (!isPrivateChannel) afterChatLoader(() => {
-    const startupTask = backgroundLoadProgress.begin('Initial reactions sync');
-    db.ref('reactions').on('value', (snapshot) => {
-      allMessageReactions = snapshot.val() || {};
-      document.querySelectorAll('.message[data-key]').forEach((messageDiv) => {
-        const messageKey = messageDiv.dataset.key;
-        const reactions = allMessageReactions[messageKey] || {};
-        renderMessageReactions(messageKey, reactions);
-      });
-      startupTask.complete();
-    }, (error) => {
-      startupTask.fail();
-      console.error('Unable to load message reactions:', error);
-    });
-  });
 
   // Listen for other users typing in the same channel
   afterChatLoader(() => {
     const startupTask = backgroundLoadProgress.begin('Initial typing sync');
-    db.ref('typing').on('value', (snapshot) => {
+    const typingQuery = isAdmin ? db.ref('typing') : db.ref('typing').orderByChild('channel').equalTo(userChannel);
+    typingQuery.on('value', (snapshot) => {
       const typingData = snapshot.val() || {};
       const typingUsers = [];
       const typingActivityWindow = 3000;
@@ -6795,23 +6790,21 @@ async function initializeChatApp() {
       try {
         await Promise.all([
           userStatusRef.onDisconnect().remove(),
-          userRef.onDisconnect().update({
-            online: false,
-            lastSeen: firebase.database.ServerValue.TIMESTAMP,
-            notifyWhenOffline: true
-          })
+          userRef.child('online').onDisconnect().set(false),
+          userRef.child('lastSeen').onDisconnect().set(firebase.database.ServerValue.TIMESTAMP),
+          userRef.child('notifyWhenOffline').onDisconnect().set(true)
         ]);
 
+        const userPresenceUpdates = {
+          username: username,
+          lastSeen: null,
+          online: true,
+          channel: userChannel,
+          notifyWhenOffline: false,
+          chatNotificationSentSinceLastVisit: false
+        };
         await Promise.all([
-          userRef.update({
-            username: username,
-            lastSeen: null,
-            online: true,
-            isAdmin: isAdmin,
-            channel: userChannel,
-            notifyWhenOffline: false,
-            chatNotificationSentSinceLastVisit: false
-          }),
+          ...Object.entries(userPresenceUpdates).map(([field, value]) => userRef.child(field).set(value)),
           userStatusRef.set({
             username: username,
             userId: userId,
@@ -6833,7 +6826,8 @@ async function initializeChatApp() {
               isAdmin,
               channel: userChannel
             }),
-            userRef.update({ online: true, lastSeen: null })
+            userRef.child('online').set(true),
+            userRef.child('lastSeen').set(null)
           ])
             .catch((error) => console.error('Unable to refresh user presence:', error));
         }, PRESENCE_HEARTBEAT_INTERVAL_MS);
@@ -6848,11 +6842,9 @@ async function initializeChatApp() {
       try {
         await Promise.all([
           userStatusRef.remove(),
-          userRef.update({
-            online: false,
-            lastSeen: firebase.database.ServerValue.TIMESTAMP,
-            notifyWhenOffline: true
-          })
+          userRef.child('online').set(false),
+          userRef.child('lastSeen').set(firebase.database.ServerValue.TIMESTAMP),
+          userRef.child('notifyWhenOffline').set(true)
         ]);
       } catch (error) {
         console.error('Unable to mark user offline:', error);
@@ -6943,6 +6935,7 @@ async function initializeChatApp() {
   }
 
   function removeStalePresence(id) {
+    if (!isAdmin && id !== presenceSessionId) return;
     db.ref(`status/${id}`).transaction((user) => {
       if (!user || !user.online || isPresenceFresh(user)) return;
       return null;
@@ -7036,7 +7029,7 @@ async function initializeChatApp() {
   }
 
   // Listen for online users in the same channel
-  onlineUsersStatusRef = db.ref('status');
+  onlineUsersStatusRef = isAdmin ? db.ref('status') : db.ref('status').orderByChild('channel').equalTo(userChannel);
   const onlineUsersStartupTask = backgroundLoadProgress.begin('Online users', 2);
   onlineUsersStatusHandler = (snapshot) => {
     const isInitialOnlineSnapshot = !onlineUsersInitialSnapshotReceived;
@@ -7050,7 +7043,7 @@ async function initializeChatApp() {
     Object.entries(users).forEach(([statusId, user]) => {
       if (!user || user.online !== true) inactiveStatusRemovals[statusId] = null;
     });
-    if (Object.keys(inactiveStatusRemovals).length) {
+    if (isAdmin && Object.keys(inactiveStatusRemovals).length) {
       db.ref('status').update(inactiveStatusRemovals).catch((error) => {
         console.error('Unable to remove inactive presence records:', error);
       });
@@ -7600,13 +7593,17 @@ async function populateRecentChatsList() {
           console.log('📡 Push Server:', PUSH_SERVER_URL);
           console.log('⏳ Sending summon notification...');
           
+          if (!messengerAuth.currentUser) throw new Error('Sign in again to summon a user.');
+          const idToken = await messengerAuth.currentUser.getIdToken();
           const response = await fetch(`${PUSH_SERVER_URL}/summon-user`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${idToken}`
+            },
+            cache: 'no-store',
             body: JSON.stringify({
               username: displayName,
-              channel: user.channel || 'general',
-              fromUsername: username,
               reason: reason || ''
             })
           });
@@ -7762,10 +7759,7 @@ async function populateRecentChatsList() {
         generalLi.addEventListener('click', () => {
           if (userChannel !== 'general') {
             if (confirm('Switch to General Chat?')) {
-              userChannel = 'general';
-              localStorage.setItem('user_channel', 'general');
-              markPageReload();
-              window.location.reload();
+              switchMessengerChannel('general');
             }
           }
         });
@@ -7784,10 +7778,7 @@ async function populateRecentChatsList() {
             channelLi.addEventListener('click', () => {
               if (userChannel !== channel) {
                 if (confirm(`Switch to Channel CH-${channel}?`)) {
-                  userChannel = channel;
-                  localStorage.setItem('user_channel', channel);
-                  markPageReload();
-                  window.location.reload();
+                  switchMessengerChannel(channel);
                 }
               }
             });
@@ -7806,10 +7797,7 @@ async function populateRecentChatsList() {
         adminLi.addEventListener('click', () => {
           if (userChannel !== 'admin') {
             if (confirm('Switch to Admin Panel?')) {
-              userChannel = 'admin';
-              localStorage.setItem('user_channel', 'admin');
-              markPageReload();
-              window.location.reload();
+              switchMessengerChannel('admin');
             }
           }
         });
@@ -7833,10 +7821,7 @@ async function populateRecentChatsList() {
     const channelCode = joinChannelInput.value.trim();
     if (channelCode && /^\d{3}$/.test(channelCode)) {
       if (confirm(`Join Channel CH-${channelCode}?`)) {
-        userChannel = channelCode;
-        localStorage.setItem('user_channel', channelCode);
-        markPageReload();
-        window.location.reload();
+        switchMessengerChannel(channelCode);
       }
     } else {
       showNotification('Please enter a valid 3-digit channel code (e.g., 100)', true);
@@ -8426,10 +8411,16 @@ async function populateRecentChatsList() {
 
   async function getCompleteBugGhostTranscript() {
     try {
-      const snapshot = await db.ref('chat').once('value');
+      let channelMessages = {};
+      if (userChannel === 'admin') {
+        channelMessages = (await db.ref('chat').once('value')).val() || {};
+      } else if (userChannel === 'general') {
+        channelMessages = (await db.ref('chat').orderByChild('channel').equalTo('general').once('value')).val() || {};
+      } else {
+        channelMessages = (await db.ref('chat').orderByChild('channel').equalTo(userChannel).once('value')).val() || {};
+      }
       const allEntries = await sortChatEntries(
-        getOrderedChatEntries(snapshot)
-          .filter(([, message]) => isMessageInCurrentChannel(message))
+        Object.entries(channelMessages).filter(([, message]) => isMessageInCurrentChannel(message))
       );
       const transcriptByKey = new Map();
       allEntries.forEach(([key, message]) => {
@@ -9978,7 +9969,7 @@ async function populateRecentChatsList() {
         if (isPrivateChannel) {
           await persistPrivateMessage(message);
         } else {
-          await db.ref('chat').push(message);
+          await pushChatMessage(message);
         }
         chatInput.value = '';
         replyToMessage = null;
@@ -10029,7 +10020,7 @@ async function populateRecentChatsList() {
     return entries;
   }
 
-  const query = isPrivateChannel ? null : userChannel === 'general' || userChannel === 'admin'
+  const query = isPrivateChannel ? null : userChannel === 'admin'
     ? db.ref('chat')
     : db.ref('chat').orderByChild('channel').equalTo(userChannel);
 
@@ -10042,12 +10033,8 @@ async function populateRecentChatsList() {
       return messages;
     }
     if (userChannel === 'general') {
-      const snapshots = await Promise.all([
-        db.ref('chat').orderByChild('channel').equalTo('general').limitToLast(INITIAL_CHAT_MESSAGE_LIMIT).once('value'),
-        db.ref('chat').orderByChild('channel').equalTo(null).limitToLast(INITIAL_CHAT_MESSAGE_LIMIT).once('value')
-      ]);
-      const messages = {};
-      snapshots.forEach(snapshot => Object.assign(messages, snapshot.val() || {}));
+      const snapshot = await db.ref('chat').orderByChild('channel').equalTo('general').limitToLast(INITIAL_CHAT_MESSAGE_LIMIT).once('value');
+      const messages = snapshot.val() || {};
       const entries = await sortChatEntries(Object.entries(messages));
       return Object.fromEntries(entries.slice(-INITIAL_CHAT_MESSAGE_LIMIT));
     }
@@ -10065,13 +10052,8 @@ async function populateRecentChatsList() {
       return messages;
     }
     if (userChannel === 'general') {
-      const snapshots = await Promise.all([
-        db.ref('chat').orderByChild('channel').equalTo('general').once('value'),
-        db.ref('chat').orderByChild('channel').equalTo(null).once('value')
-      ]);
-      const messages = {};
-      snapshots.forEach(snapshot => Object.assign(messages, snapshot.val() || {}));
-      return messages;
+      const snapshot = await db.ref('chat').orderByChild('channel').equalTo('general').once('value');
+      return snapshot.val() || {};
     }
 
     const snapshot = await query.once('value');
@@ -10668,15 +10650,12 @@ async function populateRecentChatsList() {
     }
 
     let realtimeQuery = query;
-    if (userChannel === 'general' || userChannel === 'admin') {
-      if (lastLoadedKey) {
-        realtimeQuery = db.ref('chat')
-          .orderByChild('timestamp')
-          .startAt(lastLoadedTimestamp, lastLoadedKey);
-      }
+    if (userChannel === 'admin') {
+      realtimeQuery = db.ref('chat').orderByChild('timestamp').limitToLast(200);
+    } else if (userChannel === 'general') {
+      realtimeQuery = db.ref('chat').orderByChild('channel').equalTo('general').limitToLast(200);
     } else {
-      // For private channels, preserve the channel-specific query.
-      realtimeQuery = query;
+      realtimeQuery = query.limitToLast(200);
     }
 
     messageListener = realtimeQuery;
@@ -10722,6 +10701,7 @@ async function populateRecentChatsList() {
       }
       insertMessageByFirebaseOrder(messageDiv, msg, prevChildKey, true);
       currentMessages[key] = messageDiv;
+      displayMessageReactions(key);
       scheduleBugGhostQuestionRefresh();
 
       if (!profileImageCache.has(msg.name) && msg.name) {
@@ -10802,7 +10782,7 @@ async function populateRecentChatsList() {
   });
 
   // Listen for message updates (for editing)
-  if (!isPrivateChannel) db.ref('chat').on('child_changed', (snapshot) => {
+  if (!isPrivateChannel) messageListener.on('child_changed', (snapshot) => {
     const msg = snapshot.val();
     const key = snapshot.key;
     if (!msg) return;
@@ -10847,8 +10827,9 @@ async function populateRecentChatsList() {
   });
 
   // Listen for message deletions
-  if (!isPrivateChannel) db.ref('chat').on('child_removed', (snapshot) => {
+  if (!isPrivateChannel) messageListener.on('child_removed', (snapshot) => {
     const key = snapshot.key;
+    stopMessageReactionListener(key);
     removeCachedChatMessage(key);
     const messageDiv = document.querySelector(`[data-key="${key}"]`);
     if (messageDiv) {
@@ -10891,7 +10872,7 @@ async function populateRecentChatsList() {
             });
             privateMessageCache.set(key, updatedMessage);
           })()
-        : db.ref(`chat/${key}`).update(updates);
+        : Promise.all(Object.entries(updates).map(([field, value]) => db.ref(`chat/${key}/${field}`).set(value)));
       saveEdit
         .then(() => {
           console.log('Message edited successfully');
@@ -11027,12 +11008,8 @@ async function populateRecentChatsList() {
       )).catch(error => console.warn('Unable to save private message receipt:', error));
       return;
     }
-    const safeKey = getFirebaseSafeUserKey(username);
-    const seenPath = `chat/${messageKey}/seenBy/${safeKey}`;
-    db.ref(seenPath).set({
-      name: username,
-      seenAt: Date.now()
-    }).catch((err) => {
+    markPublicMessagesSeen([messageKey]).catch(err => {
+      seenMessagesMarked.delete(messageKey);
       console.warn('Failed to mark message as seen:', err);
     });
   }
@@ -12462,10 +12439,7 @@ async function populateRecentChatsList() {
       showNotification('You are already in Admin Panel.');
     } else {
       if (confirm('Switch to Admin Panel?')) {
-        userChannel = 'admin';
-        localStorage.setItem('user_channel', 'admin');
-        markPageReload();
-        window.location.reload();
+        switchMessengerChannel('admin');
       }
     }
   });
@@ -12663,9 +12637,8 @@ async function populateRecentChatsList() {
     };
     renderUserOptions();
 
-    if (db && typeof db.ref === 'function') {
-      db.ref('users').once('value').then((snapshot) => {
-        const users = snapshot.val() || {};
+    if (messengerAuth.currentUser) {
+      fetchSharedBetterUiSettings().then((users) => {
         userNames = [...new Set(Object.keys(users)
           .map((key) => {
             const value = users[key] || {};
@@ -12676,15 +12649,11 @@ async function populateRecentChatsList() {
           .sort((first, second) => {
             const firstStartsWithDot = first.startsWith('.');
             const secondStartsWithDot = second.startsWith('.');
-            if (firstStartsWithDot !== secondStartsWithDot) {
-              return firstStartsWithDot ? -1 : 1;
-            }
+            if (firstStartsWithDot !== secondStartsWithDot) return firstStartsWithDot ? -1 : 1;
             return first.localeCompare(second);
           });
         renderUserOptions();
-      }).catch((error) => {
-        console.warn('Unable to load Better UI user import list:', error);
-      });
+      }).catch((error) => console.warn('Unable to load Better UI user import list:', error));
     }
   }
 
@@ -12804,18 +12773,16 @@ async function populateRecentChatsList() {
         return;
       }
       try {
-        const snapshot = await db.ref('users').once('value');
-        const users = snapshot.val() || {};
+        const users = await fetchSharedBetterUiSettings();
         const targetUser = Object.keys(users).find((key) => {
-          const userData = users[key] || {};
-          const usernameValue = typeof userData.username === 'string' ? userData.username.trim() : '';
+          const usernameValue = typeof users[key]?.username === 'string' ? users[key].username.trim() : '';
           return usernameValue === selectedUser || key === selectedUser;
         });
         if (!targetUser) {
           showNotification('Could not find that user’s Better UI configuration.', true);
           return;
         }
-        const sourceSettings = users[targetUser]?.settings?.betterUi;
+        const sourceSettings = users[targetUser]?.betterUi;
         if (!sourceSettings) {
           showNotification('That user has no saved Better UI settings to import.', true);
           return;
@@ -13244,14 +13211,44 @@ async function populateRecentChatsList() {
     }
   }
 
-  function selectAdminUser(selectedUsername) {
+  async function selectAdminUser(selectedUsername) {
     if (!isAdmin || !selectedUsername || selectedUsername === username) return;
     const targetUsername = selectedUsername.trim();
-    localStorage.setItem('chat_username', targetUsername);
-    localStorage.setItem('user_is_admin', 'true');
-    sessionStorage.setItem('session_valid', 'true');
-    markPageReload();
-    window.location.reload();
+    const targetUserId = localStorage.getItem(`chat_userId_${targetUsername}`) ||
+      `user_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+    localStorage.setItem(`chat_userId_${targetUsername}`, targetUserId);
+
+    try {
+      if (!messengerAuth.currentUser) throw new Error('Sign in again before switching users.');
+      const idToken = await messengerAuth.currentUser.getIdToken();
+      const response = await fetch(`${PUSH_SERVER_URL}/messenger/admin/switch-user`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${idToken}`
+        },
+        cache: 'no-store',
+        body: JSON.stringify({ username: targetUsername, deviceUserId: targetUserId })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.customToken) {
+        throw new Error(result.error || 'Could not switch the viewed user.');
+      }
+
+      await messengerAuth.signInWithCustomToken(result.customToken);
+      username = String(result.username || targetUsername).trim();
+      userId = targetUserId;
+      currentDeviceId = '';
+      currentDeviceLabel = '';
+      localStorage.setItem('chat_username', username);
+      localStorage.setItem('user_is_admin', 'true');
+      sessionStorage.setItem('session_valid', 'true');
+      markPageReload();
+      window.location.reload();
+    } catch (error) {
+      console.error('Admin user switch failed:', error);
+      showNotification(error.message || 'Could not switch the viewed user.', true);
+    }
   }
 
   function openAdminUsersModal() {
@@ -13532,8 +13529,10 @@ async function populateRecentChatsList() {
           query = db.ref('chat').orderByChild('channel').equalTo(userChannel);
         }
       } else {
-        // Last 100 messages
-        query = db.ref('chat').limitToLast(100);
+        // Last 100 messages in the current channel only.
+        query = userChannel === 'admin'
+          ? db.ref('chat').limitToLast(100)
+          : db.ref('chat').orderByChild('channel').equalTo(userChannel).limitToLast(100);
       }
       
       query.once('value').then((snapshot) => {
@@ -13576,44 +13575,64 @@ async function populateRecentChatsList() {
   });
 
   // Modal handlers
-  confirmUsernameBtn.addEventListener('click', () => {
-    const newUsername = newUsernameInput.value.trim();
-    if (newUsername && newUsername !== username) {
-      const oldUsername = username;
-      const oldUserId = userId;
-      
-      // Keep the same userId for the new username
-      username = newUsername;
+  confirmUsernameBtn.addEventListener('click', async () => {
+    const requestedUsername = newUsernameInput.value.trim();
+    if (!requestedUsername || requestedUsername === username) return;
+    if (!messengerAuth.currentUser) {
+      showNotification('Sign in again before changing your username.', true);
+      return;
+    }
+
+    const oldUsername = username;
+    const oldUserId = userId;
+    try {
+      const idToken = await messengerAuth.currentUser.getIdToken();
+      const response = await fetch(`${PUSH_SERVER_URL}/messenger/rename`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${idToken}`
+        },
+        cache: 'no-store',
+        body: JSON.stringify({ username: requestedUsername })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.customToken) {
+        throw new Error(result.error || 'Could not update the username.');
+      }
+
+      await messengerAuth.signInWithCustomToken(result.customToken);
+      username = String(result.username || requestedUsername).trim();
       currentDeviceId = '';
       currentDeviceLabel = '';
       localStorage.setItem('chat_username', username);
       localStorage.setItem(`chat_userId_${username}`, userId);
-      
-      // Also store with old username for backward compatibility if needed
-      if (oldUsername !== newUsername) {
-        localStorage.setItem(`chat_userId_${oldUsername}`, userId);
-      }
-      
+      localStorage.setItem(`chat_userId_${oldUsername}`, userId);
       userAvatar.textContent = username.charAt(0).toUpperCase();
-      
-      // Update presence with new user info (keep same userId)
-      updateUserPresence(true);
-      
-      // Update all messages from old username to new username (same userId stays)
-      db.ref('chat').orderByChild('userId').equalTo(oldUserId).once('value', (snapshot) => {
-        const updates = {};
-        snapshot.forEach((childSnap) => {
-          updates[`${childSnap.key}/name`] = username;
-          // Keep same userId - no need to update it
-        });
-        
-        if (Object.keys(updates).length > 0) {
-          db.ref('chat').update(updates);
-        }
-      });
-      
+
+      await updateUserPresence(true);
+
+      // Update this device's visible messages without querying other channels.
+      const renameQueries = isAdmin
+        ? [db.ref('chat').orderByChild('userId').equalTo(oldUserId).once('value')]
+        : userChannel === 'general'
+          ? [db.ref('chat').orderByChild('channel').equalTo('general').once('value')]
+          : [db.ref('chat').orderByChild('channel').equalTo(userChannel).once('value')];
+      Promise.all(renameQueries).then(snapshots => {
+        const updates = [];
+        snapshots.forEach(snapshot => snapshot.forEach(childSnap => {
+          if (childSnap.val()?.userId === oldUserId) {
+            updates.push(db.ref(`chat/${childSnap.key}/name`).set(username));
+          }
+        }));
+        return Promise.all(updates);
+      }).catch(error => console.error('Could not update old message display names:', error));
+
       changeUsernameModal.style.display = 'none';
       showNotification('Username updated!');
+    } catch (error) {
+      console.error('Username update failed:', error);
+      showNotification(error.message || 'Could not update the username.', true);
     }
   });
 
@@ -13651,31 +13670,28 @@ async function populateRecentChatsList() {
     } else {
       // Clear current channel
       if (userChannel === 'general') {
-        // Get all messages and delete those without channel or with channel='general'
-        db.ref('chat').once('value', (snapshot) => {
-          const messages = snapshot.val();
-          if (messages) {
-            Object.keys(messages).forEach(key => {
-              const msg = messages[key];
-              if (!msg.channel || msg.channel === 'general') {
-                db.ref(`chat/${key}`).remove();
-              }
-            });
-            clearChatModal.style.display = 'none';
-            showNotification('General chat messages cleared!');
-          }
-        });
+        // Delete only General messages; legacy records are tagged during sign-in migration.
+        db.ref('chat').orderByChild('channel').equalTo('general').once('value').then(snapshot => {
+          const keys = new Set();
+          snapshot.forEach(child => {
+            if (isAdmin || child.val()?.userId === userId) keys.add(child.key);
+          });
+          return Promise.all([...keys].map(key => db.ref(`chat/${key}`).remove()));
+        }).then(() => {
+          clearChatModal.style.display = 'none';
+          showNotification(isAdmin ? 'General chat messages cleared!' : 'Your General chat messages were cleared.');
+        }).catch(error => showNotification(error.message || 'Failed to clear General chat.', true));
       } else {
         // Delete only messages from current channel
         db.ref('chat').orderByChild('channel').equalTo(userChannel).once('value', (snapshot) => {
-          const messages = snapshot.val();
-          if (messages) {
-            Object.keys(messages).forEach(key => {
-              db.ref(`chat/${key}`).remove();
-            });
+          const messages = snapshot.val() || {};
+          const keys = Object.entries(messages)
+            .filter(([, message]) => isAdmin || message?.userId === userId)
+            .map(([key]) => key);
+          Promise.all(keys.map(key => db.ref(`chat/${key}`).remove())).then(() => {
             clearChatModal.style.display = 'none';
-            showNotification('Channel messages cleared!');
-          }
+            showNotification(isAdmin ? 'Channel messages cleared!' : 'Your channel messages were cleared.');
+          }).catch(error => showNotification(error.message || 'Failed to clear channel.', true));
         });
       }
     }
@@ -13692,26 +13708,12 @@ async function populateRecentChatsList() {
     document.querySelector('#clearChatModal .modal-body p').textContent = 'Are you sure you want to clear all messages from the current chat? This action cannot be undone.';
   });
 
-  confirmChannelBtn.addEventListener('click', () => {
+  confirmChannelBtn.addEventListener('click', async () => {
     const newChannel = channelCodeInput.value.trim();
-    if (newChannel) {
-      if (newChannel === 'general' || newChannel === 'admin' || /^\d{3}$/.test(newChannel) || /^p-\d{3}$/i.test(newChannel)) {
-        const normalizedChannel = /^p-\d{3}$/i.test(newChannel) ? newChannel.toLowerCase() : newChannel;
-        if (/^p-\d{3}$/.test(normalizedChannel)) {
-          localStorage.setItem(
-            'previous_user_channel',
-            /^p-\d{3}$/.test(userChannel) ? 'general' : userChannel
-          );
-        }
-        userChannel = normalizedChannel;
-        localStorage.setItem('user_channel', userChannel);
-        switchChannelModal.style.display = 'none';
-        markPageReload();
-        window.location.reload();
-      } else {
-        showNotification('Enter "general", "admin", a 3-digit channel, or p-XXX for a private channel.', true);
-      }
-    }
+    if (!newChannel) return;
+    const normalizedChannel = /^p-\d{3}$/i.test(newChannel) ? newChannel.toLowerCase() : newChannel;
+    const switched = await switchMessengerChannel(normalizedChannel);
+    if (switched) switchChannelModal.style.display = 'none';
   });
 
   cancelChannelBtn.addEventListener('click', () => {
@@ -13851,7 +13853,7 @@ async function populateRecentChatsList() {
       })
     };
 
-    await db.ref('chat').push(message);
+    await pushChatMessage(message);
     showNotification('File shared successfully!');
   }
 
@@ -13881,7 +13883,7 @@ async function populateRecentChatsList() {
   });
 
   // Back to login function
-  function backToLogin() {
+  async function backToLogin() {
     finalizeActivityRegistration();
     stopPresenceMonitoring();
     updateUserPresence(false);
@@ -13907,6 +13909,7 @@ async function populateRecentChatsList() {
     localStorage.removeItem('user_is_admin');
     localStorage.removeItem('from_admin');
     sessionStorage.removeItem('session_valid'); // Clear session validation
+    await messengerAuth.signOut().catch(() => {});
 
     window.location.href = 'login.html';
   }
@@ -13919,13 +13922,14 @@ async function populateRecentChatsList() {
   // Back button from login page
   const backButton = document.getElementById('backButton');
   if (backButton) {
-    backButton.addEventListener('click', () => {
+    backButton.addEventListener('click', async () => {
       // Clear session when going back to login page
       sessionStorage.removeItem('session_valid');
       localStorage.removeItem('chat_username');
       localStorage.removeItem('user_channel');
       localStorage.removeItem('user_is_admin');
       localStorage.removeItem('from_admin');
+      await messengerAuth.signOut().catch(() => {});
       window.location.href = 'login.html';
     });
   }
@@ -13993,6 +13997,50 @@ function markSessionValid() {
 function markPageReload() {
   // Use localStorage instead of sessionStorage since it persists through reload
   localStorage.setItem('page_reload_in_progress', 'true');
+}
+
+async function switchMessengerChannel(requestedChannel) {
+  const requested = String(requestedChannel || '').trim();
+  const channel = /^p-\d{3}$/i.test(requested) ? requested.toLowerCase() : requested;
+  if (!['general', 'admin'].includes(channel) && !/^\d{3}$/.test(channel) && !/^p-\d{3}$/.test(channel)) {
+    showNotification('Enter "general", "admin", a 3-digit channel, or p-XXX.', true);
+    return false;
+  }
+
+  try {
+    if (!messengerAuth.currentUser) throw new Error('Sign in again before switching channels.');
+    const idToken = await messengerAuth.currentUser.getIdToken();
+    const response = await fetch(`${PUSH_SERVER_URL}/messenger/switch-channel`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${idToken}`
+      },
+      cache: 'no-store',
+      body: JSON.stringify({ channel })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.customToken) {
+      throw new Error(result.error || 'Could not switch channels.');
+    }
+
+    await messengerAuth.signInWithCustomToken(result.customToken);
+    if (/^p-\d{3}$/.test(channel)) {
+      const previousChannel = localStorage.getItem('user_channel') || userChannel || 'general';
+      localStorage.setItem('previous_user_channel',
+        /^p-\d{3}$/.test(previousChannel) ? 'general' : previousChannel);
+    }
+    userChannel = channel;
+    localStorage.setItem('user_channel', channel);
+    localStorage.setItem('user_is_admin', isAdmin ? 'true' : 'false');
+    markPageReload();
+    window.location.reload();
+    return true;
+  } catch (error) {
+    console.error('Channel switch failed:', error);
+    showNotification(error.message || 'Could not switch channels.', true);
+    return false;
+  }
 }
 
 // Clear session when browser/tab closes
@@ -14072,11 +14120,37 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Check if user is already logged in AND session is still valid
   const storedUsername = localStorage.getItem('chat_username');
   const isSessionValid = sessionStorage.getItem('session_valid') === 'true';
-  
-  // Only auto-login if BOTH conditions are true:
+  const messengerAuthUser = await waitForMessengerAuthState();
+  let isMessengerSessionValid = false;
+  if (storedUsername && isSessionValid && messengerAuthUser) {
+    try {
+      const claims = (await messengerAuthUser.getIdTokenResult()).claims || {};
+      const storedChannel = localStorage.getItem('user_channel') || 'general';
+      const storedIsAdmin = localStorage.getItem('user_is_admin') === 'true';
+      const storedUserId = localStorage.getItem(`chat_userId_${storedUsername.trim()}`) || '';
+      // Admins can intentionally switch the displayed username from the admin user panel.
+      // The signed admin claim is the authority; normal users remain bound to their exact account,
+      // channel, and device identity.
+      isMessengerSessionValid = claims.messenger === true && (
+        (claims.admin === true && storedIsAdmin) ||
+        (claims.admin !== true &&
+          !storedIsAdmin &&
+          claims.username === storedUsername.trim() &&
+          claims.channel === storedChannel &&
+          claims.deviceUserId === storedUserId)
+      );
+    } catch (_) {
+      isMessengerSessionValid = false;
+    }
+  }
+  if (messengerAuthUser && !isMessengerSessionValid) {
+    await messengerAuth.signOut().catch(() => {});
+  }
+
+  // Only auto-login if the local tab session and Firebase messenger token are both valid:
   // 1. Username is stored in localStorage (from previous session)
   // 2. Session is still valid (user didn't close browser/tab)
-  if (storedUsername && isSessionValid) {
+  if (storedUsername && isSessionValid && isMessengerSessionValid) {
     // User is already logged in, restore session
     username = storedUsername.trim();
     
@@ -14173,7 +14247,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       };
       
       // Validate all fields are filled
-      if (!data.username || !data.password || !data.robo_id || !data.neuralink_no || !data.teleportation_id) {
+      if (!data.username || !data.password || !data.neuralink_no || !data.teleportation_id) {
         showNotification('Please fill in all fields', true);
         form.dataset.submitting = 'false';
         return;

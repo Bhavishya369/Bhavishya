@@ -9,6 +9,7 @@ function createHarness() {
     private_channel_otps: []
   };
   const firebaseRooms = {};
+  const supabaseKeys = [];
   let nextMessageKey = 0;
   const emailCodes = [];
   const app = {
@@ -29,6 +30,18 @@ function createHarness() {
   }
 
   async function fakeFetch(url, options = {}) {
+    if (String(url).startsWith('https://supabase.test/rest/v1/private_channel_key_escrow')) {
+      if (options.method === 'POST') {
+        const row = JSON.parse(options.body);
+        const index = supabaseKeys.findIndex(item => item.channel_id === row.channel_id);
+        if (index >= 0) supabaseKeys[index] = row;
+        else supabaseKeys.push(row);
+        return new Response(null, { status: 204 });
+      }
+      const channelMatch = String(url).match(/channel_id=eq\.([^&]+)/);
+      const channelId = channelMatch ? decodeURIComponent(channelMatch[1]) : '';
+      return Response.json(supabaseKeys.filter(item => item.channel_id === channelId));
+    }
     if (url === 'https://hatchable.test/api/otp') {
       const body = JSON.parse(options.body);
       const rows = data.private_channel_otps;
@@ -228,6 +241,8 @@ function createHarness() {
     tokenSecret: 'test-secret-with-more-than-thirty-two-characters',
     hatchableOtpUrl: 'https://hatchable.test',
     hatchableOtpApiSecret: 'test-hatchable-secret-with-more-than-thirty-two-characters',
+    supabaseUrl: 'https://supabase.test',
+    supabaseServiceRoleKey: 'test-supabase-service-role-key',
     fetch: fakeFetch
   });
 
@@ -268,7 +283,8 @@ function setupFixture(channelId) {
     passwordVerifier: Buffer.alloc(32, 2).toString('base64url'),
     passwordWrappedKey: wrappedKeyFixture(),
     recoverySalt: Buffer.alloc(16, 3).toString('base64url'),
-    recoveryWrappedKey: wrappedKeyFixture()
+    recoveryWrappedKey: wrappedKeyFixture(),
+    roomKey: Buffer.alloc(32, 4).toString('base64url')
   };
 }
 
@@ -318,8 +334,8 @@ test('setup requires verified email OTP and stores only encrypted key material',
   const created = await harness.invoke('POST', '/private-channels/setup', { body: setupBody });
   assert.equal(created.statusCode, 201);
   const duplicateSetup = await harness.invoke('POST', '/private-channels/setup', { body: setupBody });
-  assert.equal(duplicateSetup.statusCode, created.statusCode);
-  assert.deepEqual(duplicateSetup.body, created.body);
+  assert.equal(duplicateSetup.statusCode, 200);
+  assert.deepEqual(duplicateSetup.body, { ok: true, created: false });
   assert.equal(harness.data.private_channels[0].email, setup.email);
   assert.equal(harness.data.private_channels[0].password_verifier, setup.passwordVerifier);
   assert.equal(Object.hasOwn(harness.data.private_channels[0], 'password'), false);
@@ -461,7 +477,8 @@ test('email OTP recovery returns encrypted key metadata and consumes reset autho
     authorization: `Bearer ${verified.body.resetToken}`
   });
   assert.equal(metadata.statusCode, 200);
-  assert.deepEqual(metadata.body.recoveryWrappedKey, setup.recoveryWrappedKey);
+  assert.equal(metadata.body.roomKey, setup.roomKey);
+  assert.equal(Object.hasOwn(metadata.body, 'passwordWrappedKey'), false);
 
   const reset = await harness.invoke('POST', '/private-channels/recovery/reset', {
     body: {
