@@ -50,7 +50,7 @@ function makeDb(initial = {}) {
             if (value === null) delete node[parts[parts.length - 1]];
             else node[parts[parts.length - 1]] = value;
           }
-        }
+        },
         async transaction(updater) {
           const parts = path.split('/');
           let node = values;
