@@ -87,7 +87,7 @@
       ],
       "$presenceId": {
         ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || data.child('channel').val() == auth.token.channel)",
-        ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || (newData.exists() && newData.child('userId').val() == auth.token.deviceUserId && newData.child('username').val() == auth.token.username && newData.child('channel').val() == auth.token.channel && newData.child('isAdmin').val() === false) || (!newData.exists() && data.child('userId').val() == auth.token.deviceUserId && data.child('username').val() == auth.token.username && data.child('channel').val() == auth.token.channel && data.child('isAdmin').val() === false))"
+        ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || (newData.exists() && newData.child('userId').val() == auth.token.deviceUserId && newData.child('username').val() == auth.token.username && newData.child('channel').val() == auth.token.channel && newData.child('isAdmin').val() == false) || (!newData.exists() && data.child('userId').val() == auth.token.deviceUserId && data.child('username').val() == auth.token.username && data.child('channel').val() == auth.token.channel && data.child('isAdmin').val() == false))"
       }
     },
     "chat": {
@@ -100,8 +100,8 @@
         "name"
       ],
       "$messageId": {
-        ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || data.child('channel').val() === auth.token.channel)",
-        ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || (newData.exists() && newData.child('channel').val() === auth.token.channel && newData.child('userId').val() === auth.token.deviceUserId && newData.child('name').val() === auth.token.username && (!data.exists() || (data.child('channel').val() === auth.token.channel && data.child('userId').val() == auth.token.deviceUserId && (data.child('name').val() == auth.token.username || data.child('name').val() == auth.token.previousUsername))) || (!newData.exists() && data.child('channel').val() === auth.token.channel && data.child('userId').val() == auth.token.deviceUserId && (data.child('name').val() == auth.token.username || data.child('name').val() == auth.token.previousUsername))))",
+        ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || data.child('channel').val() == auth.token.channel)",
+        ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || (newData.exists() && newData.child('channel').val() == auth.token.channel && newData.child('userId').val() == auth.token.deviceUserId && newData.child('name').val() == auth.token.username && (!data.exists() || (data.child('channel').val() == auth.token.channel && data.child('userId').val() == auth.token.deviceUserId && (data.child('name').val() == auth.token.username || data.child('name').val() == auth.token.previousUsername))) || (!newData.exists() && data.child('channel').val() == auth.token.channel && data.child('userId').val() == auth.token.deviceUserId && (data.child('name').val() == auth.token.username || data.child('name').val() == auth.token.previousUsername))))",
         "seenBy": {
           "$userKey": {
             ".write": "auth != null && auth.token.messenger == true && auth.token.userKey == $userKey && root.child('chat').child($messageId).child('channel').val() == auth.token.channel && newData.child('name').val() == auth.token.username"
