@@ -230,44 +230,31 @@ class FirebaseRepository {
     }
 
     fun messageMatchesChannel(msg: ChatMessage, isAdmin: Boolean, userChannel: String): Boolean {
-        if (isAdmin && userChannel == "admin") return true
-        return msg.channel == userChannel
+        if (isAdmin) return true
+        val messageChannel = msg.channel.ifBlank { "general" }
+        return messageChannel == userChannel
     }
 
     suspend fun loadInitialChatMessages(isAdmin: Boolean, userChannel: String): List<ChatMessage> {
-        val collected = mutableListOf<ChatMessage>()
-        val snap = db.getReference("chat")
-            .orderByChild("timestamp")
-            .limitToLast(250)
-            .get()
-            .await()
-        var batch = withContext(Dispatchers.Default) {
-            snap.children.mapNotNull { parseSnapshotToMessage(it) }
+        val snapshots = if (isAdmin) {
+            listOf(
+                db.getReference("chat").orderByChild("timestamp").limitToLast(250).get().await()
+            )
+        } else if (userChannel == "general") {
+            listOf(
+                db.getReference("chat").orderByChild("channel").equalTo("general").limitToLast(250).get().await(),
+                db.getReference("chat").orderByChild("channel").equalTo(null).limitToLast(250).get().await()
+            )
+        } else {
+            listOf(
+                db.getReference("chat").orderByChild("channel").equalTo(userChannel).limitToLast(250).get().await()
+            )
         }
-        collected.addAll(batch.filter { messageMatchesChannel(it, isAdmin, userChannel) })
-
-        var passes = 0
-        while (collected.size < 40 && batch.size >= 250 && passes < 4) {
-            passes++
-            val minTs = batch.minOfOrNull { it.timestamp } ?: break
-            val olderSnap = db.getReference("chat")
-                .orderByChild("timestamp")
-                .endAt((minTs - 1).toDouble())
-                .limitToLast(250)
-                .get()
-                .await()
-            val nextBatch = withContext(Dispatchers.Default) {
-                olderSnap.children.mapNotNull { parseSnapshotToMessage(it) }
-            }
-            if (nextBatch.isEmpty()) break
-            val nextMin = nextBatch.minOfOrNull { it.timestamp } ?: break
-            collected.addAll(nextBatch.filter { messageMatchesChannel(it, isAdmin, userChannel) })
-            batch = nextBatch
-            if (nextMin >= minTs) break
-        }
-
+        val collected = snapshots.flatMap { snap ->
+            withContext(Dispatchers.Default) { snap.children.mapNotNull { parseSnapshotToMessage(it) } }
+        }.filter { messageMatchesChannel(it, isAdmin, userChannel) }
         return withContext(Dispatchers.Default) {
-            collected.distinctBy { it.key }.sortedBy { it.timestamp }
+            collected.distinctBy { it.key }.sortedBy { it.timestamp }.takeLast(250)
         }
     }
 
@@ -277,37 +264,30 @@ class FirebaseRepository {
         userChannel: String,
         onProgress: (Int) -> Unit
     ): List<ChatMessage> {
-        val collected = mutableListOf<ChatMessage>()
-        var cursorTs = oldestLoadedTimestamp
-        var pass = 0
         onProgress(10)
-        while (pass < 12) {
-            pass++
-            val snap = db.getReference("chat")
-                .orderByChild("timestamp")
-                .endAt((cursorTs - 1).toDouble())
-                .limitToLast(400)
-                .get()
-                .await()
-            val batch = withContext(Dispatchers.Default) {
-                snap.children.mapNotNull { parseSnapshotToMessage(it) }
-            }
-            if (batch.isEmpty()) {
-                onProgress(100)
-                break
-            }
-            val minTs = batch.minOf { it.timestamp }
-            collected.addAll(batch.filter { messageMatchesChannel(it, isAdmin, userChannel) })
-            onProgress(minOf(92, 15 + pass * 15))
-            if (batch.size < 400 || minTs >= cursorTs) {
-                onProgress(100)
-                break
-            }
-            cursorTs = minTs
+        val snapshots = if (isAdmin) {
+            listOf(
+                db.getReference("chat")
+                    .orderByChild("timestamp")
+                    .endAt((oldestLoadedTimestamp - 1).toDouble())
+                    .limitToLast(400)
+                    .get()
+                    .await()
+            )
+        } else if (userChannel == "general") {
+            listOf(
+                db.getReference("chat").orderByChild("channel").equalTo("general").get().await(),
+                db.getReference("chat").orderByChild("channel").equalTo(null).get().await()
+            )
+        } else {
+            listOf(db.getReference("chat").orderByChild("channel").equalTo(userChannel).get().await())
         }
+        val older = snapshots.flatMap { snap ->
+            withContext(Dispatchers.Default) { snap.children.mapNotNull { parseSnapshotToMessage(it) } }
+        }.filter { messageMatchesChannel(it, isAdmin, userChannel) && it.timestamp < oldestLoadedTimestamp }
         onProgress(100)
         return withContext(Dispatchers.Default) {
-            collected.sortedBy { it.timestamp }
+            older.distinctBy { it.key }.sortedBy { it.timestamp }.takeLast(400)
         }
     }
 
@@ -319,7 +299,11 @@ class FirebaseRepository {
         onRemoved: (String) -> Unit
     ) {
         detachRealtimeChatListener()
-        val query = db.getReference("chat").orderByChild("timestamp").limitToLast(200)
+        val query = if (isAdmin) {
+            db.getReference("chat").orderByChild("timestamp").limitToLast(200)
+        } else {
+            db.getReference("chat").orderByChild("channel").equalTo(userChannel).limitToLast(200)
+        }
         val listener = object : ChildEventListener {
             override fun onChildAdded(snapshot: DataSnapshot, previousChildName: String?) {
                 val msg = parseSnapshotToMessage(snapshot) ?: return
