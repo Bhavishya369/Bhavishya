@@ -468,7 +468,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
 
             // 3. Presence, Online Status, Typing, Reactions, Activity, Crazy Mode (88%)
             startPresenceTracking()
-            firebaseRepo.observeStatus { grouped, raw, crazy ->
+            firebaseRepo.observeStatus(session.isAdmin, session.userChannel) { grouped, raw, crazy ->
                 _uiState.update { st ->
                     st.copy(
                         onlineUsers = grouped,
