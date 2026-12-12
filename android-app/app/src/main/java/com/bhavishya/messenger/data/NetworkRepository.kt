@@ -246,6 +246,16 @@ class NetworkRepository {
             )
         }
 
+    suspend fun markMessengerMessagesSeen(idToken: String, messageKeys: List<String>) =
+        withContext(Dispatchers.IO) {
+            executePrivateJson(
+                "/messenger/messages/seen",
+                method = "POST",
+                body = JSONObject().put("messageKeys", JSONArray(messageKeys.take(100))),
+                bearerToken = idToken
+            )
+        }
+
     // ---- Private Channels API ----
 
     private fun executePrivateJson(
