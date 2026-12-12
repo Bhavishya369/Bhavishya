@@ -31,6 +31,7 @@
   let peerInitializationPromise = null;
   let mediaAutoStartCallId = '';
   let mediaAutoStartPending = false;
+  let endingCallId = '';
   let localStream = null;
   let remoteStream = null;
   let audioSessionRouteModes = new Set();
@@ -525,6 +526,7 @@
     const photo = otherIsCaller ? call.callerPhoto : call.recipientPhoto;
     screen.hidden = false; screen.classList.toggle('video-mode', call.type === 'video'); screen.classList.toggle('audio-mode', call.type !== 'video');
     screen.classList.toggle('incoming', incoming);
+    if (endingCallId && endingCallId !== call.callId) endingCallId = '';
     document.getElementById('callName').textContent = name || 'Bhavishya user';
     document.getElementById('callAvatar').src = photo || '';
     document.getElementById('callStatusText').textContent = incoming ? `Incoming ${call.type} call` : call.status === 'accepted' ? 'Connecting…' : 'Calling…';
@@ -822,6 +824,8 @@
   async function endCall() {
     if (!activeCall) return closeCall('Call ended');
     const callId = activeCall.callId;
+    if (endingCallId === callId) return;
+    endingCallId = callId;
     const endButton = document.getElementById('callEnd');
     if (endButton) endButton.disabled = true;
     try {
@@ -832,9 +836,12 @@
         notify(error.message || 'Could not end the call. Check your connection and try again.', true);
       }
     } finally {
-      // Polling can update or close a call while the end request is pending.
-      // Keep the shared control usable whenever this call is still active.
-      if (endButton && activeCall?.callId === callId) endButton.disabled = false;
+      // Polling may close this call while its end request is still pending.
+      // Never let an old request leave the shared control disabled for a later call.
+      if (endingCallId === callId) {
+        endingCallId = '';
+        if (endButton && activeCall?.callId !== callId) endButton.disabled = false;
+      }
     }
   }
   function closeCall(message = 'Call ended') {
@@ -856,6 +863,7 @@
     const outputMenu = document.getElementById('callAudioOutputMenu'); if (outputMenu) outputMenu.hidden = true;
     const enableMedia = document.getElementById('callEnableMedia'); if (enableMedia) { enableMedia.hidden = true; enableMedia.disabled = false; }
     const endButton = document.getElementById('callEnd'); if (endButton) endButton.disabled = false;
+    if (endingCallId === activeCall?.callId) endingCallId = '';
     const enableAudio = document.getElementById('callEnableAudio'); if (enableAudio) enableAudio.hidden = true;
     activeCall = null; callStartedAt = 0; mediaAccessMessage = ''; mediaAutoStartCallId = ''; mediaAutoStartPending = false; lastSignalIds.clear(); pendingCandidates = []; signalAfter = 0; peerRestarted = false;
     if (profile) loadHistory();
