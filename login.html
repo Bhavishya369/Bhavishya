@@ -2143,14 +2143,14 @@ function begin(){
             <div class="settings-section-title">Account Password</div>
             <label for="securePasswordInput">New password</label>
             <div class="settings-password-field">
-              <input class="settings-text-input" id="securePasswordInput" type="password" autocomplete="new-password" required>
+              <input class="settings-text-input" id="securePasswordInput" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
               <button class="password-visibility-btn" id="toggleSecurePassword" type="button" aria-label="Show password" title="Show password">
                 <i class="fas fa-eye"></i>
               </button>
             </div>
             <label for="securePasswordConfirmInput">Confirm password</label>
             <div class="settings-password-field">
-              <input class="settings-text-input" id="securePasswordConfirmInput" type="password" autocomplete="new-password" required>
+              <input class="settings-text-input" id="securePasswordConfirmInput" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
               <button class="password-visibility-btn" id="toggleSecurePasswordConfirm" type="button" aria-label="Show password" title="Show password">
                 <i class="fas fa-eye"></i>
               </button>
