@@ -24,12 +24,14 @@ test('chat reads require an exact channel-scoped query', () => {
 
 test('chat creation and edits bind channel, author ID and display name', () => {
   const rule = root.chat.$messageId['.write'];
-  assert.ok(has(rule, 'newData.child(\'channel\').val() == auth.token.channel'));
-  assert.ok(has(rule, 'newData.child(\'userId\').val() == auth.token.deviceUserId'));
-  assert.ok(has(rule, 'newData.child(\'name\').val() == auth.token.username'));
-  assert.ok(has(rule, 'data.child(\'userId\').val() == auth.token.deviceUserId'));
+  assert.ok(has(rule, 'newData.child(\'channel\').val() === auth.token.channel'));
+  assert.ok(has(rule, 'newData.child(\'userId\').val() === auth.token.deviceUserId'));
+  assert.ok(has(rule, 'newData.child(\'name\').val() === auth.token.username'));
+  assert.ok(has(rule, 'data.child(\'userId\').val() === auth.token.deviceUserId'));
   assert.ok(has(rule, '!newData.exists()'));
-  assert.ok(has(rule, 'data.child(\'channel\').val() == auth.token.channel'));
+  assert.ok(has(rule, 'data.child(\\'name\\').val() === auth.token.username'));
+  assert.ok(has(rule, 'data.child(\\'userId\\').val() === auth.token.deviceUserId'));
+  assert.ok(has(rule, 'data.child(\'channel\').val() === auth.token.channel'));
   assert.ok(root.chat['.indexOn'].includes('channel'));
   assert.ok(root.chat['.indexOn'].includes('name'));
 });
@@ -49,7 +51,7 @@ test('presence and typing writes are bound to the authenticated identity', () =>
     assert.ok(has(rule, 'auth.token.username'));
     assert.ok(has(rule, 'auth.token.channel'));
   }
-  assert.ok(has(statusWrite, 'newData.child(\'isAdmin\').val() == false'));
+  assert.ok(has(statusWrite, 'newData.child(\'isAdmin\').val() === false'));
   assert.ok(has(root.status['.read'], 'query.equalTo == auth.token.channel'));
   assert.ok(has(root.typing['.read'], 'query.equalTo == auth.token.channel'));
 });
