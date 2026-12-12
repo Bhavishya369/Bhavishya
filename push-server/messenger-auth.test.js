@@ -30,7 +30,15 @@ function makeDb(initial = {}) {
           const parts = path.split('/');
           let node = values;
           for (const part of parts.slice(0, -1)) node = node[part] ||= {};
-          node[parts[parts.length - 1]] = value;
+          if (value === null) delete node[parts[parts.length - 1]];
+          else node[parts[parts.length - 1]] = value;
+        },
+        async remove() {
+          writes.push({ path, value: null });
+          const parts = path.split('/');
+          let node = values;
+          for (const part of parts.slice(0, -1)) node = node && node[part];
+          if (node) delete node[parts[parts.length - 1]];
         },
         async update(updates) {
           writes.push({ path, value: updates });
@@ -39,7 +47,8 @@ function makeDb(initial = {}) {
             const parts = fullPath.split('/');
             let node = values;
             for (const part of parts.slice(0, -1)) node = node[part] ||= {};
-            node[parts[parts.length - 1]] = value;
+            if (value === null) delete node[parts[parts.length - 1]];
+            else node[parts[parts.length - 1]] = value;
           }
         }
       };
@@ -119,7 +128,7 @@ test('common password signs in to the requested channel and issues scoped claims
   assert.equal(issued.claims.admin, false);
   assert.equal(issued.claims.deviceUserId, 'device_123');
   assert.equal(db.writes.length, 1);
-  assert.equal(db.writes[0].path, 'users/alice/messengerUid');
+  assert.equal(db.writes[0].path, 'messengerCredentials/alice/messengerUid');
 });
 
 test('does not accept the shared password in another form field', async () => {
@@ -151,8 +160,8 @@ test('individual password overrides the common password', async () => {
 
   const personal = await call(routes.get('/messenger/login'), { username: 'Alice', password: 'personal-pass' });
   assert.equal(personal.statusCode, 200);
-  assert.equal(db.writes.filter(write => write.path.endsWith('/loginCredential')).length, 1);
-  assert.equal(db.writes.find(write => write.path.endsWith('/loginCredential')).value.hashVersion, 2);
+  assert.equal(db.values.messengerCredentials.alice.loginCredential.hashVersion, 2);
+  assert.equal(db.values.users.alice.loginCredential, undefined);
 });
 
 test('admin login uses a separate Firebase identity', async () => {
@@ -163,7 +172,8 @@ test('admin login uses a separate Firebase identity', async () => {
   const response = await call(routes.get('/messenger/login'), { username: 'Alice', password: 'admin-secret' });
   assert.equal(response.statusCode, 200);
   assert.equal(issuedUid, 'messenger_admin');
-  assert.equal(db.writes.length, 0);
+  assert.equal(db.values._private.messengerCredentialsMigrationV1, true);
+  assert.equal(db.values.loginAttempts, undefined);
 });
 
 test('username rename preserves the password and redirects old username logins', async () => {
@@ -175,9 +185,13 @@ test('username rename preserves the password and redirects old username logins',
     users: {
       alice: {
         username: 'Alice',
-        messengerUid: originalUid,
-        loginCredential: { salt, passwordHash: hashLegacyPassword('personal-pass', salt) },
         settings: { theme: 'dark' }
+      }
+    },
+    messengerCredentials: {
+      alice: {
+        messengerUid: originalUid,
+        loginCredential: { salt, passwordHash: hashLegacyPassword('personal-pass', salt) }
       }
     }
   });
@@ -209,7 +223,9 @@ test('username rename preserves the password and redirects old username logins',
   assert.equal(renamed.body.username, 'Alice New');
   assert.equal(latestClaims.userKey, 'alice_new');
   assert.equal(db.values.users.alice.renamedTo, 'Alice New');
-  assert.equal(db.values.users.alice_new.messengerUid, originalUid);
+  assert.equal(db.values.messengerCredentials.alice_new.messengerUid, originalUid);
+  assert.equal(db.values.messengerCredentials.alice_new.loginCredential.salt, salt);
+  assert.equal(db.values.messengerCredentials.alice, undefined);
   assert.equal(db.values.users.alice_new.settings.theme, 'dark');
 
   const login = await call(routes.get('/messenger/login'), { username: 'Alice', password: 'personal-pass' });
@@ -244,8 +260,8 @@ test('password change requires a messenger token and stores a scrypt hash', asyn
     headers: { authorization: 'Bearer valid-id-token' }
   });
   assert.equal(response.statusCode, 200);
-  assert.equal(db.values.users.alice.loginCredential.hashVersion, 2);
-  assert.equal((await verifyCredential('strong-pass-123', db.values.users.alice.loginCredential)).valid, true);
+  assert.equal(db.values.messengerCredentials.alice.loginCredential.hashVersion, 2);
+  assert.equal((await verifyCredential('strong-pass-123', db.values.messengerCredentials.alice.loginCredential)).valid, true);
 });
 
 test('shared Better UI endpoint returns only public names and Better UI preferences', async () => {
