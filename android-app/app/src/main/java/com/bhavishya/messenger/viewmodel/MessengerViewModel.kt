@@ -316,6 +316,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                 if (res.allowed && res.customToken.isNotBlank()) {
                     firebaseRepo.signInMessenger(res.customToken)
                     val effectiveUsername = res.username.ifBlank { input.username.trim() }
+                    prefs.associateUserId(effectiveUsername, deviceUserId)
                     val derivedKey = withContext(Dispatchers.Default) {
                         CryptoManager.deriveChatCacheKey(effectiveUsername, input.password)
                     }
