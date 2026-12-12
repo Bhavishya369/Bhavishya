@@ -540,9 +540,6 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
     private fun attachPublicRealtimeListeners() {
         val sess = _uiState.value.session
         initialLoadCompletedAt = System.currentTimeMillis()
-        firebaseRepo.observeReactions(_uiState.value.messages.map { it.key }.toSet()) { reactions ->
-            _uiState.update { it.copy(reactionsByMessageKey = reactions) }
-        }
         firebaseRepo.attachRealtimeChatListener(
             isAdmin = sess.isAdmin,
             userChannel = sess.userChannel,
@@ -556,9 +553,6 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                         (cur + msg).sortedBy { it.timestamp }
                     }
                     mergeMessagesAndUpdateRecent(updated)
-                    firebaseRepo.observeReactions(updated.map { it.key }.toSet()) { reactions ->
-                        _uiState.update { it.copy(reactionsByMessageKey = reactions) }
-                    }
                     scheduleChatCacheSave(sess.username, sess.userChannel, updated)
                     if (msg.name != sess.username && !seenMarkedKeys.contains(msg.key)) {
                         seenMarkedKeys.add(msg.key)
@@ -576,9 +570,6 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
             onRemoved = { key ->
                 messageKeySet.remove(key)
                 val updated = _uiState.value.messages.filterNot { it.key == key }
-                firebaseRepo.observeReactions(updated.map { it.key }.toSet()) { reactions ->
-                    _uiState.update { it.copy(reactionsByMessageKey = reactions) }
-                }
                 _uiState.update { it.copy(messages = updated) }
             }
         )
@@ -622,6 +613,11 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
         messageKeySet.clear()
         list.forEach { if (it.key.isNotBlank()) messageKeySet.add(it.key) }
         _uiState.update { it.copy(messages = list) }
+        if (!StringNormalizer.isPrivateChannelId(_uiState.value.session.userChannel)) {
+            firebaseRepo.observeReactions(list.map { it.key }.toSet()) { reactions ->
+                _uiState.update { it.copy(reactionsByMessageKey = reactions) }
+            }
+        }
         rebuildRecentChats()
         preloadProfiles(list.map { it.name }.distinct())
     }
