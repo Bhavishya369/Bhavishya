@@ -268,7 +268,8 @@ function setupFixture(channelId) {
     passwordVerifier: Buffer.alloc(32, 2).toString('base64url'),
     passwordWrappedKey: wrappedKeyFixture(),
     recoverySalt: Buffer.alloc(16, 3).toString('base64url'),
-    recoveryWrappedKey: wrappedKeyFixture()
+    recoveryWrappedKey: wrappedKeyFixture(),
+    roomKey: Buffer.alloc(32, 4).toString('base64url')
   };
 }
 
