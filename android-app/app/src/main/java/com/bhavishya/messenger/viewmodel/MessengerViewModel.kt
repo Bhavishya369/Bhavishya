@@ -2069,6 +2069,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
     fun logout() {
         val st = _uiState.value
         val deviceId = prefs.getOrCreateDeviceId()
+        val oldPresenceSessionId = presenceSessionId
         val notifyOffline = st.settings.notificationsEnabled && st.currentDeviceNotificationsEnabled
         stopAllMessengerJobs()
         seenProfileUsers.clear()
@@ -2084,7 +2085,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
             if (st.session.username.isNotBlank()) {
                 runCatching {
                     firebaseRepo.setUserOfflineStateAndWait(
-                        presenceSessionId = presenceSessionId,
+                        presenceSessionId = oldPresenceSessionId,
                         username = st.session.username,
                         deviceId = deviceId,
                         notifyWhenOffline = notifyOffline,
