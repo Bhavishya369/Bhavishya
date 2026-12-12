@@ -13582,44 +13582,61 @@ async function populateRecentChatsList() {
   });
 
   // Modal handlers
-  confirmUsernameBtn.addEventListener('click', () => {
-    const newUsername = newUsernameInput.value.trim();
-    if (newUsername && newUsername !== username) {
-      const oldUsername = username;
-      const oldUserId = userId;
-      
-      // Keep the same userId for the new username
-      username = newUsername;
+  confirmUsernameBtn.addEventListener('click', async () => {
+    const requestedUsername = newUsernameInput.value.trim();
+    if (!requestedUsername || requestedUsername === username) return;
+    if (!messengerAuth.currentUser) {
+      showNotification('Sign in again before changing your username.', true);
+      return;
+    }
+
+    const oldUsername = username;
+    const oldUserId = userId;
+    try {
+      const idToken = await messengerAuth.currentUser.getIdToken();
+      const response = await fetch(`${PUSH_SERVER_URL}/messenger/rename`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${idToken}`
+        },
+        cache: 'no-store',
+        body: JSON.stringify({ username: requestedUsername })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.customToken) {
+        throw new Error(result.error || 'Could not update the username.');
+      }
+
+      await messengerAuth.signInWithCustomToken(result.customToken);
+      username = String(result.username || requestedUsername).trim();
       currentDeviceId = '';
       currentDeviceLabel = '';
       localStorage.setItem('chat_username', username);
       localStorage.setItem(`chat_userId_${username}`, userId);
-      
-      // Also store with old username for backward compatibility if needed
-      if (oldUsername !== newUsername) {
-        localStorage.setItem(`chat_userId_${oldUsername}`, userId);
-      }
-      
+      localStorage.setItem(`chat_userId_${oldUsername}`, userId);
       userAvatar.textContent = username.charAt(0).toUpperCase();
-      
-      // Update presence with new user info (keep same userId)
-      updateUserPresence(true);
-      
-      // Update all messages from old username to new username (same userId stays)
+
+      await updateUserPresence(true);
+
+      // Update the existing messages from this device identity to the new display name.
       db.ref('chat').orderByChild('userId').equalTo(oldUserId).once('value', (snapshot) => {
         const updates = {};
         snapshot.forEach((childSnap) => {
           updates[`${childSnap.key}/name`] = username;
-          // Keep same userId - no need to update it
         });
-        
         if (Object.keys(updates).length > 0) {
-          db.ref('chat').update(updates);
+          db.ref('chat').update(updates).catch(error => {
+            console.error('Could not update old message display names:', error);
+          });
         }
       });
-      
+
       changeUsernameModal.style.display = 'none';
       showNotification('Username updated!');
+    } catch (error) {
+      console.error('Username update failed:', error);
+      showNotification(error.message || 'Could not update the username.', true);
     }
   });
 
