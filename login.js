@@ -742,6 +742,24 @@ function pushChatMessage(message) {
   const messageRef = db.ref('chat').push();
   return messageRef.set(message);
 }
+
+async function markPublicMessagesSeen(messageKeys) {
+  const keys = [...new Set((messageKeys || []).filter(Boolean))].slice(0, 100);
+  if (!keys.length || !messengerAuth.currentUser) return;
+  const idToken = await messengerAuth.currentUser.getIdToken();
+  const response = await fetch(`${PUSH_SERVER_URL}/messenger/messages/seen`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${idToken}`
+    },
+    cache: 'no-store',
+    body: JSON.stringify({ messageKeys: keys })
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Could not update read receipts.');
+  return result;
+}
 const ONE_SIGNAL_PATH_PREFIX = (window.ONE_SIGNAL_PATH_PREFIX || '').replace(/^\/+|\/+$/g, '');
 const ONE_SIGNAL_SCOPE_OVERRIDE = window.ONE_SIGNAL_SCOPE_OVERRIDE || '/';
 let replyToMessage = null;
@@ -2784,17 +2802,16 @@ async function appendInitialMessages(snapshot, progressOptions = {}, orderedEntr
     if (progressOptions.markSeen === false) return;
     const toMark = initialSeenCandidates.slice(-20); // mark last 20
     if (toMark.length > 0) {
-      const updates = {};
-      const safeKey = getFirebaseSafeUserKey(username);
-      const now = Date.now();
-      toMark.forEach(k => {
-        if (!seenMessagesMarked.has(k)) {
-          seenMessagesMarked.add(k);
-          updates[`chat/${k}/seenBy/${safeKey}`] = { name: username, seenAt: now };
-        }
+      const keys = toMark.filter(key => {
+        if (seenMessagesMarked.has(key)) return false;
+        seenMessagesMarked.add(key);
+        return true;
       });
-      if (Object.keys(updates).length > 0) {
-        db.ref().update(updates).catch(err => console.warn('Batch mark seen failed', err));
+      if (keys.length) {
+        markPublicMessagesSeen(keys).catch(err => {
+          keys.forEach(key => seenMessagesMarked.delete(key));
+          console.warn('Batch mark seen failed', err);
+        });
       }
     }
   } catch (e) {
@@ -10995,12 +11012,8 @@ async function populateRecentChatsList() {
       )).catch(error => console.warn('Unable to save private message receipt:', error));
       return;
     }
-    const safeKey = getFirebaseSafeUserKey(username);
-    const seenPath = `chat/${messageKey}/seenBy/${safeKey}`;
-    db.ref(seenPath).set({
-      name: username,
-      seenAt: Date.now()
-    }).catch((err) => {
+    markPublicMessagesSeen([messageKey]).catch(err => {
+      seenMessagesMarked.delete(messageKey);
       console.warn('Failed to mark message as seen:', err);
     });
   }
