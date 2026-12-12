@@ -3,7 +3,7 @@ const express = require('express');
 const admin = require('firebase-admin');
 const crypto = require('crypto');
 const { registerPrivateChannelRoutes } = require('./private-channels');
-const { registerMessengerAuthRoutes, migrateLegacyMessengerCredentials } = require('./messenger-auth');
+const { registerMessengerAuthRoutes, migrateLegacyMessengerCredentials, migrateLegacyMessengerSecrets, migrateLegacyChatChannels } = require('./messenger-auth');
 const { issueNativeLinkCode, resolveNativeLinkCode } = require('./native-link-codes');
 const {
   hashDesktopDeviceSecret,
@@ -1226,9 +1226,17 @@ registerPrivateChannelRoutes(app, {
 
 async function startServer() {
   if (db) {
-    const migration = await migrateLegacyMessengerCredentials(db);
-    if (migration.migrated) {
-      console.log('Migrated legacy messenger credentials into private server-only storage:', migration.users);
+    const credentialsMigration = await migrateLegacyMessengerCredentials(db);
+    if (credentialsMigration.migrated) {
+      console.log('Migrated legacy messenger credentials into private server-only storage:', credentialsMigration.users);
+    }
+    const secretsMigration = await migrateLegacyMessengerSecrets(db);
+    if (secretsMigration.migrated) {
+      console.log('Migrated shared and admin passwords into server-only storage.');
+    }
+    const channelsMigration = await migrateLegacyChatChannels(db);
+    if (channelsMigration.migrated) {
+      console.log('Migrated legacy messages into the General channel:', channelsMigration.messages);
     }
   }
   app.listen(port, () => console.log('Push server listening on port', port));
