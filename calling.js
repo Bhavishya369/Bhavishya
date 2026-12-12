@@ -531,6 +531,8 @@
     document.getElementById('callAccept').hidden = !incoming;
     document.getElementById('callDecline').hidden = !incoming;
     document.getElementById('callEnd').hidden = incoming;
+    // A previous call's pending end request must not leave the next call's control disabled.
+    document.getElementById('callEnd').disabled = false;
     document.getElementById('callMic').hidden = incoming;
     document.getElementById('callSpeaker').hidden = incoming;
     document.getElementById('callOutput').hidden = true;
