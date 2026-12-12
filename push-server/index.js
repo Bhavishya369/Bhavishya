@@ -1070,6 +1070,151 @@ function getFirebaseSafeUserKey(username) {
     .substring(0, 100);  // Limit length
 }
 
+
+const messengerLoginAttempts = new Map();
+const MESSENGER_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const MESSENGER_LOGIN_MAX_ATTEMPTS = 10;
+
+function allowMessengerLoginAttempt(req, username) {
+  const address = crypto.createHash('sha256')
+    .update(String(req.ip || req.socket?.remoteAddress || 'unknown'))
+    .digest('hex');
+  const key = `${address}:${String(username || '').trim().toLowerCase()}`;
+  const now = Date.now();
+  const record = messengerLoginAttempts.get(key);
+  if (!record || now - record.startedAt >= MESSENGER_LOGIN_WINDOW_MS) {
+    messengerLoginAttempts.set(key, { startedAt: now, count: 1 });
+    return true;
+  }
+  if (record.count >= MESSENGER_LOGIN_MAX_ATTEMPTS) return false;
+  record.count += 1;
+  return true;
+}
+
+function hashMessengerPassword(password, salt) {
+  return new Promise((resolve, reject) => crypto.scrypt(
+    password, salt, 64,
+    { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 },
+    (error, key) => error ? reject(error) : resolve(key.toString('base64url'))
+  ));
+}
+
+function safeCredentialEqual(first, second) {
+  if (typeof first !== 'string' || typeof second !== 'string') return false;
+  const a = Buffer.from(first);
+  const b = Buffer.from(second);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+async function verifyMessengerCredential(credential, password) {
+  if (!credential || typeof credential.salt !== 'string' || typeof credential.passwordHash !== 'string') return false;
+  if (credential.algorithm === 'scrypt') {
+    const candidate = await hashMessengerPassword(password, credential.salt);
+    return safeCredentialEqual(candidate, credential.passwordHash);
+  }
+  const legacy = crypto.createHash('sha256').update(`${credential.salt}:${password}`).digest('hex');
+  return safeCredentialEqual(legacy, credential.passwordHash);
+}
+
+function messengerChannelFromRoboId(roboId) {
+  const value = String(roboId || '').trim();
+  const privateMatch = value.match(/^p-(\d{3})$/i);
+  if (privateMatch) return `p-${privateMatch[1]}`;
+  const channelMatch = value.match(/^ch-(\d{3})$/i);
+  return channelMatch ? channelMatch[1] : 'general';
+}
+
+app.post('/auth/login', async (req, res) => {
+  try {
+    if (!adminApp || !db) return res.status(503).json({ error: 'Messenger sign-in is temporarily unavailable.' });
+    const body = req.body || {};
+    const username = typeof body.username === 'string' ? body.username.trim() : '';
+    const password = typeof body.password === 'string' ? body.password.trim() : '';
+    const roboId = typeof body.robo_id === 'string' ? body.robo_id.trim() : '';
+    if (!username || username.length > 100 || !password || Buffer.byteLength(password, 'utf8') > 1024) {
+      return res.status(400).json({ error: 'Enter a valid username and password.' });
+    }
+    if (!allowMessengerLoginAttempt(req, username)) {
+      return res.status(429).json({ error: 'Too many sign-in attempts. Wait 15 minutes and try again.' });
+    }
+
+    const safeKey = getFirebaseSafeUserKey(username);
+    const channel = messengerChannelFromRoboId(roboId);
+    const adminSecretSnapshot = await db.ref('secretCode2').once('value');
+    const adminSecret = adminSecretSnapshot.exists() ? String(adminSecretSnapshot.val() || '').trim() : '';
+    const isAdmin = Boolean(adminSecret && password === adminSecret);
+    if (isAdmin) {
+      const token = await admin.auth(adminApp).createCustomToken('messenger_admin', {
+        username, channel: 'admin', admin: true
+      });
+      return res.json({ allowed: true, username, channel: 'admin', isAdmin: true, token });
+    }
+
+    const credentialRef = db.ref(`authCredentials/${safeKey}`);
+    let credential = (await credentialRef.once('value')).val();
+    let legacyCredential = false;
+    if (!credential) {
+      credential = (await db.ref(`users/${safeKey}/loginCredential`).once('value')).val();
+      legacyCredential = Boolean(credential);
+    }
+
+    if (credential) {
+      if (!await verifyMessengerCredential(credential, password)) return res.json({ allowed: false });
+      if (legacyCredential) {
+        const salt = crypto.randomBytes(16).toString('base64url');
+        const passwordHash = await hashMessengerPassword(password, salt);
+        await credentialRef.set({ algorithm: 'scrypt', salt, passwordHash, updatedAt: Date.now() });
+        await db.ref(`users/${safeKey}/loginCredential`).remove();
+      }
+    } else {
+      const commonSnapshot = await db.ref('secretCode').once('value');
+      const commonSecret = commonSnapshot.exists() ? String(commonSnapshot.val() || '').trim() : '';
+      if (!commonSecret || password !== commonSecret) return res.json({ allowed: false });
+    }
+
+    if (/^p-\d{3}$/i.test(roboId)) {
+      return res.json({ allowed: true, username, channel, isAdmin: false, privateChannel: true });
+    }
+    const token = await admin.auth(adminApp).createCustomToken(`messenger_${safeKey}`, {
+      username, channel, admin: false
+    });
+    return res.json({ allowed: true, username, channel, isAdmin: false, token });
+  } catch (error) {
+    console.error('Messenger sign-in failed:', error.message);
+    res.status(500).json({ error: 'Unable to sign in right now. Please try again.' });
+  }
+});
+
+app.post('/auth/change-password', async (req, res) => {
+  try {
+    if (!adminApp || !db) return res.status(503).json({ error: 'Password service is temporarily unavailable.' });
+    const match = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/i);
+    if (!match) return res.status(401).json({ error: 'Sign in again before changing your password.' });
+    let user;
+    try { user = await admin.auth(adminApp).verifyIdToken(match[1]); }
+    catch { return res.status(401).json({ error: 'Your sign-in expired. Sign in again.' }); }
+    if (user.admin === true || typeof user.username !== 'string') {
+      return res.status(403).json({ error: 'This account cannot change a messenger password here.' });
+    }
+    const safeKey = getFirebaseSafeUserKey(user.username);
+    if (user.uid !== `messenger_${safeKey}`) return res.status(403).json({ error: 'Account identity mismatch.' });
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!password || Buffer.byteLength(password, 'utf8') > 1024) {
+      return res.status(400).json({ error: 'Enter a valid new password.' });
+    }
+    const salt = crypto.randomBytes(16).toString('base64url');
+    const passwordHash = await hashMessengerPassword(password, salt);
+    await db.ref(`authCredentials/${safeKey}`).set({
+      algorithm: 'scrypt', salt, passwordHash, updatedAt: Date.now()
+    });
+    await db.ref(`users/${safeKey}/loginCredential`).remove();
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Messenger password update failed:', error.message);
+    res.status(500).json({ error: 'Unable to update your password right now.' });
+  }
+});
+
 function getFirebaseSafeDeviceKey(deviceId) {
   if (!deviceId || typeof deviceId !== 'string') return 'unknown_device';
   return deviceId
