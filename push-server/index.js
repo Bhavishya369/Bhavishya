@@ -1274,7 +1274,7 @@ app.post('/messenger/auth/login', async (req, res) => {
       username: input.username,
       channel,
       isAdmin,
-      privateChannel: /^p-\\d{3}$/.test(channel)
+      privateChannel: /^p-\d{3}$/.test(channel)
     });
   } catch (error) {
     console.error('Messenger login failed:', error.message);
