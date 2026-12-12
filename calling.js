@@ -509,7 +509,13 @@
       const { call } = await api('/calling/calls', { method: 'POST', body: { recipientUid: user.uid, type } });
       activeCall = call;
       closeHub(); renderCallScreen(call, false); startCallPolling();
-    } catch (error) { stopRingback(); notify(error.message, true); }
+    } catch (error) {
+      stopRingback();
+      const message = error.message === 'Recipient is already on another call'
+        ? `${user.name || 'This person'} is on another call`
+        : error.message;
+      notify(message, true);
+    }
   }
   function renderCallScreen(call, incoming) {
     const screen = document.getElementById('callingScreen');

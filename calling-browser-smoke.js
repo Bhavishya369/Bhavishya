@@ -13,6 +13,7 @@ const users = {
 const profiles = new Map();
 const calls = new Map();
 const signals = new Map();
+const busyUsers = new Set();
 let nextCall = 1;
 let nextSignal = 1;
 
@@ -139,6 +140,7 @@ function makeServer() {
         const body = await readJson(req);
         const recipient = profiles.get(body.recipientUid);
         if (!profiles.has(user.uid) || !recipient) return json(res, 404, { error: 'Both test profiles must be ready' });
+        if (busyUsers.has(body.recipientUid)) return json(res, 409, { error: 'Recipient is already on another call' });
         if (!['audio', 'video'].includes(body.type)) return json(res, 400, { error: 'Invalid call type' });
         const call = {
           callId: `smoke-call-${nextCall++}`,
@@ -379,6 +381,26 @@ async function waitForProfiles(origin) {
   throw new Error('Both mock Calling profiles did not initialize');
 }
 
+async function runBusyRecipientTest(alice) {
+  busyUsers.add(users.bob.uid);
+  try {
+    await alice.locator('#callVoiceBtn').click();
+    await alice.locator('#callingBackdrop:not([hidden])').waitFor({ state: 'visible' });
+    await alice.getByRole('button', { name: 'Voice call Bob' }).click();
+    await alice.waitForFunction(
+      () => document.getElementById('callingStatus')?.textContent === 'Bob is on another call',
+      null,
+      { timeout: 5000 }
+    );
+    const createdCalls = await (await fetch('http://127.0.0.1:' + new URL(alice.url()).port + '/__test/status')).json();
+    if (createdCalls.calls.length) throw new Error('A call was created even though Bob was busy');
+    console.log('PASS busy recipient: caller sees “Bob is on another call” and no call is created');
+  } finally {
+    busyUsers.delete(users.bob.uid);
+    await alice.locator('#callingClose').click().catch(() => {});
+  }
+}
+
 async function runCall(alice, bob, type) {
   const buttonId = type === 'audio' ? '#callVoiceBtn' : '#callVideoBtn';
   const name = type === 'audio' ? 'Voice call Bob' : 'Video call Bob';
@@ -529,6 +551,7 @@ async function main() {
     await waitForProfiles(origin).catch(error => {
       throw new Error(`${error.message}${browserDiagnostics.length ? `\n${browserDiagnostics.join('\n')}` : ''}`);
     });
+    await runBusyRecipientTest(pages[0]);
     await runCall(pages[0], pages[1], 'audio');
     await runCall(pages[0], pages[1], 'video');
     await runPermissionDeniedCall(pages[0], pages[1], origin);
