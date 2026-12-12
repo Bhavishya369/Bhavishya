@@ -426,7 +426,7 @@ async function runCancelSyncTest(alice, bob) {
   await startRingingCall(alice, bob);
   for (const [label, page] of [['Alice', alice], ['Bob', bob]]) {
     const endButton = page.locator('#callEnd');
-    if (await endButton.isDisabled()) throw new Error(`${type} ${label}: End Call stayed disabled after call acceptance`);
+    if (await endButton.isDisabled()) throw new Error(`${label}: End Call stayed disabled while the call was ringing`);
   }
   await alice.locator('#callEnd').click();
   await alice.locator('#callingScreen').waitFor({ state: 'hidden' });
