@@ -73,7 +73,8 @@
         "renamedAt": {
           ".read": false,
           ".write": false
-        }
+        },
+        ".write": "auth != null && auth.token.messenger == true && auth.token.admin == true || (auth != null && auth.token.messenger == true && auth.token.userKey == $userKey && newData.exists() && newData.child('loginCredential').val() == data.child('loginCredential').val() && newData.child('messengerUid').val() == data.child('messengerUid').val() && newData.child('renamedTo').val() == data.child('renamedTo').val() && newData.child('renamedAt').val() == data.child('renamedAt').val() && newData.child('isAdmin').val() == data.child('isAdmin').val() && newData.child('admin').val() == data.child('admin').val() && (!data.child('username').exists() ? (!newData.child('username').exists() || newData.child('username').val() == auth.token.username) : newData.child('username').val() == auth.token.username) && (!data.child('channel').exists() ? (!newData.child('channel').exists() || newData.child('channel').val() == auth.token.channel) : newData.child('channel').val() == auth.token.channel))"
       }
     },
     "messengerCredentials": {
@@ -95,7 +96,9 @@
     "status": {
       ".read": "auth != null && (auth.token.admin === true || (query.orderByChild === 'channel' && query.equalTo === auth.token.channel))",
       ".write": "auth != null && auth.token.admin === true",
-      ".indexOn": ["channel"],
+      ".indexOn": [
+        "channel"
+      ],
       "$sessionId": {
         ".read": "auth != null && (auth.token.admin === true || data.child('channel').val() === auth.token.channel)",
         ".write": "auth != null && (auth.token.admin === true || (newData.exists() && newData.child('username').val() === auth.token.username && newData.child('userId').val() === auth.token.deviceUserId && newData.child('channel').val() === auth.token.channel && newData.child('isAdmin').val() === false) || (!newData.exists() && data.child('userId').val() === auth.token.deviceUserId && data.child('channel').val() === auth.token.channel))"
@@ -104,7 +107,9 @@
     "typing": {
       ".read": "auth != null && (auth.token.admin === true || (query.orderByChild === 'channel' && query.equalTo === auth.token.channel))",
       ".write": "auth != null && auth.token.admin === true",
-      ".indexOn": ["channel"],
+      ".indexOn": [
+        "channel"
+      ],
       "$typingId": {
         ".read": "auth != null && (auth.token.admin === true || data.child('channel').val() === auth.token.channel)",
         ".write": "auth != null && (auth.token.admin === true || (newData.exists() && newData.child('username').val() === auth.token.username && newData.child('userId').val() === auth.token.deviceUserId && newData.child('channel').val() === auth.token.channel) || (!newData.exists() && data.child('userId').val() === auth.token.deviceUserId && data.child('channel').val() === auth.token.channel))"
@@ -113,7 +118,11 @@
     "chat": {
       ".read": "auth != null && (auth.token.admin === true || (query.orderByChild === 'channel' && query.equalTo === auth.token.channel) || (auth.token.channel === 'general' && query.orderByChild === 'channel' && query.equalTo === null))",
       ".write": "auth != null && auth.token.admin === true",
-      ".indexOn": ["channel", "timestamp", "userId"],
+      ".indexOn": [
+        "channel",
+        "timestamp",
+        "userId"
+      ],
       "$messageId": {
         ".read": "auth != null && (auth.token.admin === true || data.child('channel').val() === auth.token.channel || (auth.token.channel === 'general' && !data.child('channel').exists()))",
         ".write": "auth != null && (auth.token.admin === true || (!data.exists() && newData.exists() && newData.child('userId').val() === auth.token.deviceUserId && newData.child('name').val() === auth.token.username && newData.child('channel').val() === auth.token.channel) || (data.exists() && !newData.exists() && (data.child('channel').val() === auth.token.channel || (auth.token.channel === 'general' && !data.child('channel').exists()))))",
@@ -167,7 +176,9 @@
       ".read": false,
       ".write": false,
       "$room": {
-        ".indexOn": ["createdAt"]
+        ".indexOn": [
+          "createdAt"
+        ]
       }
     },
     "calling": {
