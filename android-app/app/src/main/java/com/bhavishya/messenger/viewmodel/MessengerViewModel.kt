@@ -493,6 +493,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
             firebaseRepo.clearInitialCrazyStateForUser(session.username)
             firebaseRepo.observeCrazyModeUsers(
                 currentUsername = session.username,
+                isAdmin = session.isAdmin,
                 onSelfRemoteChanged = { active ->
                     val st = _uiState.value
                     if (active) {
@@ -1742,6 +1743,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 firebaseRepo.observeCrazyModeUsers(
                     currentUsername = effectiveName,
+                    isAdmin = cur.isAdmin,
                     onSelfRemoteChanged = { active ->
                         val st = _uiState.value
                         if (active) {
