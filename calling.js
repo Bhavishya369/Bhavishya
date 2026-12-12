@@ -829,9 +829,12 @@
       if (activeCall?.callId === callId) closeCall('Call ended');
     } catch (error) {
       if (activeCall?.callId === callId) {
-        if (endButton) endButton.disabled = false;
         notify(error.message || 'Could not end the call. Check your connection and try again.', true);
       }
+    } finally {
+      // Polling can update or close a call while the end request is pending.
+      // Keep the shared control usable whenever this call is still active.
+      if (endButton && activeCall?.callId === callId) endButton.disabled = false;
     }
   }
   function closeCall(message = 'Call ended') {
