@@ -36,7 +36,7 @@ function makeDb(initial = {}) {
           let value = readPath(path);
           if (queryOptions.orderByChild && queryOptions.hasEqualTo) {
             const entries = Object.entries(value || {}).filter(([, childValue]) =>
-              (childValue && childValue[queryOptions.orderByChild]) === queryOptions.equalTo
+              ((childValue && childValue[queryOptions.orderByChild]) ?? null) === queryOptions.equalTo
             ).slice(0, queryOptions.limitToFirst || Infinity);
             value = Object.fromEntries(entries);
           }
