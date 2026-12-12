@@ -16,24 +16,25 @@ app.set('trust proxy', 1);
 app.use(express.json());
 
 // Optional: comma-separated list of allowed origins (e.g. https://your-site.github.io)
+const DEFAULT_ALLOWED_ORIGINS = ['https://bhavishya369.github.io'];
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean)
-  : [];
+  : DEFAULT_ALLOWED_ORIGINS;
 
-// Basic CORS handling to allow browser clients (GitHub Pages, Netlify) to call this API
+// Browser access is limited to the published site. Native/server requests without an Origin remain supported.
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  const allowed = !ALLOWED_ORIGINS.length || (origin && ALLOWED_ORIGINS.includes(origin));
+  const allowed = !origin || ALLOWED_ORIGINS.includes(origin);
 
-  if (allowed) {
-    res.setHeader('Access-Control-Allow-Origin', origin || '*');
+  if (allowed && origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key, X-API-KEY, Origin, Accept');
     res.setHeader('Access-Control-Allow-Credentials', 'true');
   }
 
-  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  if (req.method === 'OPTIONS') return allowed ? res.sendStatus(204) : res.sendStatus(403);
   next();
 });
 
