@@ -164,8 +164,23 @@ test('individual password overrides the common password', async () => {
   assert.equal(db.values.users.alice.loginCredential, undefined);
 });
 
-test('admin login uses a separate Firebase identity', async () => {
-  const db = makeDb({ secretCode: 'shared-secret', secretCode2: 'admin-secret', users: {} });
+test('admin login uses a separate Firebase identity and migrates public credentials', async () => {
+  const legacySalt = 'legacy-account-salt';
+  const db = makeDb({
+    secretCode: 'shared-secret',
+    secretCode2: 'admin-secret',
+    users: {
+      alice: {
+        username: 'Alice',
+        loginCredential: {
+          salt: legacySalt,
+          passwordHash: hashLegacyPassword('personal-pass', legacySalt)
+        },
+        messengerUid: 'msg_alice_legacy'
+      }
+    },
+    loginAttempts: { old: { username: 'Alice', password: 'old-plaintext' } }
+  });
   let issuedUid = '';
   const auth = { async createCustomToken(uid) { issuedUid = uid; return 'admin-token'; } };
   const routes = makeApp({ firebaseDb: db, firebaseAuth: auth });
@@ -173,6 +188,11 @@ test('admin login uses a separate Firebase identity', async () => {
   assert.equal(response.statusCode, 200);
   assert.equal(issuedUid, 'messenger_admin');
   assert.equal(db.values._private.messengerCredentialsMigrationV1, true);
+  assert.equal(db.values.messengerCredentials.alice.messengerUid, 'msg_alice_legacy');
+  assert.equal(db.values.messengerCredentials.alice.loginCredential.passwordHash,
+    hashLegacyPassword('personal-pass', legacySalt));
+  assert.equal(db.values.users.alice.loginCredential, undefined);
+  assert.equal(db.values.users.alice.messengerUid, undefined);
   assert.equal(db.values.loginAttempts, undefined);
 });
 
