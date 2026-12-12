@@ -374,8 +374,8 @@ test('shared Better UI endpoint returns only public names and Better UI preferen
     headers: { authorization: 'Bearer settings-id-token' }
   });
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.body.users.alice, { username: 'Alice', betterUi: { enabled: true, accent: 'blue' }, profileImage: '', lastUpdated: 0 });
-  assert.deepEqual(response.body.users.bob, { username: 'Bob', betterUi: null, profileImage: '', lastUpdated: 0 });
+  assert.deepEqual(response.body.users.alice, { username: 'Alice', betterUi: { enabled: true, accent: 'blue' } });
+  assert.deepEqual(response.body.users.bob, { username: 'Bob', betterUi: null });
   assert.equal(JSON.stringify(response.body).includes('private-hash'), false);
   assert.equal(JSON.stringify(response.body).includes('private-fcm-token'), false);
 });
