@@ -17,6 +17,7 @@
   let activeCall = null;
   let selectedCallType = 'audio';
   let pollTimer = 0;
+  let callPollInFlight = false;
   let signalTimer = 0;
   let ringtoneTimer = 0;
   let ringbackContext = null;
@@ -546,9 +547,12 @@
     pollCall();
   }
   async function pollCall() {
-    if (!activeCall || !auth?.currentUser) return;
+    if (!activeCall || !auth?.currentUser || callPollInFlight) return;
+    const pollingCallId = activeCall.callId;
+    callPollInFlight = true;
     try {
-      const { call } = await api(`/calling/calls/${encodeURIComponent(activeCall.callId)}`);
+      const { call } = await api(`/calling/calls/${encodeURIComponent(pollingCallId)}`);
+      if (!activeCall || activeCall.callId !== pollingCallId) return;
       activeCall = call;
       if (call.status === 'ringing' && call.callerUid === auth.currentUser.uid) {
         document.getElementById('callStatusText').textContent = call.recipientRingingAt ? 'Ringing…' : 'Calling…';
@@ -567,13 +571,18 @@
           mediaAutoStartCallId = call.callId;
           mediaAutoStartPending = true;
           enableMediaButton.hidden = true;
-          try {
-            if (activeCall?.callId === call.callId && activeCall.status === 'accepted') {
-              await enableCallMedia();
+          void (async () => {
+            try {
+              if (activeCall?.callId === call.callId && activeCall.status === 'accepted') {
+                await enableCallMedia();
+              }
+            } finally {
+              if (activeCall?.callId === call.callId && activeCall.status === 'accepted') {
+                mediaAutoStartPending = false;
+                if (!peer) enableMediaButton.hidden = false;
+              }
             }
-          } finally {
-            mediaAutoStartPending = false;
-          }
+          })();
         }
         if (!peer && localStream) {
           try { await ensurePeer(call, call.callerUid === auth.currentUser.uid); }
@@ -609,9 +618,13 @@
         setTimeout(() => closeCall(message), 1100);
         clearInterval(pollTimer);
       }
-      if (call.status === 'accepted') await pollSignals();
+      if (call.status === 'accepted') void pollSignals();
     } catch (error) {
-      document.getElementById('callStatusText').textContent = error.message || 'Connection interrupted';
+      if (activeCall?.callId === pollingCallId) {
+        document.getElementById('callStatusText').textContent = error.message || 'Connection interrupted';
+      }
+    } finally {
+      callPollInFlight = false;
     }
   }
   function connectionLabel() {
@@ -807,8 +820,18 @@
   }
   async function endCall() {
     if (!activeCall) return closeCall('Call ended');
-    try { await api(`/calling/calls/${activeCall.callId}/end`, { method: 'POST', body: {} }); } catch (_) {}
-    closeCall('Call ended');
+    const callId = activeCall.callId;
+    const endButton = document.getElementById('callEnd');
+    if (endButton) endButton.disabled = true;
+    try {
+      await api(`/calling/calls/${encodeURIComponent(callId)}/end`, { method: 'POST', body: {} });
+      if (activeCall?.callId === callId) closeCall('Call ended');
+    } catch (error) {
+      if (activeCall?.callId === callId) {
+        if (endButton) endButton.disabled = false;
+        notify(error.message || 'Could not end the call. Check your connection and try again.', true);
+      }
+    }
   }
   function closeCall(message = 'Call ended') {
     stopRingback(); stopRingtone(); stopVibration(); clearInterval(pollTimer); clearInterval(signalTimer);
