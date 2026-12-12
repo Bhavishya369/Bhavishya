@@ -133,6 +133,57 @@ async function migrateLegacyMessengerCredentials(firebaseDb) {
   return { migrated: true, users: migratedUsers };
 }
 
+async function migrateLegacyMessengerSecrets(firebaseDb) {
+  const markerRef = firebaseDb.ref('_private/messengerSecretsMigrationV1');
+  const marker = await markerRef.once('value');
+  if (marker.val() === true) return { migrated: false };
+
+  const [sharedLegacy, adminLegacy, sharedSecure, adminSecure] = await Promise.all([
+    firebaseDb.ref('secretCode').once('value'),
+    firebaseDb.ref('secretCode2').once('value'),
+    firebaseDb.ref('messengerSecrets/sharedPassword').once('value'),
+    firebaseDb.ref('messengerSecrets/adminPassword').once('value')
+  ]);
+  const updates = {};
+  if (!sharedSecure.exists() && sharedLegacy.exists()) {
+    updates['messengerSecrets/sharedPassword'] = sharedLegacy.val();
+  }
+  if (!adminSecure.exists() && adminLegacy.exists()) {
+    updates['messengerSecrets/adminPassword'] = adminLegacy.val();
+  }
+  if (sharedLegacy.exists()) updates.secretCode = null;
+  if (adminLegacy.exists()) updates.secretCode2 = null;
+  if (Object.keys(updates).length) await firebaseDb.ref().update(updates);
+  await markerRef.set(true);
+  return { migrated: true };
+}
+
+async function migrateLegacyChatChannels(firebaseDb, batchSize = 500) {
+  const markerRef = firebaseDb.ref('_private/chatChannelMigrationV1');
+  const marker = await markerRef.once('value');
+  if (marker.val() === true) return { migrated: false, messages: 0 };
+
+  let migratedMessages = 0;
+  while (true) {
+    const [missingSnapshot, emptySnapshot] = await Promise.all([
+      firebaseDb.ref('chat').orderByChild('channel').equalTo(null).limitToFirst(batchSize).once('value'),
+      firebaseDb.ref('chat').orderByChild('channel').equalTo('').limitToFirst(batchSize).once('value')
+    ]);
+    const keys = new Set();
+    missingSnapshot.forEach(child => { if (child.key) keys.add(child.key); });
+    emptySnapshot.forEach(child => { if (child.key) keys.add(child.key); });
+    if (!keys.size) break;
+
+    const updates = {};
+    keys.forEach(key => { updates['chat/' + key + '/channel'] = 'general'; });
+    await firebaseDb.ref().update(updates);
+    migratedMessages += keys.size;
+  }
+
+  await markerRef.set(true);
+  return { migrated: true, messages: migratedMessages };
+}
+
 function getBearerToken(req) {
   const header = req.get ? req.get('authorization') : req.headers?.authorization;
   return typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : '';
@@ -167,6 +218,7 @@ function registerMessengerAuthRoutes(app, config = {}) {
   const allowReactionChanges = createRateLimiter(10 * 1000, 30);
   const allowPublicSettingsReads = createRateLimiter(60 * 1000, 20);
   const allowSeenUpdates = createRateLimiter(30 * 1000, 60);
+  const allowChannelSwitch = createRateLimiter(60 * 1000, 30);
 
   app.post('/messenger/login', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -203,7 +255,10 @@ function registerMessengerAuthRoutes(app, config = {}) {
       userKey = resolvedAccount.userKey;
       const effectiveUsername = resolvedAccount.username;
 
-      const adminSecretSnapshot = await firebaseDb.ref('secretCode2').once('value');
+      const secureAdminSecretSnapshot = await firebaseDb.ref('messengerSecrets/adminPassword').once('value');
+      const adminSecretSnapshot = secureAdminSecretSnapshot.exists()
+        ? secureAdminSecretSnapshot
+        : await firebaseDb.ref('secretCode2').once('value');
       const adminSecret = String(adminSecretSnapshot.val() || '').trim();
       const isAdmin = Boolean(adminSecret && safeEqual(password.trim(), adminSecret));
 
@@ -212,6 +267,7 @@ function registerMessengerAuthRoutes(app, config = {}) {
       if (isAdmin) {
         // Migrate every legacy password hash out of the publicly readable user profile tree.
         await migrateLegacyMessengerCredentials(firebaseDb);
+        await migrateLegacyMessengerSecrets(firebaseDb);
       }
 
       if (!isAdmin) {
@@ -233,7 +289,10 @@ function registerMessengerAuthRoutes(app, config = {}) {
         }
 
         if (!check.configured) {
-          const sharedSnapshot = await firebaseDb.ref('secretCode').once('value');
+          const secureSharedSnapshot = await firebaseDb.ref('messengerSecrets/sharedPassword').once('value');
+          const sharedSnapshot = secureSharedSnapshot.exists()
+            ? secureSharedSnapshot
+            : await firebaseDb.ref('secretCode').once('value');
           const sharedSecret = String(sharedSnapshot.val() || '').trim();
           if (!sharedSecret || !safeEqual(password.trim(), sharedSecret)) {
             return res.status(401).json({ error: 'Invalid username or password.' });
@@ -278,6 +337,7 @@ function registerMessengerAuthRoutes(app, config = {}) {
         admin: isAdmin,
         deviceUserId: deviceUserId || ''
       };
+      await migrateLegacyChatChannels(firebaseDb);
       const customToken = await firebaseAuth.createCustomToken(uid, claims);
       return res.json({ ok: true, customToken, username: effectiveUsername, channel, isAdmin });
     } catch (error) {
@@ -651,5 +711,7 @@ module.exports = {
   createRateLimiter,
   createMessengerUid,
   migrateLegacyMessengerCredentials,
+  migrateLegacyMessengerSecrets,
+  migrateLegacyChatChannels,
   registerMessengerAuthRoutes
 };
