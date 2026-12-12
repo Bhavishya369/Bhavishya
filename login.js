@@ -13887,7 +13887,7 @@ async function populateRecentChatsList() {
   });
 
   // Back to login function
-  function backToLogin() {
+  async function backToLogin() {
     finalizeActivityRegistration();
     stopPresenceMonitoring();
     updateUserPresence(false);
@@ -13913,6 +13913,7 @@ async function populateRecentChatsList() {
     localStorage.removeItem('user_is_admin');
     localStorage.removeItem('from_admin');
     sessionStorage.removeItem('session_valid'); // Clear session validation
+    await messengerAuth.signOut().catch(() => {});
 
     window.location.href = 'login.html';
   }
@@ -13925,13 +13926,14 @@ async function populateRecentChatsList() {
   // Back button from login page
   const backButton = document.getElementById('backButton');
   if (backButton) {
-    backButton.addEventListener('click', () => {
+    backButton.addEventListener('click', async () => {
       // Clear session when going back to login page
       sessionStorage.removeItem('session_valid');
       localStorage.removeItem('chat_username');
       localStorage.removeItem('user_channel');
       localStorage.removeItem('user_is_admin');
       localStorage.removeItem('from_admin');
+      await messengerAuth.signOut().catch(() => {});
       window.location.href = 'login.html';
     });
   }
