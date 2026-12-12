@@ -471,18 +471,6 @@ class FirebaseRepository {
         if (updates.isNotEmpty()) db.reference.updateChildren(updates).await()
     }
 
-    suspend fun markMessagesAsSeen(messageKeys: List<String>, username: String) {
-        if (messageKeys.isEmpty()) return
-        val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
-        val updates = hashMapOf<String, Any>()
-        messageKeys.forEach { key ->
-            updates["chat/$key/seenBy/$safeKey"] = mapOf(
-                "name" to username,
-                "seenAt" to ServerValue.TIMESTAMP
-            )
-        }
-        runCatching { db.reference.updateChildren(updates).await() }
-    }
 
     // ---- Reactions ----
 
