@@ -54,8 +54,8 @@
       ".write": true
     },
     "privateChannelMessages": {
-      ".read": true,
-      ".write": true,
+      ".read": false,
+      ".write": false,
       "$room": {
         ".indexOn": [
           "createdAt"
