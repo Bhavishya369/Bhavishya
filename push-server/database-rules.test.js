@@ -18,7 +18,7 @@ test('chat reads are channel-scoped and admin-only root reads are supported', ()
   assert.ok(has(rule, "query.orderByChild === 'channel'"));
   assert.ok(has(rule, 'query.equalTo === auth.token.channel'));
   assert.ok(has(rule, 'auth.token.admin === true'));
-  assert.ok(has(root.chat, '.indexOn'));
+  assert.ok(Array.isArray(root.chat['.indexOn']) && root.chat['.indexOn'].includes('channel'));
 });
 
 test('new chat messages are bound to the signed-in username, device and channel', () => {
@@ -57,7 +57,7 @@ test('user records expose only explicitly permitted fields', () => {
 });
 
 test('reactions are readable per message and writable only by trusted server/admin', () => {
-  assert.ok(has(root.reactions.$messageId['.read'], 'root.child(\\'chat\\')'));
+  assert.ok(has(root.reactions.$messageId['.read'], "root.child('chat')"));
   assert.ok(has(root.reactions.$messageId['.write'], 'auth.token.admin === true'));
 });
 
