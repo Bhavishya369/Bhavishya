@@ -31,6 +31,7 @@
   let peerInitializationPromise = null;
   let mediaAutoStartCallId = '';
   let mediaAutoStartPending = false;
+  let endingCallId = '';
   let localStream = null;
   let remoteStream = null;
   let audioSessionRouteModes = new Set();
@@ -525,6 +526,7 @@
     const photo = otherIsCaller ? call.callerPhoto : call.recipientPhoto;
     screen.hidden = false; screen.classList.toggle('video-mode', call.type === 'video'); screen.classList.toggle('audio-mode', call.type !== 'video');
     screen.classList.toggle('incoming', incoming);
+    if (endingCallId && endingCallId !== call.callId) endingCallId = '';
     document.getElementById('callName').textContent = name || 'Bhavishya user';
     document.getElementById('callAvatar').src = photo || '';
     document.getElementById('callStatusText').textContent = incoming ? `Incoming ${call.type} call` : call.status === 'accepted' ? 'Connecting…' : 'Calling…';
@@ -566,6 +568,7 @@
         document.getElementById('callAccept').hidden = true;
         document.getElementById('callDecline').hidden = true;
         document.getElementById('callEnd').hidden = false;
+        if (endingCallId !== call.callId) document.getElementById('callEnd').disabled = false;
         stopRingtone(); stopVibration();
         const enableMediaButton = document.getElementById('callEnableMedia');
         enableMediaButton.textContent = call.type === 'video' ? 'Enable microphone and camera' : 'Enable microphone';
@@ -823,6 +826,8 @@
   async function endCall() {
     if (!activeCall) return closeCall('Call ended');
     const callId = activeCall.callId;
+    if (endingCallId === callId) return;
+    endingCallId = callId;
     const endButton = document.getElementById('callEnd');
     if (endButton) endButton.disabled = true;
     try {
@@ -832,6 +837,11 @@
       if (activeCall?.callId === callId) {
         if (endButton) endButton.disabled = false;
         notify(error.message || 'Could not end the call. Check your connection and try again.', true);
+      }
+    } finally {
+      if (endingCallId === callId) {
+        endingCallId = '';
+        if (endButton && activeCall?.callId !== callId) endButton.disabled = false;
       }
     }
   }
@@ -853,6 +863,7 @@
     const screen = document.getElementById('callingScreen'); if (screen) { screen.hidden = true; screen.classList.remove('connected', 'incoming'); }
     const outputMenu = document.getElementById('callAudioOutputMenu'); if (outputMenu) outputMenu.hidden = true;
     const endButton = document.getElementById('callEnd'); if (endButton) endButton.disabled = false;
+    if (endingCallId === activeCall?.callId) endingCallId = '';
     const enableMedia = document.getElementById('callEnableMedia'); if (enableMedia) { enableMedia.hidden = true; enableMedia.disabled = false; }
     const enableAudio = document.getElementById('callEnableAudio'); if (enableAudio) enableAudio.hidden = true;
     activeCall = null; callStartedAt = 0; mediaAccessMessage = ''; mediaAutoStartCallId = ''; mediaAutoStartPending = false; lastSignalIds.clear(); pendingCandidates = []; signalAfter = 0; peerRestarted = false;
