@@ -1783,7 +1783,11 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
     fun fetchOtherUsersBetterUiPresets() {
         val uname = _uiState.value.session.username
         viewModelScope.launch {
-            val list = runCatching { firebaseRepo.fetchOtherUsersBetterUi(uname) }.getOrDefault(emptyList())
+            val list = runCatching {
+                val idToken = firebaseRepo.getMessengerIdToken()
+                val response = network.fetchSharedBetterUiSettings(idToken)
+                firebaseRepo.parseOtherUsersBetterUi(response.optJSONObject("users") ?: org.json.JSONObject(), uname)
+            }.getOrDefault(emptyList())
             _uiState.update { it.copy(otherBetterUiPresets = list) }
         }
     }
