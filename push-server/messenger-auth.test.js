@@ -191,8 +191,9 @@ test('common password signs in to the requested channel and issues scoped claims
   assert.equal(issued.claims.userKey, 'alice');
   assert.equal(issued.claims.admin, false);
   assert.equal(issued.claims.deviceUserId, 'device_123');
-  assert.equal(db.writes.length, 1);
-  assert.equal(db.writes[0].path, 'messengerCredentials/alice/messengerUid');
+  assert.equal(db.writes.length, 2);
+  assert.ok(db.writes.some(write => write.path === 'messengerCredentials/alice/messengerUid'));
+  assert.ok(db.writes.some(write => write.path === '_private/chatChannelMigrationV1'));
 });
 
 test('does not accept the shared password in another form field', async () => {
