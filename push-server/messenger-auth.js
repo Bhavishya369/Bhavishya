@@ -111,6 +111,7 @@ function registerMessengerAuthRoutes(app, config = {}) {
   const allowPasswordChange = createRateLimiter(PASSWORD_WINDOW_MS, PASSWORD_MAX_ATTEMPTS);
   const allowReactionChanges = createRateLimiter(10 * 1000, 30);
   const allowPublicSettingsReads = createRateLimiter(60 * 1000, 20);
+  const allowSeenUpdates = createRateLimiter(30 * 1000, 60);
 
   app.post('/messenger/login', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -337,6 +338,48 @@ function registerMessengerAuthRoutes(app, config = {}) {
       return res.status(401).json({ error: 'Could not update the password. Sign in again and retry.' });
     }
   });
+  app.post('/messenger/messages/seen', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!firebaseDb || !firebaseAuth) {
+      return res.status(503).json({ error: 'Message receipts are temporarily unavailable.' });
+    }
+
+    try {
+      const idToken = getBearerToken(req);
+      if (!idToken) return res.status(401).json({ error: 'Sign in again to update read receipts.' });
+      const decoded = await firebaseAuth.verifyIdToken(idToken);
+      if (decoded.messenger !== true || typeof decoded.userKey !== 'string') {
+        return res.status(403).json({ error: 'A valid messenger session is required.' });
+      }
+      if (!allowSeenUpdates(String(decoded.userKey))) {
+        return res.status(429).json({ error: 'Please wait before updating more read receipts.' });
+      }
+
+      const keys = Array.isArray(req.body?.messageKeys) ? req.body.messageKeys : [];
+      if (!keys.length || keys.length > 100 || keys.some(key => typeof key !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(key))) {
+        return res.status(400).json({ error: 'Invalid message receipt request.' });
+      }
+
+      const updates = {};
+      for (const messageKey of [...new Set(keys)]) {
+        const snapshot = await firebaseDb.ref('chat/' + messageKey).once('value');
+        const message = snapshot.val();
+        if (!message) continue;
+        const channel = String(message.channel || 'general');
+        if (decoded.admin !== true && channel !== String(decoded.channel || 'general')) continue;
+        updates['chat/' + messageKey + '/seenBy/' + decoded.userKey] = {
+          name: String(decoded.username || '').slice(0, 100),
+          seenAt: typeof timestamp === 'function' ? timestamp() : timestamp
+        };
+      }
+      if (Object.keys(updates).length) await firebaseDb.ref().update(updates);
+      return res.json({ ok: true, updated: Object.keys(updates).length });
+    } catch (error) {
+      console.error('Messenger read receipt update failed:', error.message);
+      return res.status(401).json({ error: 'Unable to update read receipts.' });
+    }
+  });
+
   app.get('/messenger/public-settings', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!firebaseDb || !firebaseAuth) {
