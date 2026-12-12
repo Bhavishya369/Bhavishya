@@ -1723,7 +1723,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                 val newSess = cur.copy(username = effectiveName)
                 _uiState.update { it.copy(session = newSess) }
                 firebaseRepo.saveUserSettings(effectiveName, oldSettings)
-                firebaseRepo.updateUsernameInMessages(cur.userId, effectiveName)
+                firebaseRepo.updateUsernameInMessages(cur.userId, effectiveName, cur.isAdmin, cur.userChannel)
                 firebaseRepo.observeUserSettings(effectiveName) { live ->
                     prefs.saveCachedUserSettings(effectiveName, live)
                     _uiState.update { it.copy(settings = live) }
