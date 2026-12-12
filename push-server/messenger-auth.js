@@ -360,6 +360,51 @@ function registerMessengerAuthRoutes(app, config = {}) {
     }
   });
 
+  app.post('/messenger/admin/switch-user', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    if (!firebaseDb || !firebaseAuth) {
+      return res.status(503).json({ error: 'Admin user switching is temporarily unavailable.' });
+    }
+
+    try {
+      const idToken = getBearerToken(req);
+      if (!idToken) return res.status(401).json({ error: 'Sign in again before switching users.' });
+      const decoded = await firebaseAuth.verifyIdToken(idToken);
+      if (decoded.messenger !== true || decoded.admin !== true) {
+        return res.status(403).json({ error: 'Only an authenticated admin can switch the viewed user.' });
+      }
+
+      const targetUsername = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+      const deviceUserId = typeof req.body?.deviceUserId === 'string' ? req.body.deviceUserId.trim() : '';
+      if (!targetUsername || targetUsername.length > 100 || targetUsername.includes('/') ||
+          !deviceUserId || !/^[A-Za-z0-9_-]{1,128}$/.test(deviceUserId)) {
+        return res.status(400).json({ error: 'Choose a valid user and device session.' });
+      }
+
+      const targetUserKey = safeUserKey(targetUsername);
+      if (!targetUserKey) return res.status(400).json({ error: 'Choose a valid user.' });
+      const targetSnapshot = await firebaseDb.ref('users/' + targetUserKey).once('value');
+      if (!targetSnapshot.exists()) {
+        return res.status(404).json({ error: 'That user could not be found.' });
+      }
+
+      const effectiveUsername = String(targetSnapshot.child('username').val() || targetUsername).trim();
+      const customToken = await firebaseAuth.createCustomToken(decoded.uid, {
+        messenger: true,
+        userKey: targetUserKey,
+        username: effectiveUsername,
+        channel: typeof decoded.channel === 'string' ? decoded.channel : 'admin',
+        admin: true,
+        deviceUserId
+      });
+      return res.json({ ok: true, customToken, username: effectiveUsername });
+    } catch (error) {
+      console.error('Admin user switch failed:', error.message);
+      return res.status(401).json({ error: 'Could not switch the viewed user. Sign in again and retry.' });
+    }
+  });
+
   app.post('/messenger/password', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Pragma', 'no-cache');
