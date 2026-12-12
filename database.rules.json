@@ -62,6 +62,12 @@
         },
         "isAdmin": {
           ".validate": "newData.val() == data.val()"
+        },
+        "renamedTo": {
+          ".validate": "newData.val() == data.val()"
+        },
+        "renamedAt": {
+          ".validate": "newData.val() == data.val()"
         }
       }
     },
