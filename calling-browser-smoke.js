@@ -496,6 +496,11 @@ async function runCall(alice, bob, type) {
     }
   }
 
+  for (const [label, page] of [['Alice', alice], ['Bob', bob]]) {
+    if (await page.locator('#callEnd').isDisabled()) {
+      throw new Error(`${type} ${label}: End Call remained disabled after media connected`);
+    }
+  }
   await alice.locator('#callEnd').click();
   await Promise.all([
     alice.locator('#callingScreen').waitFor({ state: 'hidden' }),
