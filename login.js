@@ -14096,11 +14096,17 @@ window.addEventListener("DOMContentLoaded", async () => {
       const storedChannel = localStorage.getItem('user_channel') || 'general';
       const storedIsAdmin = localStorage.getItem('user_is_admin') === 'true';
       const storedUserId = localStorage.getItem(`chat_userId_${storedUsername.trim()}`) || '';
-      isMessengerSessionValid = claims.messenger === true &&
-        claims.username === storedUsername.trim() &&
-        claims.admin === storedIsAdmin &&
-        (claims.admin === true || claims.channel === storedChannel) &&
-        claims.deviceUserId === storedUserId;
+      // Admins can intentionally switch the displayed username from the admin user panel.
+      // The signed admin claim is the authority; normal users remain bound to their exact account,
+      // channel, and device identity.
+      isMessengerSessionValid = claims.messenger === true && (
+        (claims.admin === true && storedIsAdmin) ||
+        (claims.admin !== true &&
+          !storedIsAdmin &&
+          claims.username === storedUsername.trim() &&
+          claims.channel === storedChannel &&
+          claims.deviceUserId === storedUserId)
+      );
     } catch (_) {
       isMessengerSessionValid = false;
     }
