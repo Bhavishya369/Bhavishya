@@ -10897,7 +10897,7 @@ async function populateRecentChatsList() {
             });
             privateMessageCache.set(key, updatedMessage);
           })()
-        : db.ref(`chat/${key}`).update(updates);
+        : Promise.all(Object.entries(updates).map(([field, value]) => db.ref(`chat/${key}/${field}`).set(value)));
       saveEdit
         .then(() => {
           console.log('Message edited successfully');
