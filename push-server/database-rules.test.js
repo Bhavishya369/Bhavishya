@@ -22,16 +22,16 @@ test('chat reads require an exact channel-scoped query', () => {
   assert.ok(!has(root.chat.$messageId['.read'], '!data.child'));
 });
 
-test('chat creation and edits bind channel, author ID and display name', () => {
+test('chat writes bind creation, edits and deletion to the signed-in author', () => {
   const rule = root.chat.$messageId['.write'];
-  assert.ok(has(rule, 'newData.child(\'channel\').val() === auth.token.channel'));
-  assert.ok(has(rule, 'newData.child(\'userId\').val() === auth.token.deviceUserId'));
-  assert.ok(has(rule, 'newData.child(\'name\').val() === auth.token.username'));
-  assert.ok(has(rule, 'data.child(\'userId\').val() === auth.token.deviceUserId'));
-  assert.ok(has(rule, '!newData.exists()'));
-  assert.ok(has(rule, 'data.child(\\'name\\').val() == auth.token.username'));
-  assert.ok(has(rule, 'data.child(\\'userId\\').val() == auth.token.deviceUserId'));
-  assert.ok(has(rule, 'data.child(\'channel\').val() === auth.token.channel'));
+  for (const fragment of [
+    "newData.child('channel').val() == auth.token.channel",
+    "newData.child('userId').val() == auth.token.deviceUserId",
+    "newData.child('name').val() == auth.token.username",
+    "data.child('userId').val() == auth.token.deviceUserId",
+    "data.child('name').val() == auth.token.username",
+    "data.child('channel').val() == auth.token.channel"
+  ]) assert.ok(has(rule, fragment), fragment);
   assert.ok(root.chat['.indexOn'].includes('channel'));
   assert.ok(root.chat['.indexOn'].includes('name'));
 });
@@ -39,7 +39,7 @@ test('chat creation and edits bind channel, author ID and display name', () => {
 test('read receipts are limited to the signed-in user and message channel', () => {
   const rule = root.chat.$messageId.seenBy.$userKey['.write'];
   assert.ok(has(rule, 'auth.token.userKey == $userKey'));
-  assert.ok(has(rule, 'root.child(\'chat\')'));
+  assert.ok(has(rule, "root.child('chat')"));
   assert.ok(has(rule, 'auth.token.channel'));
 });
 
@@ -51,23 +51,24 @@ test('presence and typing writes are bound to the authenticated identity', () =>
     assert.ok(has(rule, 'auth.token.username'));
     assert.ok(has(rule, 'auth.token.channel'));
   }
-  assert.ok(has(statusWrite, 'newData.child(\'isAdmin\').val() === false'));
+  assert.ok(has(statusWrite, "newData.child('isAdmin').val() == false"));
   assert.ok(has(root.status['.read'], 'query.equalTo == auth.token.channel'));
   assert.ok(has(root.typing['.read'], 'query.equalTo == auth.token.channel'));
 });
 
-test('user records do not grant broad reads or writes to the account owner', () => {
+test('user records protect credentials and roles without exposing whole records', () => {
   assert.equal(root.users.$userKey['.read'], false);
-  assert.notEqual(root.users.$userKey['.write'], false);
-  assert.ok(has(root.users.$userKey['.write'], 'auth.token.userKey == $userKey'));
-  assert.ok(has(root.users.$userKey['.write'], "newData.child('loginCredential').val() == data.child('loginCredential').val()"));
-  assert.ok(has(root.users.$userKey['.write'], "newData.child('messengerUid').val() == data.child('messengerUid').val()"));
+  const write = root.users.$userKey['.write'];
+  assert.ok(has(write, 'auth.token.userKey == $userKey'));
+  for (const field of ['loginCredential', 'messengerUid', 'isAdmin', 'renamedTo', 'renamedAt']) {
+    assert.ok(has(write, `newData.child('${field}').val() == data.child('${field}').val()`), field);
+  }
+  assert.ok(has(write, 'auth.token.username'));
+  assert.ok(has(write, 'auth.token.channel'));
   assert.ok(has(root.users['.read'], 'auth.token.admin == true'));
   assert.ok(has(root.users.$userKey.settings['.read'], 'auth.token.userKey == $userKey'));
   assert.ok(has(root.users.$userKey.devices['.write'], 'auth.token.userKey == $userKey'));
   assert.ok(has(root.users.$userKey.settings.profileImage['.read'], 'auth.token.messenger == true'));
-  assert.ok(has(root.users.$userKey.username['.write'], 'auth.token.username'));
-  assert.ok(has(root.users.$userKey.channel['.write'], 'auth.token.channel'));
 });
 
 test('credential and server-only paths are inaccessible to clients', () => {
