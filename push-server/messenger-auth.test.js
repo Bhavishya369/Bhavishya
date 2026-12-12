@@ -51,6 +51,19 @@ function makeDb(initial = {}) {
             else node[parts[parts.length - 1]] = value;
           }
         }
+        async transaction(updater) {
+          const parts = path.split('/');
+          let node = values;
+          for (const part of parts.slice(0, -1)) node = node[part] ||= {};
+          const key = parts[parts.length - 1];
+          const current = node[key] ?? null;
+          const next = updater(current);
+          if (next === undefined) return { committed: false, snapshot: { val: () => current } };
+          writes.push({ path, value: next });
+          if (next === null) delete node[key];
+          else node[key] = next;
+          return { committed: true, snapshot: { val: () => next } };
+        }
       };
     }
   };
@@ -308,10 +321,60 @@ test('shared Better UI endpoint returns only public names and Better UI preferen
     headers: { authorization: 'Bearer settings-id-token' }
   });
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.body.users.alice, { username: 'Alice', betterUi: { enabled: true, accent: 'blue' } });
-  assert.deepEqual(response.body.users.bob, { username: 'Bob', betterUi: null });
+  assert.deepEqual(response.body.users.alice, { username: 'Alice', betterUi: { enabled: true, accent: 'blue' }, profileImage: '', lastUpdated: 0 });
+  assert.deepEqual(response.body.users.bob, { username: 'Bob', betterUi: null, profileImage: '', lastUpdated: 0 });
   assert.equal(JSON.stringify(response.body).includes('private-hash'), false);
   assert.equal(JSON.stringify(response.body).includes('private-fcm-token'), false);
+});
+
+test('read receipts are written only for messages in the signed-in channel', async () => {
+  const db = makeDb({ chat: { m1: { channel: 'general' }, m2: { channel: '042' } } });
+  const auth = {
+    async verifyIdToken(token) {
+      assert.equal(token, 'seen-id-token');
+      return { messenger: true, userKey: 'alice', username: 'Alice', channel: 'general', admin: false };
+    }
+  };
+  const routes = makeApp({ firebaseDb: db, firebaseAuth: auth, firebaseTimestamp: 12345 });
+  const response = await call(routes.get('/messenger/messages/seen'), { messageKeys: ['m1', 'm2'] }, {
+    headers: { authorization: 'Bearer seen-id-token' }
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.updated, 1);
+  assert.deepEqual(db.values.chat.m1.seenBy.alice, { name: 'Alice', seenAt: 12345 });
+  assert.equal(db.values.chat.m2.seenBy, undefined);
+});
+
+test('reaction endpoint rejects messages from another channel', async () => {
+  const db = makeDb({ chat: { m1: { channel: '042' } } });
+  const auth = {
+    async verifyIdToken() {
+      return { messenger: true, userKey: 'alice', username: 'Alice', channel: 'general', deviceUserId: 'device_1' };
+    }
+  };
+  const routes = makeApp({ firebaseDb: db, firebaseAuth: auth });
+  const response = await call(routes.get('/messenger/reactions'), {
+    messageKey: 'm1', emoji: '👍', action: 'toggle'
+  }, { headers: { authorization: 'Bearer token' } });
+  assert.equal(response.statusCode, 403);
+  assert.equal(db.values.reactions, undefined);
+});
+
+test('reaction endpoint toggles only the signed-in user reaction', async () => {
+  const db = makeDb({ chat: { m1: { channel: 'general' } } });
+  const auth = {
+    async verifyIdToken() {
+      return { messenger: true, userKey: 'alice', username: 'Alice', channel: 'general', deviceUserId: 'device_1' };
+    }
+  };
+  const routes = makeApp({ firebaseDb: db, firebaseAuth: auth });
+  const options = { headers: { authorization: 'Bearer token' } };
+  const first = await call(routes.get('/messenger/reactions'), { messageKey: 'm1', emoji: '👍', action: 'toggle' }, options);
+  assert.equal(first.statusCode, 200);
+  assert.deepEqual(db.values.reactions.m1['👍'], ['Alice:device_1']);
+  const second = await call(routes.get('/messenger/reactions'), { messageKey: 'm1', emoji: '👍', action: 'toggle' }, options);
+  assert.equal(second.statusCode, 200);
+  assert.equal(db.values.reactions.m1, undefined);
 });
 
 test('login endpoint rate-limits repeated attempts for one username and IP', async () => {
