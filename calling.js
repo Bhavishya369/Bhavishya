@@ -531,6 +531,8 @@
     document.getElementById('callAccept').hidden = !incoming;
     document.getElementById('callDecline').hidden = !incoming;
     document.getElementById('callEnd').hidden = incoming;
+    // Reset state left by a previous call's pending end request.
+    document.getElementById('callEnd').disabled = false;
     document.getElementById('callEnd').disabled = false;
     document.getElementById('callMic').hidden = incoming;
     document.getElementById('callSpeaker').hidden = incoming;
