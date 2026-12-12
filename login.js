@@ -6562,7 +6562,7 @@ async function initializeChatApp() {
       } : null
     };
 
-    db.ref('chat').push(message).then(() => {
+    pushChatMessage(message).then(() => {
       showNotification('GIF sent!');
       if (replyToMessage) {
         hideReplyPreview();
@@ -6592,7 +6592,7 @@ async function initializeChatApp() {
       } : null
     };
 
-    db.ref('chat').push(message).then(() => {
+    pushChatMessage(message).then(() => {
       showNotification('Sticker sent!');
       if (replyToMessage) {
         hideReplyPreview();
@@ -9934,7 +9934,7 @@ async function populateRecentChatsList() {
         if (isPrivateChannel) {
           await persistPrivateMessage(message);
         } else {
-          await db.ref('chat').push(message);
+          await pushChatMessage(message);
         }
         chatInput.value = '';
         replyToMessage = null;
@@ -13828,7 +13828,7 @@ async function populateRecentChatsList() {
       })
     };
 
-    await db.ref('chat').push(message);
+    await pushChatMessage(message);
     showNotification('File shared successfully!');
   }
 
