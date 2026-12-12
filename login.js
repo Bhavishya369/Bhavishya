@@ -778,14 +778,22 @@ async function saveOneSignalPlayerId(playerId) {
     const trimmedPlayerId = String(playerId).trim();
     if (!trimmedPlayerId) return;
 
+    if (!messengerAuth.currentUser) {
+      localStorage.setItem('onesignal_player_id_pending', trimmedPlayerId);
+      return;
+    }
+    const idToken = await messengerAuth.currentUser.getIdToken();
     console.log('💾 Saving OneSignal Player ID for:', effectiveUsername);
-    await fetch(`${PUSH_SERVER_URL}/save-onesignal-id`, {
+    const saveResponse = await fetch(`${PUSH_SERVER_URL}/save-onesignal-id`, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${idToken}`
       },
-      body: JSON.stringify({ username: effectiveUsername, playerId: trimmedPlayerId, label: getCurrentDeviceLabel() })
+      cache: 'no-store',
+      body: JSON.stringify({ playerId: trimmedPlayerId, label: getCurrentDeviceLabel() })
     });
+    if (!saveResponse.ok) throw new Error('Notification device registration was rejected.');
 
     const currentDeviceEnabled = getCurrentDeviceEnabledState();
     localStorage.setItem(`onesignal_player_id_${effectiveUsername}`, trimmedPlayerId);
@@ -965,11 +973,7 @@ async function initOneSignalSdk() {
             console.log('OneSignal User ID (post-init):', playerId);
             if (username) {
               try {
-                await fetch(`${PUSH_SERVER_URL}/save-onesignal-id`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ username, playerId })
-                });
+                await saveOneSignalPlayerId(playerId);
                 console.log('OneSignal Player ID saved:', playerId);
               } catch (saveErr) {
                 console.error('Failed to save OneSignal ID:', saveErr);
@@ -3704,14 +3708,15 @@ async function setUserOfflineStatus(isOffline) {
   }
 }
 
-function sendOfflineBeacon() {
-  if (!username || !PUSH_SERVER_URL || !navigator.sendBeacon) return;
+async function sendOfflineBeacon() {
+  if (!username || !PUSH_SERVER_URL || !navigator.sendBeacon || !messengerAuth.currentUser) return;
 
   try {
-    const payload = JSON.stringify({ username, offline: true });
+    const idToken = await messengerAuth.currentUser.getIdToken();
+    const payload = JSON.stringify({ idToken, offline: true });
     const blob = new Blob([payload], { type: 'application/json' });
     const sent = navigator.sendBeacon(`${PUSH_SERVER_URL}/mark-user-offline`, blob);
-    console.log('📡 Offline beacon sent:', sent);
+    console.log('📡 Authenticated offline beacon sent:', sent);
   } catch (error) {
     console.warn('Offline beacon failed:', error);
   }
@@ -7565,13 +7570,17 @@ async function populateRecentChatsList() {
           console.log('📡 Push Server:', PUSH_SERVER_URL);
           console.log('⏳ Sending summon notification...');
           
+          if (!messengerAuth.currentUser) throw new Error('Sign in again to summon a user.');
+          const idToken = await messengerAuth.currentUser.getIdToken();
           const response = await fetch(`${PUSH_SERVER_URL}/summon-user`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${idToken}`
+            },
+            cache: 'no-store',
             body: JSON.stringify({
               username: displayName,
-              channel: user.channel || 'general',
-              fromUsername: username,
               reason: reason || ''
             })
           });
