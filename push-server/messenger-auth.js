@@ -552,5 +552,6 @@ module.exports = {
   verifyCredential,
   createRateLimiter,
   createMessengerUid,
+  migrateLegacyMessengerCredentials,
   registerMessengerAuthRoutes
 };
