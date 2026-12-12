@@ -1,31 +1,66 @@
 {
   "rules": {
-    "users": { ".read": true, ".write": true },
-    "register": { ".read": true, ".write": true },
-    "status": { ".read": true, ".write": true },
+    "users": {
+      ".read": true,
+      ".write": true
+    },
+    "register": {
+      ".read": true,
+      ".write": true
+    },
+    "status": {
+      ".read": true,
+      ".write": true
+    },
     "chat": {
       ".read": true,
       ".write": true,
-      ".indexOn": ["timestamp", "channel", "userId"]
+      ".indexOn": [
+        "timestamp",
+        "channel",
+        "userId"
+      ]
     },
-    "loginAttempts": { ".read": true, ".write": true },
-    "secretCode": { ".read": true, ".write": true },
-    "secretCode2": { ".read": true, ".write": true },
-    "reactions": { ".read": true, ".write": true },
-    "typing": { ".read": true, ".write": true },
-    "crazyMode": { ".read": true, ".write": true },
+    "loginAttempts": {
+      ".read": false,
+      ".write": false
+    },
+    "secretCode": {
+      ".read": false,
+      ".write": false
+    },
+    "secretCode2": {
+      ".read": false,
+      ".write": false
+    },
+    "reactions": {
+      ".read": true,
+      ".write": true
+    },
+    "typing": {
+      ".read": true,
+      ".write": true
+    },
+    "crazyMode": {
+      ".read": true,
+      ".write": true
+    },
     "privateChannelMessages": {
       ".read": true,
       ".write": true,
       "$room": {
-        ".indexOn": ["createdAt"]
+        ".indexOn": [
+          "createdAt"
+        ]
       }
     },
     "calling": {
       ".read": false,
       ".write": false
+    },
+    "messengerCredentials": {
+      ".read": false,
+      ".write": false
     }
   }
 }
-
-
