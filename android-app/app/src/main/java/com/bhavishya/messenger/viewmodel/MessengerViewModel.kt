@@ -212,7 +212,10 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                 removeStatus = true
             )
             viewModelScope.launch {
-                network.markUserOffline(st.session.username, deviceId, notifyOffline)
+                runCatching {
+                    val idToken = firebaseRepo.getMessengerIdToken()
+                    network.markUserOffline(idToken, st.session.username, deviceId, notifyOffline)
+                }
             }
         }
     }
@@ -738,7 +741,9 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
         val playerId = runCatching { OneSignal.User.pushSubscription.id }.getOrNull().orEmpty()
         if (playerId.isNotBlank() && st.session.username.isNotBlank()) {
             viewModelScope.launch {
+                val idToken = runCatching { firebaseRepo.getMessengerIdToken() }.getOrNull() ?: return@launch
                 network.saveOneSignalPlayerId(
+                    idToken = idToken,
                     username = st.session.username,
                     playerId = playerId,
                     deviceId = prefs.getOrCreateDeviceId(),
@@ -1842,7 +1847,8 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
         val sender = _uiState.value.session.username
         viewModelScope.launch {
             runCatching {
-                val resp = network.summonUser(targetUsername, sender, reason)
+                val idToken = firebaseRepo.getMessengerIdToken()
+                val resp = network.summonUser(idToken, targetUsername, sender, reason)
                 showToast(resp, ToastType.SUCCESS)
             }.onFailure { err ->
                 showToast(err.message ?: "Failed to summon $targetUsername", ToastType.ERROR)
@@ -2093,7 +2099,8 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
                 runCatching {
-                    network.markUserOffline(st.session.username, deviceId, notifyOffline)
+                    val idToken = firebaseRepo.getMessengerIdToken()
+                    network.markUserOffline(idToken, st.session.username, deviceId, notifyOffline)
                 }
             }
             firebaseRepo.signOutMessenger()
