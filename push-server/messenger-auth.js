@@ -132,7 +132,7 @@ function registerMessengerAuthRoutes(app, config = {}) {
       return res.status(400).json({ error: 'Enter a valid username and password.' });
     }
 
-    const userKey = safeUserKey(username);
+    let userKey = safeUserKey(username);
     if (!userKey) {
       return res.status(400).json({ error: 'Enter a valid username.' });
     }
