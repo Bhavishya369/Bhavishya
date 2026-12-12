@@ -280,6 +280,63 @@ test('admin password issues an admin token for the admin channel', async () => {
   assert.equal(claims.channel, 'admin');
 });
 
+test('authenticated users can switch channels but cannot enter the admin channel', async () => {
+  const db = makeDb({ users: { alice: { username: 'Alice' } } });
+  let issued;
+  const auth = {
+    async verifyIdToken(token) {
+      assert.equal(token, 'user-id-token');
+      return {
+        uid: 'msg_alice',
+        messenger: true,
+        admin: false,
+        userKey: 'alice',
+        username: 'Alice',
+        channel: 'general',
+        deviceUserId: 'device_123'
+      };
+    },
+    async createCustomToken(uid, claims) {
+      issued = { uid, claims };
+      return 'channel-token';
+    }
+  };
+  const routes = makeApp({ firebaseDb: db, firebaseAuth: auth });
+  const switched = await call(routes.get('/messenger/switch-channel'), { channel: 'ch-042' }, {
+    headers: { authorization: 'Bearer user-id-token' }
+  });
+  assert.equal(switched.statusCode, 200);
+  assert.equal(switched.body.channel, 'ch-042');
+  assert.equal(issued.uid, 'msg_alice');
+  assert.equal(issued.claims.channel, 'ch-042');
+  assert.equal(issued.claims.userKey, 'alice');
+  assert.equal(issued.claims.admin, false);
+  assert.equal(issued.claims.deviceUserId, 'device_123');
+
+  const adminDenied = await call(routes.get('/messenger/switch-channel'), { channel: 'admin' }, {
+    headers: { authorization: 'Bearer user-id-token' }
+  });
+  assert.equal(adminDenied.statusCode, 403);
+});
+
+test('authenticated users can switch to private channels with normalized IDs', async () => {
+  const db = makeDb({ users: { alice: { username: 'Alice' } } });
+  let claims;
+  const auth = {
+    async verifyIdToken() {
+      return { uid: 'msg_alice', messenger: true, admin: false, userKey: 'alice', username: 'Alice', channel: 'general', deviceUserId: 'device_123' };
+    },
+    async createCustomToken(uid, value) { claims = value; return 'private-channel-token'; }
+  };
+  const routes = makeApp({ firebaseDb: db, firebaseAuth: auth });
+  const response = await call(routes.get('/messenger/switch-channel'), { channel: 'P-123' }, {
+    headers: { authorization: 'Bearer token' }
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.channel, 'p-123');
+  assert.equal(claims.channel, 'p-123');
+});
+
 test('admin can switch the viewed username without changing the admin identity', async () => {
   const db = makeDb({ users: { bob: { username: 'Bob' } } });
   let issued;
