@@ -31,3 +31,5 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm test
       - run: node --check ../login.js
+      - run: node --check index.js
+      - run: node --check messenger-auth.js
