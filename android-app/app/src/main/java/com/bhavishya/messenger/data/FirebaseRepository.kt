@@ -52,6 +52,7 @@ class FirebaseRepository {
     private var typingListener: ValueEventListener? = null
     private var typingQuery: Query? = null
     private var statusListener: ValueEventListener? = null
+    private var statusQuery: Query? = null
     private var connectedListener: ValueEventListener? = null
     private var offsetListener: ValueEventListener? = null
     private var settingsRef: DatabaseReference? = null
@@ -699,9 +700,13 @@ class FirebaseRepository {
     }
 
     fun observeStatus(
+        isAdmin: Boolean,
+        userChannel: String,
         onStatusSnapshot: (onlineUsers: List<OnlineUser>, allRawEntries: List<OnlineUser>, crazyOnline: List<CrazyOnlineUserItem>) -> Unit
     ) {
-        statusListener?.let { db.getReference("status").removeEventListener(it) }
+        statusListener?.let { statusQuery?.removeEventListener(it) }
+        val query = if (isAdmin) db.getReference("status")
+            else db.getReference("status").orderByChild("channel").equalTo(userChannel)
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 val now = approxServerNow()
@@ -744,7 +749,7 @@ class FirebaseRepository {
                     crazyMap.getOrPut(uname) { mutableListOf() }.add(key)
                 }
 
-                if (staleKeys.isNotEmpty()) {
+                if (isAdmin && staleKeys.isNotEmpty()) {
                     db.getReference("status").updateChildren(staleKeys)
                 }
 
@@ -763,7 +768,8 @@ class FirebaseRepository {
 
             override fun onCancelled(error: DatabaseError) {}
         }
-        db.getReference("status").addValueEventListener(listener)
+        query.addValueEventListener(listener)
+        statusQuery = query
         statusListener = listener
     }
 
