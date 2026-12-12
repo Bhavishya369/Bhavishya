@@ -899,7 +899,7 @@
         mediaUrl: imageUrl
       };
 
-      await db.ref('chat').push(message);
+      await pushChatMessage(message);
 
       notify('Edited image sent!');
       setStatus('Saved');
