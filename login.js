@@ -4703,11 +4703,11 @@ async function checkSecretAndProceed(data) {
     isAdmin = result.isAdmin === true;
     userChannel = String(result.channel || 'general');
 
-    if (/^p-\\d{3}$/.test(userChannel)) {
+    if (/^p-\d{3}$/.test(userChannel)) {
       const previousChannel = localStorage.getItem('user_channel') || 'general';
       localStorage.setItem(
         'previous_user_channel',
-        /^p-\\d{3}$/.test(previousChannel) ? 'general' : previousChannel
+        /^p-\d{3}$/.test(previousChannel) ? 'general' : previousChannel
       );
       localStorage.setItem('chat_username', username);
       localStorage.setItem('user_channel', userChannel);
@@ -14078,11 +14078,31 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Check if user is already logged in AND session is still valid
   const storedUsername = localStorage.getItem('chat_username');
   const isSessionValid = sessionStorage.getItem('session_valid') === 'true';
-  
-  // Only auto-login if BOTH conditions are true:
+  const messengerAuthUser = await waitForMessengerAuthState();
+  let isMessengerSessionValid = false;
+  if (storedUsername && isSessionValid && messengerAuthUser) {
+    try {
+      const claims = (await messengerAuthUser.getIdTokenResult()).claims || {};
+      const storedChannel = localStorage.getItem('user_channel') || 'general';
+      const storedIsAdmin = localStorage.getItem('user_is_admin') === 'true';
+      const storedUserId = localStorage.getItem(`chat_userId_${storedUsername.trim()}`) || '';
+      isMessengerSessionValid = claims.messenger === true &&
+        claims.username === storedUsername.trim() &&
+        claims.admin === storedIsAdmin &&
+        (claims.admin === true || claims.channel === storedChannel) &&
+        claims.deviceUserId === storedUserId;
+    } catch (_) {
+      isMessengerSessionValid = false;
+    }
+  }
+  if (messengerAuthUser && !isMessengerSessionValid) {
+    await messengerAuth.signOut().catch(() => {});
+  }
+
+  // Only auto-login if the local tab session and Firebase messenger token are both valid:
   // 1. Username is stored in localStorage (from previous session)
   // 2. Session is still valid (user didn't close browser/tab)
-  if (storedUsername && isSessionValid) {
+  if (storedUsername && isSessionValid && isMessengerSessionValid) {
     // User is already logged in, restore session
     username = storedUsername.trim();
     
