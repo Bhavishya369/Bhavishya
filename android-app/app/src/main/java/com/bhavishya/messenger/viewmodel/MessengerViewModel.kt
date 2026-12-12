@@ -301,28 +301,30 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
     // ---- Login & Auth ----
 
     fun submitLogin(input: LoginFormInput) {
-        if (input.username.isBlank() || input.password.isBlank() || input.roboId.isBlank() ||
+        if (input.username.isBlank() || input.password.isBlank() ||
             input.neuralinkNo.isBlank() || input.teleportationId.isBlank()
         ) {
-            showToast("Please fill in all fields", ToastType.ERROR)
+            showToast("Please fill in all required fields", ToastType.ERROR)
             return
         }
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmittingLogin = true) }
             try {
-                val res = firebaseRepo.verifyLogin(input)
-                if (res.allowed) {
-                    val userId = prefs.getOrCreateUserId(input.username)
+                val deviceUserId = prefs.getOrCreateUserId(input.username)
+                val res = network.messengerLogin(input, deviceUserId)
+                if (res.allowed && res.customToken.isNotBlank()) {
+                    firebaseRepo.signInMessenger(res.customToken)
+                    val effectiveUsername = res.username.ifBlank { input.username.trim() }
                     val derivedKey = withContext(Dispatchers.Default) {
-                        CryptoManager.deriveChatCacheKey(input.username, input.password)
+                        CryptoManager.deriveChatCacheKey(effectiveUsername, input.password)
                     }
                     chatCacheKey = derivedKey
-                    prefs.saveChatCacheSessionKey(input.username, derivedKey)
+                    prefs.saveChatCacheSessionKey(effectiveUsername, derivedKey)
                     val prevNonPrivate = prefs.getSavedSession()?.previousNonPrivateChannel ?: "general"
                     val session = UserSession(
-                        username = input.username,
-                        userId = userId,
+                        username = effectiveUsername,
+                        userId = deviceUserId,
                         isAdmin = res.isAdmin,
                         userChannel = res.channel,
                         previousNonPrivateChannel = if (StringNormalizer.isPrivateChannelId(res.channel)) prevNonPrivate else res.channel,
@@ -352,7 +354,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             } catch (e: Exception) {
                 _uiState.update { it.copy(isSubmittingLogin = false, isVerifyingLoginModal = false) }
-                showToast("An error occurred. Please try again.", ToastType.ERROR)
+                showToast(e.message ?: "An error occurred. Please try again.", ToastType.ERROR)
             }
         }
     }
@@ -1689,35 +1691,42 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
         val cur = _uiState.value.session
         if (newName == cur.username || newName.isBlank()) return
         viewModelScope.launch {
-            val oldSettings = _uiState.value.settings
-            prefs.updateUsernameInSession(newName)
-            val newSess = cur.copy(username = newName)
-            _uiState.update { it.copy(session = newSess) }
-            firebaseRepo.saveUserSettings(newName, oldSettings)
-            firebaseRepo.updateUsernameInMessages(cur.userId, newName)
-            firebaseRepo.observeUserSettings(newName) { live ->
-                prefs.saveCachedUserSettings(newName, live)
-                _uiState.update { it.copy(settings = live) }
-            }
-            firebaseRepo.observeDeviceNotifications(newName) { list ->
-                _uiState.update { it.copy(devices = list) }
-            }
-            firebaseRepo.observeCrazyModeUsers(
-                currentUsername = newName,
-                onSelfRemoteChanged = { active ->
-                    val st = _uiState.value
-                    if (active) {
-                        bugModeController.activate(st.session.username, st.session.userChannel, st.messages, chatCacheKey, remoteForced = true)
-                    } else if (bugModeController.state.value.remoteForced) {
-                        bugModeController.deactivate(silent = false)
-                    }
-                },
-                onActiveMapChanged = { map ->
-                    _uiState.update { it.copy(crazyActiveMap = map) }
+            try {
+                val idToken = firebaseRepo.getMessengerIdToken()
+                val (customToken, effectiveName) = network.renameMessengerUsername(idToken, newName)
+                firebaseRepo.signInMessenger(customToken)
+                val oldSettings = _uiState.value.settings
+                prefs.updateUsernameInSession(effectiveName)
+                val newSess = cur.copy(username = effectiveName)
+                _uiState.update { it.copy(session = newSess) }
+                firebaseRepo.saveUserSettings(effectiveName, oldSettings)
+                firebaseRepo.updateUsernameInMessages(cur.userId, effectiveName)
+                firebaseRepo.observeUserSettings(effectiveName) { live ->
+                    prefs.saveCachedUserSettings(effectiveName, live)
+                    _uiState.update { it.copy(settings = live) }
                 }
-            )
-            startPresenceTracking()
-            showToast("Username changed to $newName", ToastType.SUCCESS)
+                firebaseRepo.observeDeviceNotifications(effectiveName) { list ->
+                    _uiState.update { it.copy(devices = list) }
+                }
+                firebaseRepo.observeCrazyModeUsers(
+                    currentUsername = effectiveName,
+                    onSelfRemoteChanged = { active ->
+                        val st = _uiState.value
+                        if (active) {
+                            bugModeController.activate(st.session.username, st.session.userChannel, st.messages, chatCacheKey, remoteForced = true)
+                        } else if (bugModeController.state.value.remoteForced) {
+                            bugModeController.deactivate(silent = false)
+                        }
+                    },
+                    onActiveMapChanged = { map ->
+                        _uiState.update { it.copy(crazyActiveMap = map) }
+                    }
+                )
+                startPresenceTracking()
+                showToast("Username changed to $effectiveName", ToastType.SUCCESS)
+            } catch (e: Exception) {
+                showToast(e.message ?: "Could not change username.", ToastType.ERROR)
+            }
         }
     }
 
@@ -1725,13 +1734,14 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
         val uname = _uiState.value.session.username
         viewModelScope.launch {
             runCatching {
-                firebaseRepo.saveUserPassword(uname, newPassword)
+                val idToken = firebaseRepo.getMessengerIdToken()
+                network.changeMessengerPassword(idToken, newPassword)
                 chatCacheKey = withContext(Dispatchers.Default) {
                     CryptoManager.deriveChatCacheKey(uname, newPassword)
                 }
                 showToast("Secure password saved!", ToastType.SUCCESS)
             }.onFailure {
-                showToast("Failed to save password.", ToastType.ERROR)
+                showToast(it.message ?: "Failed to save password.", ToastType.ERROR)
             }
         }
     }
