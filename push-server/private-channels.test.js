@@ -9,6 +9,7 @@ function createHarness() {
     private_channel_otps: []
   };
   const firebaseRooms = {};
+  const supabaseKeys = [];
   let nextMessageKey = 0;
   const emailCodes = [];
   const app = {
@@ -29,6 +30,18 @@ function createHarness() {
   }
 
   async function fakeFetch(url, options = {}) {
+    if (String(url).startsWith('https://supabase.test/rest/v1/private_channel_key_escrow')) {
+      if (options.method === 'POST') {
+        const row = JSON.parse(options.body);
+        const index = supabaseKeys.findIndex(item => item.channel_id === row.channel_id);
+        if (index >= 0) supabaseKeys[index] = row;
+        else supabaseKeys.push(row);
+        return new Response(null, { status: 204 });
+      }
+      const channelMatch = String(url).match(/channel_id=eq\.([^&]+)/);
+      const channelId = channelMatch ? decodeURIComponent(channelMatch[1]) : '';
+      return Response.json(supabaseKeys.filter(item => item.channel_id === channelId));
+    }
     if (url === 'https://hatchable.test/api/otp') {
       const body = JSON.parse(options.body);
       const rows = data.private_channel_otps;
@@ -228,6 +241,8 @@ function createHarness() {
     tokenSecret: 'test-secret-with-more-than-thirty-two-characters',
     hatchableOtpUrl: 'https://hatchable.test',
     hatchableOtpApiSecret: 'test-hatchable-secret-with-more-than-thirty-two-characters',
+    supabaseUrl: 'https://supabase.test',
+    supabaseServiceRoleKey: 'test-supabase-service-role-key',
     fetch: fakeFetch
   });
 
