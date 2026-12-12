@@ -398,7 +398,6 @@ class FirebaseRepository {
 
     suspend fun deleteMessage(key: String) {
         db.getReference("chat/$key").removeValue().await()
-        runCatching { db.getReference("reactions/$key").removeValue().await() }
     }
 
     suspend fun clearChannelMessages(channel: String, isAdmin: Boolean) {
@@ -411,17 +410,12 @@ class FirebaseRepository {
         snap.children.forEach { child ->
             val key = child.key ?: return@forEach
             updates["chat/$key"] = null
-            updates["reactions/$key"] = null
         }
         if (channel == "general") {
-            val allSnap = db.getReference("chat").get().await()
-            allSnap.children.forEach { child ->
-                val ch = child.child("channel").value?.toString()
-                if (ch.isNullOrBlank()) {
-                    val key = child.key ?: return@forEach
-                    updates["chat/$key"] = null
-                    updates["reactions/$key"] = null
-                }
+            val legacyGeneral = db.getReference("chat").orderByChild("channel").equalTo(null).get().await()
+            legacyGeneral.children.forEach { child ->
+                val key = child.key ?: return@forEach
+                updates["chat/$key"] = null
             }
         }
         if (updates.isNotEmpty()) db.reference.updateChildren(updates).await()
@@ -447,12 +441,29 @@ class FirebaseRepository {
         if (updates.isNotEmpty()) db.reference.updateChildren(updates).await()
     }
 
-    suspend fun updateUsernameInMessages(userId: String, newUsername: String) {
-        val snap = db.getReference("chat").orderByChild("userId").equalTo(userId).get().await()
+    suspend fun updateUsernameInMessages(
+        userId: String,
+        newUsername: String,
+        isAdmin: Boolean,
+        userChannel: String
+    ) {
+        val snapshots = if (isAdmin && userChannel == "admin") {
+            listOf(db.getReference("chat").orderByChild("userId").equalTo(userId).get().await())
+        } else if (userChannel == "general") {
+            listOf(
+                db.getReference("chat").orderByChild("channel").equalTo("general").get().await(),
+                db.getReference("chat").orderByChild("channel").equalTo(null).get().await()
+            )
+        } else {
+            listOf(db.getReference("chat").orderByChild("channel").equalTo(userChannel).get().await())
+        }
         val updates = hashMapOf<String, Any>()
-        snap.children.forEach { child ->
-            val key = child.key ?: return@forEach
-            updates["chat/$key/name"] = newUsername
+        snapshots.forEach { snap ->
+            snap.children.forEach inner@{ child ->
+                if (child.child("userId").value?.toString() != userId) return@inner
+                val key = child.key ?: return@inner
+                updates["chat/$key/name"] = newUsername
+            }
         }
         if (updates.isNotEmpty()) db.reference.updateChildren(updates).await()
     }
