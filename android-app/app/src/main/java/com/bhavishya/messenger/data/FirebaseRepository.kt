@@ -34,6 +34,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -80,6 +82,23 @@ class FirebaseRepository {
             ?: throw IllegalStateException("Sign in again before continuing.")
         return user.getIdToken(false).await().token
             ?: throw IllegalStateException("Could not refresh the messenger session.")
+    }
+
+    suspend fun awaitMessengerAuth(): Boolean = suspendCancellableCoroutine { continuation ->
+        val auth = FirebaseAuth.getInstance()
+        val listener = object : FirebaseAuth.AuthStateListener {
+            override fun onAuthStateChanged(firebaseAuth: FirebaseAuth) {
+                firebaseAuth.removeAuthStateListener(this)
+                if (continuation.isActive) continuation.resume(firebaseAuth.currentUser != null)
+            }
+        }
+        auth.addAuthStateListener(listener)
+        continuation.invokeOnCancellation { auth.removeAuthStateListener(listener) }
+    }
+
+    suspend fun getMessengerClaims(): Map<String, Any> {
+        val user = FirebaseAuth.getInstance().currentUser ?: return emptyMap()
+        return user.getIdTokenResult(false).await().claims
     }
 
     suspend fun signOutMessenger() {
