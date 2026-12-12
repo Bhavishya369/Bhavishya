@@ -149,7 +149,8 @@ test('chat access is channel-scoped and message writes are identity-bound', asyn
 
   await assertSucceeds(update(ref(db, 'chat/generalAlice'), { text: 'edited by author' }));
   await assertFails(update(ref(db, 'chat/generalBob'), { text: 'edited by another user' }));
-  await assertSucceeds(remove(ref(db, 'chat/generalBob')));
+  await assertFails(remove(ref(db, 'chat/generalBob')));
+  await assertSucceeds(remove(ref(db, 'chat/generalAlice')));
   await assertFails(remove(ref(db, 'chat/channelBob')));
 
   await assertSucceeds(set(ref(db, 'chat/generalBob/seenBy/alice'), Date.now()));
