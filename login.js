@@ -5041,7 +5041,7 @@ function toggleReaction(messageKey, messageId, emoji) {
     return;
   }
 
-  if (/^p-\\d{3}$/.test(userChannel)) {
+  if (/^p-\d{3}$/.test(userChannel)) {
     window.privateChannelToggleReaction?.(messageKey, emoji);
     return;
   }
