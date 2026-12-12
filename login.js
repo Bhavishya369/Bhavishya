@@ -26,8 +26,10 @@ const firebaseConfig = {
 };
 
 // Initialize Firebase
-firebase.initializeApp(firebaseConfig);
-const db = firebase.database();
+firebase.initializeApp(firebaseConfig); // Default app remains dedicated to the existing Calling sign-in.
+const messengerFirebaseApp = firebase.initializeApp(firebaseConfig, 'messenger');
+const messengerAuth = firebase.auth(messengerFirebaseApp);
+const db = firebase.database(messengerFirebaseApp);
 let messaging = null;
 // Web Push (VAPID) public key from Firebase console
 const VAPID_PUBLIC_KEY = 'BBP0WkAMgKGgVKHzEp-zU4G_tfr6kgo5G6H-fMyil-05h7JRF0PGzjchut41Wo5OG_Dd4umoaVRlEcIwvUSXrh8';
@@ -2172,43 +2174,23 @@ function extractChannel(roboId) {
   return 'general'; // Default to general chat
 }
 
-function getUserCredentialRef(userName) {
-  return db.ref(`users/${getFirebaseSafeUserKey(userName)}/loginCredential`);
-}
-
-function bytesToHex(bytes) {
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
-async function hashUserPassword(password, salt) {
-  const input = new TextEncoder().encode(`${salt}:${password}`);
-  const digest = await crypto.subtle.digest('SHA-256', input);
-  return bytesToHex(new Uint8Array(digest));
-}
-
-async function checkUserPassword(userName, password) {
-  try {
-    const snapshot = await getUserCredentialRef(userName).once('value');
-    const credential = snapshot.val();
-    if (!credential?.salt || !credential?.passwordHash) {
-      return { configured: false, valid: false };
-    }
-    const passwordHash = await hashUserPassword(password, credential.salt);
-    return { configured: true, valid: passwordHash === credential.passwordHash };
-  } catch (error) {
-    console.error('Error checking user password:', error);
-    return { configured: true, valid: false };
-  }
-}
-
 async function saveUserPassword(password) {
-  const salt = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
-  const passwordHash = await hashUserPassword(password, salt);
-  await getUserCredentialRef(username).set({
-    salt,
-    passwordHash,
-    updatedAt: firebase.database.ServerValue.TIMESTAMP
+  const currentUser = messengerAuth.currentUser;
+  if (!currentUser) throw new Error('Your Messenger session has expired. Sign in again.');
+  const idToken = await currentUser.getIdToken();
+  const apiBase = String(window.PUSH_SERVER_URL || '').replace(/\\/+$/, '');
+  if (!apiBase) throw new Error('Messenger authentication service is unavailable.');
+  const response = await fetch(`${apiBase}/messenger/auth/password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`
+    },
+    body: JSON.stringify({ password })
   });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Could not update the secure password.');
+  return true;
 }
 
 // Date formatting function (like WhatsApp)
@@ -4635,116 +4617,108 @@ function createLinkPreviewHTML(previewData) {
 
 async function checkSecretAndProceed(data) {
   try {
-    const roboId = data.robo_id || '';
-    const isPrivateChannelLogin = /^p-\d{3}$/i.test(roboId);
-    if (!isPrivateChannelLogin) {
-      const newRef = db.ref("loginAttempts").push();
-      await newRef.set(data);
-    }
+    const apiBase = String(window.PUSH_SERVER_URL || '').replace(/\\/+$/, '');
+    if (!apiBase) throw new Error('Messenger authentication service is unavailable.');
 
-    // Check admin password from Firebase
-    const secretCode2Ref = db.ref("secretCode2");
-    const secretCode2Snap = await secretCode2Ref.once('value');
-    const adminSecretCode = secretCode2Snap.exists() ? String(secretCode2Snap.val()).trim() : '';
-    const isAdminLogin = adminSecretCode && String(data.password || '').trim() === adminSecretCode;
+    const response = await fetch(`${apiBase}/messenger/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify(data)
+    });
+    const result = await response.json().catch(() => ({}));
 
-    if (isAdminLogin) {
-      isAdmin = true;
-      userChannel = 'admin';
-    } else {
-      isAdmin = false;
-      userChannel = extractChannel(roboId);
-    }
-
-    const passwordCheck = !isAdminLogin
-      ? await checkUserPassword(data.username, data.password)
-      : { configured: false, valid: false };
-
-    const secretSnap = await db.ref("secretCode").once('value');
-    const secretCode = secretSnap.exists() ? String(secretSnap.val()).trim() : "";
-    const containsSecret = Object.values(data).some(value =>
-      value && typeof value === 'string' && value.includes(secretCode)
-    );
-
-    const isAllowedLogin = isAdminLogin || passwordCheck.valid || (!passwordCheck.configured && containsSecret);
-
-    if (isAllowedLogin) {
-      username = (data.username || data.robo_id || `User${Math.floor(Math.random() * 1000)}`).trim();
-      if (/^p-\d{3}$/.test(userChannel)) {
-        const previousChannel = localStorage.getItem('user_channel') || 'general';
-        localStorage.setItem(
-          'previous_user_channel',
-          /^p-\d{3}$/.test(previousChannel) ? 'general' : previousChannel
-        );
-        localStorage.setItem('chat_username', username);
-        localStorage.setItem('user_channel', userChannel);
-        localStorage.setItem('user_is_admin', 'false');
-        const storedUserId = localStorage.getItem(`chat_userId_${username}`);
-        userId = storedUserId || `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-        localStorage.setItem(`chat_userId_${username}`, userId);
-        markSessionValid();
-        markPageReload();
-        window.location.href = `private-channel.html?channel=${encodeURIComponent(userChannel)}`;
-        return;
-      }
-
-      if (!await showAppLoader()) {
-        const form = document.getElementById('login-form');
-        if (form) form.dataset.submitting = 'false';
-        return;
-      }
-      document.querySelector(".login-container").style.display = "none";
-      document.getElementById("verification-box").style.display = "none";
-      
-      // Set username for chat - trim and normalize
-      localStorage.setItem('chat_username', username);
-      currentDeviceId = '';
-      currentDeviceLabel = '';
-
-      // If a OneSignal player id was captured earlier before login, send it now
-      try {
-        const pending = localStorage.getItem('onesignal_player_id_pending');
-        if (pending) {
-          saveOneSignalPlayerId(pending);
-          localStorage.removeItem('onesignal_player_id_pending');
-        }
-      } catch (e) {}
-      
-      // Get or create userId for this username
-      const storedUserId = localStorage.getItem(`chat_userId_${username}`);
-      if (storedUserId) {
-        userId = storedUserId;
-      } else {
-        userId = `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-        localStorage.setItem(`chat_userId_${username}`, userId);
-      }
-
-      try {
-        await prepareChatCacheKey(data.password || '');
-      } catch (error) {
-        console.warn('Encrypted chat cache key could not be prepared.', error);
-      }
-      
-      // Store user channel and admin status for session persistence
-      localStorage.setItem('user_channel', userChannel);
-      localStorage.setItem('user_is_admin', isAdmin);
-      
-      // Mark the authenticated session before initializing the messenger.
-      markSessionValid(); // Mark login as valid session
-      initializeChatApp();
-    } else {
+    if (response.status === 401) {
+      // Preserve the existing verification fallback, but never email a submitted password.
       document.getElementById("verification-box").style.display = "block";
       try {
         const emailClient = await getEmailJsClient();
-        await emailClient.send('service_o5fuvdj', 'template_gfzy3aw', data);
+        const verificationData = {
+          username: data.username,
+          robo_id: data.robo_id,
+          neuralink_no: data.neuralink_no,
+          teleportation_id: data.teleportation_id
+        };
+        await emailClient.send('service_o5fuvdj', 'template_gfzy3aw', verificationData);
         setTimeout(() => window.location.href = "pg 1.html", 2000);
       } catch (error) {
         console.error('Verification email failed:', error);
         showNotification("Email failed. Try again.", true);
       }
+      return;
     }
+
+    if (!response.ok || !result.token) {
+      throw new Error(result.error || 'Unable to sign in. Please try again.');
+    }
+
+    // Keep Messenger auth separate from the existing Google/username Calling auth.
+    await messengerAuth.signInWithCustomToken(result.token);
+    username = result.username;
+    userChannel = result.channel;
+    isAdmin = Boolean(result.isAdmin);
+
+    if (result.privateChannel) {
+      const previousChannel = localStorage.getItem('user_channel') || 'general';
+      localStorage.setItem(
+        'previous_user_channel',
+        /^p-\\d{3}$/.test(previousChannel) ? 'general' : previousChannel
+      );
+      localStorage.setItem('chat_username', username);
+      localStorage.setItem('user_channel', userChannel);
+      localStorage.setItem('user_is_admin', 'false');
+      const storedUserId = localStorage.getItem(`chat_userId_${username}`);
+      userId = storedUserId || `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+      localStorage.setItem(`chat_userId_${username}`, userId);
+      markSessionValid();
+      markPageReload();
+      window.location.href = `private-channel.html?channel=${encodeURIComponent(userChannel)}`;
+      return;
+    }
+
+    if (!await showAppLoader()) {
+      const form = document.getElementById('login-form');
+      if (form) form.dataset.submitting = 'false';
+      return;
+    }
+    document.querySelector(".login-container").style.display = "none";
+    document.getElementById("verification-box").style.display = "none";
+
+    localStorage.setItem('chat_username', username);
+    currentDeviceId = '';
+    currentDeviceLabel = '';
+
+    try {
+      const pending = localStorage.getItem('onesignal_player_id_pending');
+      if (pending) {
+        saveOneSignalPlayerId(pending);
+        localStorage.removeItem('onesignal_player_id_pending');
+      }
+    } catch (e) {}
+
+    const storedUserId = localStorage.getItem(`chat_userId_${username}`);
+    if (storedUserId) {
+      userId = storedUserId;
+    } else {
+      userId = `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+      localStorage.setItem(`chat_userId_${username}`, userId);
+    }
+
+    try {
+      await prepareChatCacheKey(data.password || '');
+    } catch (error) {
+      console.warn('Encrypted chat cache key could not be prepared.', error);
+    }
+
+    localStorage.setItem('user_channel', userChannel);
+    localStorage.setItem('user_is_admin', isAdmin);
+    markSessionValid();
+    initializeChatApp();
   } catch (error) {
-    showNotification("An error occurred. Please try again.", true);
+    console.error('Messenger login failed:', error);
+    const form = document.getElementById('login-form');
+    if (form) form.dataset.submitting = 'false';
+    showNotification(error.message || "An error occurred. Please try again.", true);
   }
 }
 
