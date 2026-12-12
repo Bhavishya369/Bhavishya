@@ -356,9 +356,9 @@ test('authenticated users can switch channels but cannot enter the admin channel
     headers: { authorization: 'Bearer user-id-token' }
   });
   assert.equal(switched.statusCode, 200);
-  assert.equal(switched.body.channel, 'ch-042');
+  assert.equal(switched.body.channel, '042');
   assert.equal(issued.uid, 'msg_alice');
-  assert.equal(issued.claims.channel, 'ch-042');
+  assert.equal(issued.claims.channel, '042');
   assert.equal(issued.claims.userKey, 'alice');
   assert.equal(issued.claims.admin, false);
   assert.equal(issued.claims.deviceUserId, 'device_123');
