@@ -34,8 +34,12 @@
       ".write": false
     },
     "reactions": {
-      ".read": true,
-      ".write": true
+      ".read": false,
+      ".write": "auth != null && auth.token.admin == true",
+      "$messageId": {
+        ".read": "auth != null && (auth.token.admin == true || root.child('chat').child($messageId).child('channel').val() == auth.token.channel || (auth.token.channel == 'general' && !root.child('chat').child($messageId).child('channel').exists()))",
+        ".write": "auth != null && auth.token.admin == true"
+      }
     },
     "typing": {
       ".read": true,
