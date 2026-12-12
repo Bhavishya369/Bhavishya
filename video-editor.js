@@ -592,7 +592,7 @@
         mediaType: 'video',
         mediaUrl: url
       };
-      await db.ref('chat').push(message);
+      await pushChatMessage(message);
 
       notify(label + ' sent!');
       closeEditor();
