@@ -99,7 +99,7 @@ class FirebaseRepository {
 
     suspend fun getMessengerClaims(): Map<String, Any> {
         val user = FirebaseAuth.getInstance().currentUser ?: return emptyMap()
-        return user.getIdTokenResult(false).await().claims
+        return user.getIdToken(false).await().claims
     }
 
     suspend fun signOutMessenger() {
