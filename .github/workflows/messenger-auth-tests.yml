@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - "push-server/**"
+      - "login.js"
+      - "login.html"
       - ".github/workflows/messenger-auth-tests.yml"
   push:
     branches: [main]
@@ -39,6 +41,9 @@ jobs:
 
       - name: Install dependencies
         run: npm install --package-lock=false
+
+      - name: Check JavaScript syntax
+        run: node --check index.js && node --check messenger-auth.js && node --check ../login.js
 
       - name: Run backend tests
         run: npm test
