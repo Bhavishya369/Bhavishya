@@ -389,7 +389,8 @@ function registerMessengerAuthRoutes(app, config = {}) {
         return res.status(404).json({ error: 'That user could not be found.' });
       }
 
-      const effectiveUsername = String(targetSnapshot.child('username').val() || targetUsername).trim();
+      const targetRecord = targetSnapshot.val() || {};
+      const effectiveUsername = String(targetRecord.username || targetUsername).trim();
       const customToken = await firebaseAuth.createCustomToken(decoded.uid, {
         messenger: true,
         userKey: targetUserKey,
