@@ -196,10 +196,13 @@ function registerMessengerAuthRoutes(app, config = {}) {
         }
       }
 
-      const accountUidSnapshot = await firebaseDb.ref('users/' + userKey + '/messengerUid').once('value');
-      const uid = String(accountUidSnapshot.val() || createMessengerUid(userKey));
-      if (!accountUidSnapshot.exists()) {
-        await firebaseDb.ref('users/' + userKey + '/messengerUid').set(uid);
+      let uid = 'messenger_admin';
+      if (!isAdmin) {
+        const accountUidSnapshot = await firebaseDb.ref('users/' + userKey + '/messengerUid').once('value');
+        uid = String(accountUidSnapshot.val() || createMessengerUid(userKey));
+        if (!accountUidSnapshot.exists()) {
+          await firebaseDb.ref('users/' + userKey + '/messengerUid').set(uid);
+        }
       }
       const claims = {
         messenger: true,
@@ -240,6 +243,17 @@ function registerMessengerAuthRoutes(app, config = {}) {
       if (!newUserKey) return res.status(400).json({ error: 'Enter a valid username.' });
 
       const oldUserKey = decoded.userKey;
+      if (decoded.admin === true) {
+        const customToken = await firebaseAuth.createCustomToken(decoded.uid, {
+          messenger: true,
+          userKey: newUserKey,
+          username: newUsername,
+          channel: typeof decoded.channel === 'string' ? decoded.channel : 'admin',
+          admin: true,
+          deviceUserId: typeof decoded.deviceUserId === 'string' ? decoded.deviceUserId : ''
+        });
+        return res.json({ ok: true, customToken, username: newUsername });
+      }
       if (newUserKey !== oldUserKey) {
         const [oldSnapshot, targetSnapshot] = await Promise.all([
           firebaseDb.ref('users/' + oldUserKey).once('value'),
