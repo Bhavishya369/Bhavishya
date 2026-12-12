@@ -389,6 +389,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
         val current = _uiState.value.session
         val restoredChannel = current.previousNonPrivateChannel.ifBlank { "general" }
         prefs.clearSession()
+        viewModelScope.launch { firebaseRepo.signOutMessenger() }
         _uiState.update {
             it.copy(
                 route = AppRoute.Login,
@@ -2069,13 +2070,6 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
         val st = _uiState.value
         val deviceId = prefs.getOrCreateDeviceId()
         val notifyOffline = st.settings.notificationsEnabled && st.currentDeviceNotificationsEnabled
-        if (st.session.username.isNotBlank()) {
-            firebaseRepo.setUserOfflineState(presenceSessionId, st.session.username, deviceId, notifyOffline, true)
-            firebaseRepo.finalizeActivityRegistration()
-            viewModelScope.launch {
-                network.markUserOffline(st.session.username, deviceId, notifyOffline)
-            }
-        }
         stopAllMessengerJobs()
         seenProfileUsers.clear()
         prefs.clearSession()
@@ -2084,6 +2078,24 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
         presenceSessionId = null
         _uiState.update {
             MessengerUiState(route = AppRoute.Login, currentDeviceNotificationsEnabled = it.currentDeviceNotificationsEnabled)
+        }
+
+        viewModelScope.launch {
+            if (st.session.username.isNotBlank()) {
+                runCatching {
+                    firebaseRepo.setUserOfflineStateAndWait(
+                        presenceSessionId = presenceSessionId,
+                        username = st.session.username,
+                        deviceId = deviceId,
+                        notifyWhenOffline = notifyOffline,
+                        removeStatus = true
+                    )
+                }
+                runCatching {
+                    network.markUserOffline(st.session.username, deviceId, notifyOffline)
+                }
+            }
+            firebaseRepo.signOutMessenger()
         }
     }
 
