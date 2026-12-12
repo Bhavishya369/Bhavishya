@@ -366,11 +366,7 @@ function registerMessengerAuthRoutes(app, config = {}) {
           username,
           betterUi: value.settings && value.settings.betterUi && typeof value.settings.betterUi === 'object'
             ? value.settings.betterUi
-            : null,
-          profileImage: value.settings && typeof value.settings.profileImage === 'string'
-            ? value.settings.profileImage
-            : '',
-          lastUpdated: Number(value.settings && value.settings.lastUpdated) || 0
+            : null
         };
       });
       return res.json({ users });
