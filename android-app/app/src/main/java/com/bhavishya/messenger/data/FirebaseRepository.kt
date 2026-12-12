@@ -17,6 +17,7 @@ import com.bhavishya.messenger.data.model.ReplyToData
 import com.bhavishya.messenger.data.model.SeenByEntry
 import com.bhavishya.messenger.data.model.UserSettingsData
 import com.bhavishya.messenger.data.model.VoiceMessageData
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.ChildEventListener
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
@@ -37,12 +38,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
-
-data class LoginCheckResult(
-    val allowed: Boolean,
-    val isAdmin: Boolean,
-    val channel: String
-)
 
 class FirebaseRepository {
 
@@ -73,71 +68,22 @@ class FirebaseRepository {
 
     fun approxServerNow(): Long = System.currentTimeMillis() + serverTimeOffsetMs
 
-    // ---- Login & Auth ----
+    // ---- Firebase Messenger Auth ----
 
-    suspend fun verifyLogin(input: LoginFormInput): LoginCheckResult {
-        val isPrivateLogin = Regex("^p-\\d{3}$", RegexOption.IGNORE_CASE).matches(input.roboId.trim())
-        if (!isPrivateLogin) {
-            val attemptMap = mapOf(
-                "username" to input.username,
-                "password" to input.password,
-                "robo_id" to input.roboId,
-                "neuralink_no" to input.neuralinkNo,
-                "teleportation_id" to input.teleportationId
-            )
-            runCatching { db.getReference("loginAttempts").push().setValue(attemptMap).await() }
-        }
-
-        val secretCode2Snap = db.getReference("secretCode2").get().await()
-        val adminSecretCode = (secretCode2Snap.value?.toString() ?: "").trim()
-        val isAdminLogin = adminSecretCode.isNotEmpty() && input.password.trim() == adminSecretCode
-
-        val channel = if (isAdminLogin) "admin" else StringNormalizer.extractChannel(input.roboId)
-
-        var configured = false
-        var passwordValid = false
-        if (!isAdminLogin) {
-            val safeKey = StringNormalizer.getFirebaseSafeUserKey(input.username)
-            try {
-                val credSnap = db.getReference("users/$safeKey/loginCredential").get().await()
-                val salt = credSnap.child("salt").value?.toString()
-                val passwordHash = credSnap.child("passwordHash").value?.toString()
-                if (!salt.isNullOrBlank() && !passwordHash.isNullOrBlank()) {
-                    configured = true
-                    passwordValid = CryptoManager.hashUserPassword(input.password, salt) == passwordHash
-                }
-            } catch (_: Exception) {
-                // Fail closed on read error, matching login.js:2041
-                configured = true
-                passwordValid = false
-            }
-        }
-
-        val secretCodeSnap = db.getReference("secretCode").get().await()
-        val secretCode = (secretCodeSnap.value?.toString() ?: "").trim()
-        val containsSecret = listOf(
-            input.username,
-            input.password,
-            input.roboId,
-            input.neuralinkNo,
-            input.teleportationId
-        ).any { it.contains(secretCode) }
-
-        val allowed = isAdminLogin || passwordValid || (!configured && containsSecret)
-        return LoginCheckResult(allowed = allowed, isAdmin = isAdminLogin, channel = channel)
+    suspend fun signInMessenger(customToken: String) {
+        require(customToken.isNotBlank()) { "Missing messenger sign-in token." }
+        FirebaseAuth.getInstance().signInWithCustomToken(customToken).await()
     }
 
-    suspend fun saveUserPassword(username: String, newPassword: String) {
-        val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
-        val salt = CryptoManager.generateSaltHex()
-        val hash = CryptoManager.hashUserPassword(newPassword, salt)
-        db.getReference("users/$safeKey/loginCredential").setValue(
-            mapOf(
-                "salt" to salt,
-                "passwordHash" to hash,
-                "updatedAt" to ServerValue.TIMESTAMP
-            )
-        ).await()
+    suspend fun getMessengerIdToken(): String {
+        val user = FirebaseAuth.getInstance().currentUser
+            ?: throw IllegalStateException("Sign in again before continuing.")
+        return user.getIdToken(false).await().token
+            ?: throw IllegalStateException("Could not refresh the messenger session.")
+    }
+
+    suspend fun signOutMessenger() {
+        FirebaseAuth.getInstance().signOut()
     }
 
     // ---- Chat Parsing & Listeners ----
