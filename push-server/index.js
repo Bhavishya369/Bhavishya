@@ -1080,6 +1080,26 @@ async function messengerUser(req) {
   if (decoded.messenger !== true || typeof decoded.userKey !== 'string' || !decoded.userKey) {
     throw Object.assign(new Error('A valid messenger session is required.'), { status: 403 });
   }
+  if (decoded.admin !== true) {
+    const visited = new Set();
+    let userKey = decoded.userKey;
+    let username = decoded.username;
+    for (let depth = 0; depth < 5; depth += 1) {
+      if (!userKey || visited.has(userKey)) {
+        throw Object.assign(new Error('Invalid messenger account alias.'), { status: 401 });
+      }
+      visited.add(userKey);
+      const snapshot = await db.ref('users/' + userKey).once('value');
+      const record = snapshot.val() || {};
+      if (typeof record.renamedTo !== 'string' || !record.renamedTo.trim()) {
+        username = String(record.username || username || userKey).trim();
+        return { ...decoded, userKey, username };
+      }
+      username = record.renamedTo.trim();
+      userKey = getFirebaseSafeUserKey(username);
+    }
+    throw Object.assign(new Error('Messenger account alias chain is too long.'), { status: 401 });
+  }
   return decoded;
 }
 
