@@ -13673,23 +13673,25 @@ async function populateRecentChatsList() {
         // Delete only General messages; legacy records are tagged during sign-in migration.
         db.ref('chat').orderByChild('channel').equalTo('general').once('value').then(snapshot => {
           const keys = new Set();
-          snapshot.forEach(child => keys.add(child.key));
+          snapshot.forEach(child => {
+            if (isAdmin || child.val()?.userId === userId) keys.add(child.key);
+          });
           return Promise.all([...keys].map(key => db.ref(`chat/${key}`).remove()));
         }).then(() => {
           clearChatModal.style.display = 'none';
-          showNotification('General chat messages cleared!');
+          showNotification(isAdmin ? 'General chat messages cleared!' : 'Your General chat messages were cleared.');
         }).catch(error => showNotification(error.message || 'Failed to clear General chat.', true));
       } else {
         // Delete only messages from current channel
         db.ref('chat').orderByChild('channel').equalTo(userChannel).once('value', (snapshot) => {
-          const messages = snapshot.val();
-          if (messages) {
-            Object.keys(messages).forEach(key => {
-              db.ref(`chat/${key}`).remove();
-            });
+          const messages = snapshot.val() || {};
+          const keys = Object.entries(messages)
+            .filter(([, message]) => isAdmin || message?.userId === userId)
+            .map(([key]) => key);
+          Promise.all(keys.map(key => db.ref(`chat/${key}`).remove())).then(() => {
             clearChatModal.style.display = 'none';
-            showNotification('Channel messages cleared!');
-          }
+            showNotification(isAdmin ? 'Channel messages cleared!' : 'Your channel messages were cleared.');
+          }).catch(error => showNotification(error.message || 'Failed to clear channel.', true));
         });
       }
     }
