@@ -42,8 +42,12 @@
       }
     },
     "typing": {
-      ".read": true,
-      ".write": true
+      ".read": "auth != null && (auth.token.admin == true || (query.orderByChild == 'channel' && query.equalTo == auth.token.channel))",
+      ".write": false,
+      "$typingId": {
+        ".read": "auth != null && (auth.token.admin == true || data.child('channel').val() == auth.token.channel)",
+        ".write": "auth != null && (auth.token.admin == true || (newData.exists() && newData.child('userId').val() == auth.token.deviceUserId && newData.child('channel').val() == auth.token.channel) || (!newData.exists() && data.child('userId').val() == auth.token.deviceUserId && data.child('channel').val() == auth.token.channel))"
+      }
     },
     "crazyMode": {
       ".read": true,
