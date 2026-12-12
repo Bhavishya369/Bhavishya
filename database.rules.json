@@ -4,10 +4,10 @@
     ".write": false,
     "users": {
       ".read": "auth != null && auth.token.messenger == true && auth.token.admin == true",
-      ".write": false,
+      ".write": "auth != null && auth.token.messenger == true && auth.token.admin == true",
       "$userKey": {
         ".read": false,
-        ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)",
+        ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || (auth.token.userKey == $userKey && newData.child('loginCredential').val() == data.child('loginCredential').val() && newData.child('messengerUid').val() == data.child('messengerUid').val() && newData.child('isAdmin').val() == data.child('isAdmin').val() && newData.child('renamedTo').val() == data.child('renamedTo').val() && newData.child('renamedAt').val() == data.child('renamedAt').val() && (!newData.child('username').exists() || newData.child('username').val() == auth.token.username) && (!newData.child('channel').exists() || newData.child('channel').val() == auth.token.channel)))",
         "username": {
           ".read": "auth != null && auth.token.messenger == true",
           ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || (auth.token.userKey == $userKey && newData.val() == auth.token.username))",
