@@ -469,7 +469,7 @@ class FirebaseRepository {
                 updates["chat/$key/name"] = newUsername
             }
         }
-        if (updates.isNotEmpty()) db.reference.updateChildren(updates).await()
+        updates.forEach { (path, value) -> db.getReference(path).setValue(value).await() }
     }
 
 
