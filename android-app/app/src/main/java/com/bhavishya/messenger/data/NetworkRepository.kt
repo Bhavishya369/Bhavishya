@@ -224,6 +224,19 @@ class NetworkRepository {
             )
         }
 
+    suspend fun toggleMessengerReaction(idToken: String, messageKey: String, emoji: String, action: String = "toggle") =
+        withContext(Dispatchers.IO) {
+            executePrivateJson(
+                "/messenger/reactions",
+                method = "POST",
+                body = JSONObject()
+                    .put("messageKey", messageKey)
+                    .put("emoji", emoji)
+                    .put("action", action),
+                bearerToken = idToken
+            )
+        }
+
     // ---- Private Channels API ----
 
     private fun executePrivateJson(
