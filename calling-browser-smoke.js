@@ -401,6 +401,40 @@ async function runBusyRecipientTest(alice) {
   }
 }
 
+async function startRingingCall(alice, bob) {
+  await alice.locator('#callVoiceBtn').click();
+  await alice.locator('#callingBackdrop:not([hidden])').waitFor({ state: 'visible' });
+  await alice.getByRole('button', { name: 'Voice call Bob' }).click();
+  await alice.locator('#callStatusText').waitFor({ state: 'visible' });
+  await bob.locator('#callingScreen.incoming').waitFor({ state: 'visible', timeout: 15000 });
+}
+
+async function runDeclineSyncTest(alice, bob) {
+  await startRingingCall(alice, bob);
+  await bob.locator('#callDecline').click();
+  await bob.locator('#callingScreen').waitFor({ state: 'hidden' });
+  await alice.waitForFunction(
+    () => document.getElementById('callStatusText')?.textContent === 'Call declined',
+    null,
+    { timeout: 7000 }
+  );
+  await alice.locator('#callingScreen').waitFor({ state: 'hidden', timeout: 4000 });
+  console.log('PASS decline sync: recipient declines and caller receives Call declined; both call screens close');
+}
+
+async function runCancelSyncTest(alice, bob) {
+  await startRingingCall(alice, bob);
+  await alice.locator('#callEnd').click();
+  await alice.locator('#callingScreen').waitFor({ state: 'hidden' });
+  await bob.waitForFunction(
+    () => document.getElementById('callStatusText')?.textContent === 'Call cancelled',
+    null,
+    { timeout: 7000 }
+  );
+  await bob.locator('#callingScreen').waitFor({ state: 'hidden', timeout: 4000 });
+  console.log('PASS cancel sync: caller cancels while ringing and recipient receives Call cancelled; both call screens close');
+}
+
 async function runCall(alice, bob, type) {
   const buttonId = type === 'audio' ? '#callVoiceBtn' : '#callVideoBtn';
   const name = type === 'audio' ? 'Voice call Bob' : 'Video call Bob';
@@ -552,6 +586,8 @@ async function main() {
       throw new Error(`${error.message}${browserDiagnostics.length ? `\n${browserDiagnostics.join('\n')}` : ''}`);
     });
     await runBusyRecipientTest(pages[0]);
+    await runDeclineSyncTest(pages[0], pages[1]);
+    await runCancelSyncTest(pages[0], pages[1]);
     await runCall(pages[0], pages[1], 'audio');
     await runCall(pages[0], pages[1], 'video');
     await runPermissionDeniedCall(pages[0], pages[1], origin);
