@@ -1034,8 +1034,7 @@ app.get('/calling/calls/:callId/signals', async (req, res) => {
 // Protected test endpoint to send to a single token
 app.post('/send-test', async (req, res) => {
   const key = req.headers['x-api-key'] || req.query.api_key || req.body.api_key;
-  // If ADMIN_API_KEY is set, only reject when an API key is provided but incorrect.
-  if (ADMIN_API_KEY && key && key !== ADMIN_API_KEY) return res.status(401).json({ error: 'unauthorized' });
+  if (!ADMIN_API_KEY || key !== ADMIN_API_KEY) return res.status(401).json({ error: 'unauthorized' });
 
   const { token, title, body } = req.body;
   if (!token) return res.status(400).json({ error: 'token required' });
@@ -1071,6 +1070,19 @@ function getFirebaseSafeUserKey(username) {
     .substring(0, 100);  // Limit length
 }
 
+async function messengerUser(req) {
+  if (!adminApp) throw Object.assign(new Error('Messenger authentication is unavailable'), { status: 503 });
+  const header = req.headers.authorization || '';
+  const bearer = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : '';
+  const token = bearer || (typeof req.body?.idToken === 'string' ? req.body.idToken : '');
+  if (!token) throw Object.assign(new Error('Sign in again to continue.'), { status: 401 });
+  const decoded = await adminApp.auth().verifyIdToken(token);
+  if (decoded.messenger !== true || typeof decoded.userKey !== 'string' || !decoded.userKey) {
+    throw Object.assign(new Error('A valid messenger session is required.'), { status: 403 });
+  }
+  return decoded;
+}
+
 function getFirebaseSafeDeviceKey(deviceId) {
   if (!deviceId || typeof deviceId !== 'string') return 'unknown_device';
   return deviceId
@@ -1083,45 +1095,39 @@ function getFirebaseSafeDeviceKey(deviceId) {
 
 // Endpoint to save OneSignal player id for a user
 app.post('/save-onesignal-id', async (req, res) => {
-  const key = req.headers['x-api-key'] || req.query.api_key || req.body.api_key;
-  if (ADMIN_API_KEY && key && key !== ADMIN_API_KEY) return res.status(401).json({ error: 'unauthorized' });
-
-  const { username, playerId, label } = req.body || {};
-  if (!username || !playerId) return res.status(400).json({ error: 'username and playerId required' });
-
-  if (!db) return res.status(503).json({ error: 'Firebase Admin is not initialized. Set credentials first.' });
+  if (!db) return res.status(503).json({ error: 'Firebase Admin is not initialized.' });
 
   try {
-    const safeKey = getFirebaseSafeUserKey(username);
+    const messenger = await messengerUser(req);
+    const { playerId, label } = req.body || {};
+    if (typeof playerId !== 'string' || !playerId.trim()) {
+      return res.status(400).json({ error: 'playerId required' });
+    }
     const safeDeviceKey = getFirebaseSafeDeviceKey(playerId);
-    const deviceRef = db.ref(`users/${safeKey}/devices/${safeDeviceKey}`);
+    const deviceRef = db.ref('users/' + messenger.userKey + '/devices/' + safeDeviceKey);
     await deviceRef.update({
-      playerId,
-      label: label || 'Device',
+      playerId: playerId.trim(),
+      label: typeof label === 'string' ? label.slice(0, 80) : 'Device',
       enabled: true,
       lastUpdated: admin.database.ServerValue.TIMESTAMP
     });
     res.json({ ok: true });
   } catch (err) {
-    console.error('save-onesignal-id error', err);
-    res.status(500).json({ error: err.message || String(err) });
+    console.error('save-onesignal-id error', err.message);
+    res.status(err.status || 401).json({ error: err.message || 'Unable to save notification device.' });
   }
 });
 
 app.post('/mark-user-offline', async (req, res) => {
-  const { username } = req.body || {};
-  if (!username || !db) {
-    return res.json({ ok: true, skipped: true });
-  }
-
+  if (!db) return res.status(503).json({ error: 'Firebase Admin is not initialized.' });
   try {
-    const safeKey = getFirebaseSafeUserKey(username);
-    await db.ref(`users/${safeKey}/notifyWhenOffline`).set(true);
-    await db.ref(`users/${safeKey}/lastSeen`).set(Date.now());
+    const messenger = await messengerUser(req);
+    await db.ref('users/' + messenger.userKey + '/notifyWhenOffline').set(true);
+    await db.ref('users/' + messenger.userKey + '/lastSeen').set(Date.now());
     res.json({ ok: true });
   } catch (err) {
-    console.error('mark-user-offline error', err);
-    res.status(500).json({ error: err.message || String(err) });
+    console.error('mark-user-offline error', err.message);
+    res.status(err.status || 401).json({ error: err.message || 'Unable to update offline status.' });
   }
 });
 
@@ -1132,58 +1138,51 @@ app.get('/summon-user', (req, res) => {
 
 // Summon endpoint - send OneSignal notification to user's devices (requires ADMIN_API_KEY and OneSignal configured)
 app.post('/summon-user', async (req, res) => {
-  const key = req.headers['x-api-key'] || req.query.api_key || req.body.api_key;
-  if (ADMIN_API_KEY && key && key !== ADMIN_API_KEY) return res.status(401).json({ error: 'unauthorized' });
-  const { username, fromUsername, reason } = req.body || {};
-  if (!username) return res.status(400).json({ error: 'username required' });
   if (!db) return res.status(503).json({ error: 'Firebase Admin not initialized' });
 
   try {
-    const safeKey = getFirebaseSafeUserKey(username);
-    const userSnap = await db.ref(`users/${safeKey}`).once('value');
+    const messenger = await messengerUser(req);
+    const { username: targetUsername, reason } = req.body || {};
+    if (typeof targetUsername !== 'string' || !targetUsername.trim()) {
+      return res.status(400).json({ error: 'username required' });
+    }
+
+    const safeKey = getFirebaseSafeUserKey(targetUsername);
+    const userSnap = await db.ref('users/' + safeKey).once('value');
     const user = userSnap.val();
     if (!user) return res.status(404).json({ error: 'user not found' });
 
-    let pids = [];
+    const targetChannel = String(user.channel || 'general');
+    if (messenger.admin !== true && targetChannel !== String(messenger.channel || 'general')) {
+      return res.status(403).json({ error: 'You can only summon users in your channel.' });
+    }
+
+    const pids = [];
     const devices = user.devices || {};
     if (devices && typeof devices === 'object') {
       Object.values(devices).forEach((device) => {
-        if (device && device.playerId && device.enabled !== false) {
-          pids.push(device.playerId);
-        }
+        if (device && device.playerId && device.enabled !== false) pids.push(device.playerId);
       });
     }
-
     if (!pids.length) {
-      if (Array.isArray(user.oneSignalPlayerId)) pids = user.oneSignalPlayerId;
-      else if (typeof user.oneSignalPlayerId === 'string' && user.oneSignalPlayerId) pids = [user.oneSignalPlayerId];
-      else if (user.oneSignalPlayerIds && Array.isArray(user.oneSignalPlayerIds)) pids = user.oneSignalPlayerIds;
+      if (Array.isArray(user.oneSignalPlayerId)) pids.push(...user.oneSignalPlayerId);
+      else if (typeof user.oneSignalPlayerId === 'string' && user.oneSignalPlayerId) pids.push(user.oneSignalPlayerId);
+      if (user.oneSignalPlayerIds && Array.isArray(user.oneSignalPlayerIds)) pids.push(...user.oneSignalPlayerIds);
     }
+    if (!pids.length) return res.status(404).json({ error: 'no player id for user' });
 
-    if (!pids.length) {
-      const fallbackPid = user.oneSignalPlayerId;
-      if (fallbackPid) pids.push(fallbackPid);
-      else if (Array.isArray(user.oneSignalPlayerIds)) pids.push(...user.oneSignalPlayerIds);
-    }
-
-    if (!pids || pids.length === 0) return res.status(404).json({ error: 'no player id for user' });
-
-    const senderName = fromUsername || 'Someone';
-    const reasonText = reason ? ` [ Reason : ${reason} ]` : '';
+    const senderName = String(messenger.username || 'Someone').slice(0, 100);
+    const reasonText = reason ? ' [ Reason : ' + String(reason).slice(0, 240) + ' ]' : '';
     const notification = {
       title: 'Bhavishya',
-      body: `Update app for a better experience 🚀${reasonText}`
+      body: 'Update app for a better experience 🚀' + reasonText
     };
-    const data = {
-      summon: true,
-      fromUsername: senderName,
-      reason: reason || ''
-    };
+    const data = { summon: true, fromUsername: senderName, reason: String(reason || '').slice(0, 240) };
     const result = await sendOneSignalNotification(pids, notification, data);
-    return res.json({ ok: true, playerIds: pids, result });
+    return res.json({ ok: true, result });
   } catch (err) {
-    console.error('summon-user error', err);
-    res.status(500).json({ error: err.message || String(err) });
+    console.error('summon-user error', err.message);
+    res.status(err.status || 401).json({ error: err.message || 'Summon failed.' });
   }
 });
 
