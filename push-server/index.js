@@ -1203,14 +1203,22 @@ function allowMessengerLogin(req, username) {
   const address = crypto.createHash('sha256')
     .update(String(req.ip || req.socket?.remoteAddress || 'unknown'))
     .digest('hex');
-  const key = `${address}:${String(username).toLowerCase()}`;
-  const record = messengerLoginAttempts.get(key);
-  if (!record || now - record.startedAt > 15 * 60 * 1000) {
-    messengerLoginAttempts.set(key, { startedAt: now, count: 1 });
-    return true;
+  const keys = [
+    { key: `ip:${address}`, max: 30 },
+    { key: `user:${address}:${String(username).toLowerCase()}`, max: 8 }
+  ];
+  for (const item of keys) {
+    const record = messengerLoginAttempts.get(item.key);
+    if (record && record.count >= item.max) return false;
   }
-  if (record.count >= 8) return false;
-  record.count += 1;
+  for (const item of keys) {
+    const record = messengerLoginAttempts.get(item.key);
+    if (!record || now - record.startedAt > 15 * 60 * 1000) {
+      messengerLoginAttempts.set(item.key, { startedAt: now, count: 1 });
+    } else {
+      record.count += 1;
+    }
+  }
   return true;
 }
 
