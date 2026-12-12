@@ -2185,51 +2185,6 @@ function extractChannel(roboId) {
   return 'general'; // Default to general chat
 }
 
-function getUserCredentialRef(userName) {
-  return db.ref(`users/${getFirebaseSafeUserKey(userName)}/loginCredential`);
-}
-
-function bytesToHex(bytes) {
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
-async function hashUserPassword(password, salt) {
-  const input = new TextEncoder().encode(`${salt}:${password}`);
-  const digest = await crypto.subtle.digest('SHA-256', input);
-  return bytesToHex(new Uint8Array(digest));
-}
-
-async function checkUserPassword(userName, password) {
-  try {
-    const snapshot = await getUserCredentialRef(userName).once('value');
-    const credential = snapshot.val();
-    if (!credential?.salt || !credential?.passwordHash) {
-      return { configured: false, valid: false };
-    }
-    const passwordHash = await hashUserPassword(password, credential.salt);
-    return { configured: true, valid: passwordHash === credential.passwordHash };
-  } catch (error) {
-    console.error('Error checking user password:', error);
-    return { configured: true, valid: false };
-  }
-}
-
-async function saveUserPassword(password) {
-  if (!messengerAuth.currentUser) throw new Error('Sign in again before changing your password.');
-  const idToken = await messengerAuth.currentUser.getIdToken();
-  const response = await fetch(`${PUSH_SERVER_URL}/messenger/password`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${idToken}`
-    },
-    cache: 'no-store',
-    body: JSON.stringify({ password })
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || 'Could not update the secure password.');
-}
-
 // Date formatting function (like WhatsApp)
 function formatDateSeparator(timestamp) {
   const messageDate = new Date(Number(timestamp) || Date.now());
