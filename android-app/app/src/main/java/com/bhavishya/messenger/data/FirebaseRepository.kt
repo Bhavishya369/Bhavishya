@@ -394,9 +394,10 @@ class FirebaseRepository {
 
     suspend fun editMessage(key: String, newText: String) {
         val formattedTime = SimpleDateFormat("hh:mm a", Locale.US).format(Date())
-        db.getReference("chat/$key").updateChildren(
-            mapOf("text" to newText, "edited" to true, "time" to formattedTime)
-        ).await()
+        val messageRef = db.getReference("chat/$key")
+        messageRef.child("text").setValue(newText).await()
+        messageRef.child("edited").setValue(true).await()
+        messageRef.child("time").setValue(formattedTime).await()
     }
 
     suspend fun deleteMessage(key: String) {
