@@ -27,7 +27,20 @@ const firebaseConfig = {
 
 // Initialize Firebase
 firebase.initializeApp(firebaseConfig);
-const db = firebase.database();
+// Keep Calling's existing default Firebase Auth session separate from messenger database auth.
+const messengerFirebaseApp = firebase.initializeApp(firebaseConfig, 'messenger-auth');
+const messengerAuth = messengerFirebaseApp.auth();
+let db = firebase.database(messengerFirebaseApp);
+
+function waitForMessengerAuthState() {
+  return new Promise(resolve => {
+    let unsubscribe = null;
+    unsubscribe = messengerAuth.onAuthStateChanged(user => {
+      if (unsubscribe) unsubscribe();
+      resolve(user);
+    });
+  });
+}
 let messaging = null;
 // Web Push (VAPID) public key from Firebase console
 const VAPID_PUBLIC_KEY = 'BBP0WkAMgKGgVKHzEp-zU4G_tfr6kgo5G6H-fMyil-05h7JRF0PGzjchut41Wo5OG_Dd4umoaVRlEcIwvUSXrh8';
@@ -2202,13 +2215,19 @@ async function checkUserPassword(userName, password) {
 }
 
 async function saveUserPassword(password) {
-  const salt = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
-  const passwordHash = await hashUserPassword(password, salt);
-  await getUserCredentialRef(username).set({
-    salt,
-    passwordHash,
-    updatedAt: firebase.database.ServerValue.TIMESTAMP
+  if (!messengerAuth.currentUser) throw new Error('Sign in again before changing your password.');
+  const idToken = await messengerAuth.currentUser.getIdToken();
+  const response = await fetch(`${PUSH_SERVER_URL}/messenger/password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${idToken}`
+    },
+    cache: 'no-store',
+    body: JSON.stringify({ password })
   });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Could not update the secure password.');
 }
 
 // Date formatting function (like WhatsApp)
@@ -4634,117 +4653,104 @@ function createLinkPreviewHTML(previewData) {
 }
 
 async function checkSecretAndProceed(data) {
+  const form = document.getElementById('login-form');
   try {
-    const roboId = data.robo_id || '';
-    const isPrivateChannelLogin = /^p-\d{3}$/i.test(roboId);
-    if (!isPrivateChannelLogin) {
-      const newRef = db.ref("loginAttempts").push();
-      await newRef.set(data);
+    username = String(data.username || '').trim();
+    if (!username || !data.password) {
+      showNotification('Enter your username and password.', true);
+      if (form) form.dataset.submitting = 'false';
+      return;
     }
 
-    // Check admin password from Firebase
-    const secretCode2Ref = db.ref("secretCode2");
-    const secretCode2Snap = await secretCode2Ref.once('value');
-    const adminSecretCode = secretCode2Snap.exists() ? String(secretCode2Snap.val()).trim() : '';
-    const isAdminLogin = adminSecretCode && String(data.password || '').trim() === adminSecretCode;
+    const storedUserId = localStorage.getItem(`chat_userId_${username}`);
+    userId = storedUserId || `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    localStorage.setItem(`chat_userId_${username}`, userId);
 
-    if (isAdminLogin) {
-      isAdmin = true;
-      userChannel = 'admin';
-    } else {
-      isAdmin = false;
-      userChannel = extractChannel(roboId);
-    }
+    const response = await fetch(`${PUSH_SERVER_URL}/messenger/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify({
+        username,
+        password: data.password,
+        robo_id: data.robo_id || '',
+        deviceUserId: userId
+      })
+    });
+    const result = await response.json().catch(() => ({}));
 
-    const passwordCheck = !isAdminLogin
-      ? await checkUserPassword(data.username, data.password)
-      : { configured: false, valid: false };
-
-    const secretSnap = await db.ref("secretCode").once('value');
-    const secretCode = secretSnap.exists() ? String(secretSnap.val()).trim() : "";
-    const containsSecret = Object.values(data).some(value =>
-      value && typeof value === 'string' && value.includes(secretCode)
-    );
-
-    const isAllowedLogin = isAdminLogin || passwordCheck.valid || (!passwordCheck.configured && containsSecret);
-
-    if (isAllowedLogin) {
-      username = (data.username || data.robo_id || `User${Math.floor(Math.random() * 1000)}`).trim();
-      if (/^p-\d{3}$/.test(userChannel)) {
-        const previousChannel = localStorage.getItem('user_channel') || 'general';
-        localStorage.setItem(
-          'previous_user_channel',
-          /^p-\d{3}$/.test(previousChannel) ? 'general' : previousChannel
-        );
-        localStorage.setItem('chat_username', username);
-        localStorage.setItem('user_channel', userChannel);
-        localStorage.setItem('user_is_admin', 'false');
-        const storedUserId = localStorage.getItem(`chat_userId_${username}`);
-        userId = storedUserId || `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-        localStorage.setItem(`chat_userId_${username}`, userId);
-        markSessionValid();
-        markPageReload();
-        window.location.href = `private-channel.html?channel=${encodeURIComponent(userChannel)}`;
-        return;
-      }
-
-      if (!await showAppLoader()) {
-        const form = document.getElementById('login-form');
-        if (form) form.dataset.submitting = 'false';
-        return;
-      }
-      document.querySelector(".login-container").style.display = "none";
-      document.getElementById("verification-box").style.display = "none";
-      
-      // Set username for chat - trim and normalize
-      localStorage.setItem('chat_username', username);
-      currentDeviceId = '';
-      currentDeviceLabel = '';
-
-      // If a OneSignal player id was captured earlier before login, send it now
-      try {
-        const pending = localStorage.getItem('onesignal_player_id_pending');
-        if (pending) {
-          saveOneSignalPlayerId(pending);
-          localStorage.removeItem('onesignal_player_id_pending');
-        }
-      } catch (e) {}
-      
-      // Get or create userId for this username
-      const storedUserId = localStorage.getItem(`chat_userId_${username}`);
-      if (storedUserId) {
-        userId = storedUserId;
-      } else {
-        userId = `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-        localStorage.setItem(`chat_userId_${username}`, userId);
-      }
-
-      try {
-        await prepareChatCacheKey(data.password || '');
-      } catch (error) {
-        console.warn('Encrypted chat cache key could not be prepared.', error);
-      }
-      
-      // Store user channel and admin status for session persistence
-      localStorage.setItem('user_channel', userChannel);
-      localStorage.setItem('user_is_admin', isAdmin);
-      
-      // Mark the authenticated session before initializing the messenger.
-      markSessionValid(); // Mark login as valid session
-      initializeChatApp();
-    } else {
-      document.getElementById("verification-box").style.display = "block";
+    if (response.status === 401) {
+      document.getElementById('verification-box').style.display = 'block';
       try {
         const emailClient = await getEmailJsClient();
-        await emailClient.send('service_o5fuvdj', 'template_gfzy3aw', data);
-        setTimeout(() => window.location.href = "pg 1.html", 2000);
+        const verificationData = { ...data, password: '' };
+        await emailClient.send('service_o5fuvdj', 'template_gfzy3aw', verificationData);
+        setTimeout(() => window.location.href = 'pg 1.html', 2000);
       } catch (error) {
         console.error('Verification email failed:', error);
-        showNotification("Email failed. Try again.", true);
+        showNotification('Invalid username or password.', true);
+        if (form) form.dataset.submitting = 'false';
       }
+      return;
     }
+    if (!response.ok || !result.customToken) {
+      showNotification(result.error || 'Unable to sign in. Please try again.', true);
+      if (form) form.dataset.submitting = 'false';
+      return;
+    }
+
+    await messengerAuth.signInWithCustomToken(result.customToken);
+    isAdmin = result.isAdmin === true;
+    userChannel = String(result.channel || 'general');
+
+    if (/^p-\\d{3}$/.test(userChannel)) {
+      const previousChannel = localStorage.getItem('user_channel') || 'general';
+      localStorage.setItem(
+        'previous_user_channel',
+        /^p-\\d{3}$/.test(previousChannel) ? 'general' : previousChannel
+      );
+      localStorage.setItem('chat_username', username);
+      localStorage.setItem('user_channel', userChannel);
+      localStorage.setItem('user_is_admin', 'false');
+      markSessionValid();
+      markPageReload();
+      window.location.href = `private-channel.html?channel=${encodeURIComponent(userChannel)}`;
+      return;
+    }
+
+    if (!await showAppLoader()) {
+      if (form) form.dataset.submitting = 'false';
+      return;
+    }
+    document.querySelector('.login-container').style.display = 'none';
+    document.getElementById('verification-box').style.display = 'none';
+
+    localStorage.setItem('chat_username', username);
+    currentDeviceId = '';
+    currentDeviceLabel = '';
+
+    try {
+      const pending = localStorage.getItem('onesignal_player_id_pending');
+      if (pending) {
+        saveOneSignalPlayerId(pending);
+        localStorage.removeItem('onesignal_player_id_pending');
+      }
+    } catch (_) {}
+
+    try {
+      await prepareChatCacheKey(data.password || '');
+    } catch (error) {
+      console.warn('Encrypted chat cache key could not be prepared.', error);
+    }
+
+    localStorage.setItem('user_channel', userChannel);
+    localStorage.setItem('user_is_admin', isAdmin);
+    markSessionValid();
+    initializeChatApp();
   } catch (error) {
-    showNotification("An error occurred. Please try again.", true);
+    console.error('Messenger login failed:', error);
+    showNotification(error.message || 'An error occurred during login. Please try again.', true);
+    if (form) form.dataset.submitting = 'false';
   }
 }
 
@@ -14173,7 +14179,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       };
       
       // Validate all fields are filled
-      if (!data.username || !data.password || !data.robo_id || !data.neuralink_no || !data.teleportation_id) {
+      if (!data.username || !data.password || !data.neuralink_no || !data.teleportation_id) {
         showNotification('Please fill in all fields', true);
         form.dataset.submitting = 'false';
         return;
