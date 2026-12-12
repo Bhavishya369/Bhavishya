@@ -739,8 +739,9 @@ async function fetchSharedBetterUiSettings() {
 }
 
 function pushChatMessage(message) {
+  const payload = { ...message, channel: message?.channel || userChannel || 'general' };
   const messageRef = db.ref('chat').push();
-  return messageRef.set(message);
+  return messageRef.set(payload);
 }
 
 async function saveUserPassword(password) {
@@ -8415,11 +8416,7 @@ async function populateRecentChatsList() {
       if (userChannel === 'admin') {
         channelMessages = (await db.ref('chat').once('value')).val() || {};
       } else if (userChannel === 'general') {
-        const snapshots = await Promise.all([
-          db.ref('chat').orderByChild('channel').equalTo('general').once('value'),
-          db.ref('chat').orderByChild('channel').equalTo(null).once('value')
-        ]);
-        snapshots.forEach(snapshot => Object.assign(channelMessages, snapshot.val() || {}));
+        channelMessages = (await db.ref('chat').orderByChild('channel').equalTo('general').once('value')).val() || {};
       } else {
         channelMessages = (await db.ref('chat').orderByChild('channel').equalTo(userChannel).once('value')).val() || {};
       }
@@ -10037,12 +10034,8 @@ async function populateRecentChatsList() {
       return messages;
     }
     if (userChannel === 'general') {
-      const snapshots = await Promise.all([
-        db.ref('chat').orderByChild('channel').equalTo('general').limitToLast(INITIAL_CHAT_MESSAGE_LIMIT).once('value'),
-        db.ref('chat').orderByChild('channel').equalTo(null).limitToLast(INITIAL_CHAT_MESSAGE_LIMIT).once('value')
-      ]);
-      const messages = {};
-      snapshots.forEach(snapshot => Object.assign(messages, snapshot.val() || {}));
+      const snapshot = await db.ref('chat').orderByChild('channel').equalTo('general').limitToLast(INITIAL_CHAT_MESSAGE_LIMIT).once('value');
+      const messages = snapshot.val() || {};
       const entries = await sortChatEntries(Object.entries(messages));
       return Object.fromEntries(entries.slice(-INITIAL_CHAT_MESSAGE_LIMIT));
     }
@@ -10060,13 +10053,8 @@ async function populateRecentChatsList() {
       return messages;
     }
     if (userChannel === 'general') {
-      const snapshots = await Promise.all([
-        db.ref('chat').orderByChild('channel').equalTo('general').once('value'),
-        db.ref('chat').orderByChild('channel').equalTo(null).once('value')
-      ]);
-      const messages = {};
-      snapshots.forEach(snapshot => Object.assign(messages, snapshot.val() || {}));
-      return messages;
+      const snapshot = await db.ref('chat').orderByChild('channel').equalTo('general').once('value');
+      return snapshot.val() || {};
     }
 
     const snapshot = await query.once('value');
@@ -13629,10 +13617,7 @@ async function populateRecentChatsList() {
       const renameQueries = isAdmin
         ? [db.ref('chat').orderByChild('userId').equalTo(oldUserId).once('value')]
         : userChannel === 'general'
-          ? [
-              db.ref('chat').orderByChild('channel').equalTo('general').once('value'),
-              db.ref('chat').orderByChild('channel').equalTo(null).once('value')
-            ]
+          ? [db.ref('chat').orderByChild('channel').equalTo('general').once('value')]
           : [db.ref('chat').orderByChild('channel').equalTo(userChannel).once('value')];
       Promise.all(renameQueries).then(snapshots => {
         const updates = [];
@@ -13686,13 +13671,10 @@ async function populateRecentChatsList() {
     } else {
       // Clear current channel
       if (userChannel === 'general') {
-        // Delete only General messages, including legacy messages without a channel field.
-        Promise.all([
-          db.ref('chat').orderByChild('channel').equalTo('general').once('value'),
-          db.ref('chat').orderByChild('channel').equalTo(null).once('value')
-        ]).then(snapshots => {
+        // Delete only General messages; legacy records are tagged during sign-in migration.
+        db.ref('chat').orderByChild('channel').equalTo('general').once('value').then(snapshot => {
           const keys = new Set();
-          snapshots.forEach(snapshot => snapshot.forEach(child => keys.add(child.key)));
+          snapshot.forEach(child => keys.add(child.key));
           return Promise.all([...keys].map(key => db.ref(`chat/${key}`).remove()));
         }).then(() => {
           clearChatModal.style.display = 'none';
