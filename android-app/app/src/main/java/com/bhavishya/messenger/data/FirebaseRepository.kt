@@ -23,10 +23,8 @@ import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.DatabaseReference
 import com.google.firebase.database.FirebaseDatabase
-import com.google.firebase.database.MutableData
 import com.google.firebase.database.Query
 import com.google.firebase.database.ServerValue
-import com.google.firebase.database.Transaction
 import com.google.firebase.database.ValueEventListener
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -49,7 +47,8 @@ class FirebaseRepository {
 
     private var chatQuery: Query? = null
     private var chatChildListener: ChildEventListener? = null
-    private var reactionsListener: ValueEventListener? = null
+    private val reactionListeners = mutableMapOf<String, Pair<DatabaseReference, ValueEventListener>>()
+    private val reactionsCache = mutableMapOf<String, Map<String, List<String>>>()
     private var typingListener: ValueEventListener? = null
     private var statusListener: ValueEventListener? = null
     private var connectedListener: ValueEventListener? = null
@@ -483,49 +482,39 @@ class FirebaseRepository {
 
     // ---- Reactions ----
 
-    fun observeReactions(onUpdate: (Map<String, Map<String, List<String>>>) -> Unit) {
-        reactionsListener?.let { db.getReference("reactions").removeEventListener(it) }
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val out = HashMap<String, Map<String, List<String>>>()
-                for (msgSnap in snapshot.children) {
-                    val msgKey = msgSnap.key ?: continue
-                    val emojiMap = HashMap<String, List<String>>()
-                    for (emojiSnap in msgSnap.children) {
-                        val emoji = emojiSnap.key ?: continue
-                        val list = emojiSnap.children.mapNotNull { it.value?.toString() }
-                        if (list.isNotEmpty()) emojiMap[emoji] = list
-                    }
-                    out[msgKey] = emojiMap
-                }
-                onUpdate(out)
-            }
-
-            override fun onCancelled(error: DatabaseError) {}
+    fun observeReactions(
+        messageKeys: Set<String>,
+        onUpdate: (Map<String, Map<String, List<String>>>) -> Unit
+    ) {
+        val desired = messageKeys.filter { it.isNotBlank() }.toSet()
+        reactionListeners.keys.filter { it !in desired }.toList().forEach { key ->
+            reactionListeners.remove(key)?.let { (ref, listener) -> ref.removeEventListener(listener) }
+            reactionsCache.remove(key)
         }
-        db.getReference("reactions").addValueEventListener(listener)
-        reactionsListener = listener
-    }
 
-    fun toggleReaction(messageKey: String, emoji: String, username: String, userId: String) {
-        val ref = db.getReference("reactions/$messageKey/$emoji")
-        val identity = "$username:$userId"
-        ref.runTransaction(object : Transaction.Handler {
-            override fun doTransaction(currentData: MutableData): Transaction.Result {
-                val existing = (currentData.value as? List<*>)?.mapNotNull { it?.toString() }?.toMutableList()
-                    ?: mutableListOf()
-                if (existing.contains(identity)) {
-                    existing.removeAll { it == identity }
-                } else {
-                    existing.add(identity)
+        desired.forEach { messageKey ->
+            if (reactionListeners.containsKey(messageKey)) return@forEach
+            val ref = db.getReference("reactions/$messageKey")
+            val listener = object : ValueEventListener {
+                override fun onDataChange(snapshot: DataSnapshot) {
+                    val emojiMap = HashMap<String, List<String>>()
+                    for (emojiSnap in snapshot.children) {
+                        val emoji = emojiSnap.key ?: continue
+                        val users = emojiSnap.children.mapNotNull { it.value?.toString() }
+                        if (users.isNotEmpty()) emojiMap[emoji] = users
+                    }
+                    reactionsCache[messageKey] = emojiMap
+                    onUpdate(reactionsCache.toMap())
                 }
-                currentData.value = if (existing.isEmpty()) null else existing
-                return Transaction.success(currentData)
-            }
 
-            override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {}
-        })
+                override fun onCancelled(error: DatabaseError) {}
+            }
+            ref.addValueEventListener(listener)
+            reactionListeners[messageKey] = ref to listener
+        }
+        onUpdate(reactionsCache.toMap())
     }
+
 
     // ---- Typing Indicator ----
 
@@ -1159,7 +1148,9 @@ class FirebaseRepository {
 
     fun detachAllMessengerListeners() {
         detachRealtimeChatListener()
-        reactionsListener?.let { db.getReference("reactions").removeEventListener(it) }
+        reactionListeners.values.forEach { (ref, listener) -> ref.removeEventListener(listener) }
+        reactionListeners.clear()
+        reactionsCache.clear()
         typingListener?.let { db.getReference("typing").removeEventListener(it) }
         statusListener?.let { db.getReference("status").removeEventListener(it) }
         connectedListener?.let { db.getReference(".info/connected").removeEventListener(it) }
@@ -1167,7 +1158,6 @@ class FirebaseRepository {
         settingsListener?.let { settingsRef?.removeEventListener(it) }
         devicesListener?.let { devicesRef?.removeEventListener(it) }
         crazyUsersListener?.let { db.getReference("crazyMode/users").removeEventListener(it) }
-        reactionsListener = null
         typingListener = null
         statusListener = null
         connectedListener = null
