@@ -589,24 +589,22 @@ class FirebaseRepository {
                     )
                 )
 
-                userRef.updateChildren(
-                    mapOf(
-                        "username" to username,
-                        "online" to true,
-                        "lastSeen" to ServerValue.TIMESTAMP,
-                        "channel" to userChannel,
-                        "lastChatVisitAt" to ServerValue.TIMESTAMP,
-                        "chatNotificationSentSinceLastVisit" to false,
-                        "notifyWhenOffline" to false
-                    )
+                val userPresenceUpdates = mapOf(
+                    "username" to username,
+                    "online" to true,
+                    "lastSeen" to ServerValue.TIMESTAMP,
+                    "channel" to userChannel,
+                    "lastChatVisitAt" to ServerValue.TIMESTAMP,
+                    "chatNotificationSentSinceLastVisit" to false,
+                    "notifyWhenOffline" to false
                 )
-                userRef.onDisconnect().updateChildren(
-                    mapOf(
-                        "online" to false,
-                        "lastSeen" to ServerValue.TIMESTAMP,
-                        "notifyWhenOffline" to (notificationsEnabled && currentDeviceEnabled)
-                    )
-                )
+                userPresenceUpdates.forEach { (field, value) ->
+                    userRef.child(field).setValue(value)
+                }
+                userRef.child("online").onDisconnect().setValue(false)
+                userRef.child("lastSeen").onDisconnect().setValue(ServerValue.TIMESTAMP)
+                userRef.child("notifyWhenOffline").onDisconnect()
+                    .setValue(notificationsEnabled && currentDeviceEnabled)
                 db.getReference("users/$safeKey/devices/$safeDeviceKey").updateChildren(
                     mapOf("offline" to false, "lastSeen" to ServerValue.TIMESTAMP)
                 )
@@ -626,9 +624,8 @@ class FirebaseRepository {
             mapOf("lastActive" to ServerValue.TIMESTAMP, "online" to true, "channel" to userChannel)
         )
         val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
-        db.getReference("users/$safeKey").updateChildren(
-            mapOf("lastSeen" to ServerValue.TIMESTAMP, "online" to true)
-        )
+        db.getReference("users/$safeKey/lastSeen").setValue(ServerValue.TIMESTAMP)
+        db.getReference("users/$safeKey/online").setValue(true)
     }
 
     fun setUserOfflineState(
@@ -643,13 +640,9 @@ class FirebaseRepository {
         }
         val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
         val safeDeviceKey = StringNormalizer.getFirebaseSafeDeviceKey(deviceId)
-        db.getReference("users/$safeKey").updateChildren(
-            mapOf(
-                "online" to false,
-                "lastSeen" to ServerValue.TIMESTAMP,
-                "notifyWhenOffline" to notifyWhenOffline
-            )
-        )
+        db.getReference("users/$safeKey/online").setValue(false)
+        db.getReference("users/$safeKey/lastSeen").setValue(ServerValue.TIMESTAMP)
+        db.getReference("users/$safeKey/notifyWhenOffline").setValue(notifyWhenOffline)
         db.getReference("users/$safeKey/devices/$safeDeviceKey").updateChildren(
             mapOf("offline" to true, "lastSeen" to ServerValue.TIMESTAMP)
         )
@@ -667,13 +660,9 @@ class FirebaseRepository {
         }
         val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
         val safeDeviceKey = StringNormalizer.getFirebaseSafeDeviceKey(deviceId)
-        db.getReference("users/$safeKey").updateChildren(
-            mapOf(
-                "online" to false,
-                "lastSeen" to ServerValue.TIMESTAMP,
-                "notifyWhenOffline" to notifyWhenOffline
-            )
-        ).await()
+        db.getReference("users/$safeKey/online").setValue(false).await()
+        db.getReference("users/$safeKey/lastSeen").setValue(ServerValue.TIMESTAMP).await()
+        db.getReference("users/$safeKey/notifyWhenOffline").setValue(notifyWhenOffline).await()
         db.getReference("users/$safeKey/devices/$safeDeviceKey").updateChildren(
             mapOf("offline" to true, "lastSeen" to ServerValue.TIMESTAMP)
         ).await()
