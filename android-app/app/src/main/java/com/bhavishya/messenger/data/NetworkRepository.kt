@@ -97,6 +97,7 @@ class NetworkRepository {
     // ---- Push Server ----
 
     suspend fun saveOneSignalPlayerId(
+        idToken: String,
         username: String,
         playerId: String,
         deviceId: String,
@@ -113,12 +114,14 @@ class NetworkRepository {
         }
         val req = Request.Builder()
             .url("${AppConfig.PUSH_SERVER_URL}/save-onesignal-id")
+            .header("Authorization", "Bearer $idToken")
             .post(body.toString().toRequestBody(jsonMediaType))
             .build()
         runCatching { client.newCall(req).execute().use { } }
     }
 
     suspend fun markUserOffline(
+        idToken: String,
         username: String,
         deviceId: String,
         notifyWhenOffline: Boolean
@@ -131,12 +134,14 @@ class NetworkRepository {
         }
         val req = Request.Builder()
             .url("${AppConfig.PUSH_SERVER_URL}/mark-user-offline")
+            .header("Authorization", "Bearer $idToken")
             .post(body.toString().toRequestBody(jsonMediaType))
             .build()
         runCatching { client.newCall(req).execute().use { } }
     }
 
     suspend fun summonUser(
+        idToken: String,
         targetUsername: String,
         senderUsername: String,
         reason: String
@@ -148,6 +153,7 @@ class NetworkRepository {
         }
         val req = Request.Builder()
             .url("${AppConfig.PUSH_SERVER_URL}/summon-user")
+            .header("Authorization", "Bearer $idToken")
             .post(body.toString().toRequestBody(jsonMediaType))
             .build()
         client.newCall(req).execute().use { resp ->
