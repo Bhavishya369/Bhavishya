@@ -137,6 +137,25 @@ function getBearerToken(req) {
   return typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : '';
 }
 
+async function resolveMessengerAccount(firebaseDb, startUserKey, fallbackUsername = '') {
+  let userKey = startUserKey;
+  let username = fallbackUsername;
+  const visited = new Set();
+  for (let depth = 0; depth < 5; depth += 1) {
+    if (!userKey || visited.has(userKey)) throw new Error('Invalid messenger account alias.');
+    visited.add(userKey);
+    const snapshot = await firebaseDb.ref('users/' + userKey).once('value');
+    const record = snapshot.val() || {};
+    if (typeof record.renamedTo !== 'string' || !record.renamedTo.trim()) {
+      username = String(record.username || username || userKey).trim();
+      return { userKey, username, record };
+    }
+    username = record.renamedTo.trim();
+    userKey = safeUserKey(username);
+  }
+  throw new Error('Messenger account alias chain is too long.');
+}
+
 function registerMessengerAuthRoutes(app, config = {}) {
   const firebaseDb = config.firebaseDb || null;
   const firebaseAuth = config.firebaseAuth || null;
@@ -178,22 +197,9 @@ function registerMessengerAuthRoutes(app, config = {}) {
     }
 
     try {
-      // Resolve old usernames after a rename so existing sign-in details keep working.
-      let effectiveUsername = username;
-      let userRecord = null;
-      const visitedUserKeys = new Set();
-      for (let depth = 0; depth < 5; depth += 1) {
-        if (visitedUserKeys.has(userKey)) throw new Error('Invalid messenger account alias.');
-        visitedUserKeys.add(userKey);
-        const accountSnapshot = await firebaseDb.ref('users/' + userKey).once('value');
-        userRecord = accountSnapshot.val() || {};
-        if (typeof userRecord.renamedTo !== 'string' || !userRecord.renamedTo.trim()) {
-          effectiveUsername = String(userRecord.username || effectiveUsername).trim();
-          break;
-        }
-        effectiveUsername = userRecord.renamedTo.trim();
-        userKey = safeUserKey(effectiveUsername);
-      }
+      const resolvedAccount = await resolveMessengerAccount(firebaseDb, userKey, username);
+      userKey = resolvedAccount.userKey;
+      const effectiveUsername = resolvedAccount.username;
 
       const adminSecretSnapshot = await firebaseDb.ref('secretCode2').once('value');
       const adminSecret = String(adminSecretSnapshot.val() || '').trim();
@@ -300,7 +306,6 @@ function registerMessengerAuthRoutes(app, config = {}) {
       const newUserKey = safeUserKey(newUsername);
       if (!newUserKey) return res.status(400).json({ error: 'Enter a valid username.' });
 
-      const oldUserKey = decoded.userKey;
       if (decoded.admin === true) {
         const customToken = await firebaseAuth.createCustomToken(decoded.uid, {
           messenger: true,
@@ -312,6 +317,8 @@ function registerMessengerAuthRoutes(app, config = {}) {
         });
         return res.json({ ok: true, customToken, username: newUsername });
       }
+      const currentAccount = await resolveMessengerAccount(firebaseDb, decoded.userKey, decoded.username);
+      const oldUserKey = currentAccount.userKey;
       if (newUserKey !== oldUserKey) {
         const [oldSnapshot, targetSnapshot, oldCredentialsSnapshot, targetCredentialsSnapshot] = await Promise.all([
           firebaseDb.ref('users/' + oldUserKey).once('value'),
@@ -433,15 +440,16 @@ function registerMessengerAuthRoutes(app, config = {}) {
         return res.status(400).json({ error: 'Choose a password between 8 and 128 characters.' });
       }
 
+      const currentAccount = await resolveMessengerAccount(firebaseDb, decoded.userKey, decoded.username);
       const salt = crypto.randomBytes(16).toString('hex');
       const passwordHash = await hashPassword(password, salt);
-      await firebaseDb.ref('messengerCredentials/' + decoded.userKey + '/loginCredential').set({
+      await firebaseDb.ref('messengerCredentials/' + currentAccount.userKey + '/loginCredential').set({
         salt,
         passwordHash,
         hashVersion: 2,
         updatedAt: typeof timestamp === 'function' ? timestamp() : timestamp
       });
-      await firebaseDb.ref('users/' + decoded.userKey + '/loginCredential').remove();
+      await firebaseDb.ref('users/' + currentAccount.userKey + '/loginCredential').remove();
       return res.json({ ok: true });
     } catch (error) {
       console.error('Messenger password update failed:', error.message);
