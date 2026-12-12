@@ -50,6 +50,7 @@ class FirebaseRepository {
     private val reactionListeners = mutableMapOf<String, Pair<DatabaseReference, ValueEventListener>>()
     private val reactionsCache = mutableMapOf<String, Map<String, List<String>>>()
     private var typingListener: ValueEventListener? = null
+    private var typingQuery: Query? = null
     private var statusListener: ValueEventListener? = null
     private var connectedListener: ValueEventListener? = null
     private var offsetListener: ValueEventListener? = null
@@ -520,7 +521,7 @@ class FirebaseRepository {
 
     fun setTyping(userId: String, userChannel: String, username: String) {
         val ref = db.getReference("typing/${userId}_$userChannel")
-        ref.setValue(mapOf("username" to username, "timestamp" to ServerValue.TIMESTAMP))
+        ref.setValue(mapOf("username" to username, "userId" to userId, "channel" to userChannel, "timestamp" to ServerValue.TIMESTAMP))
         ref.onDisconnect().removeValue()
     }
 
@@ -533,7 +534,8 @@ class FirebaseRepository {
         userChannel: String,
         onTypingUsersChanged: (List<String>) -> Unit
     ) {
-        typingListener?.let { db.getReference("typing").removeEventListener(it) }
+        typingListener?.let { typingQuery?.removeEventListener(it) }
+        val query = db.getReference("typing").orderByChild("channel").equalTo(userChannel)
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 val now = approxServerNow()
@@ -554,7 +556,8 @@ class FirebaseRepository {
 
             override fun onCancelled(error: DatabaseError) {}
         }
-        db.getReference("typing").addValueEventListener(listener)
+        query.addValueEventListener(listener)
+        typingQuery = query
         typingListener = listener
     }
 
@@ -1151,8 +1154,8 @@ class FirebaseRepository {
         reactionListeners.values.forEach { (ref, listener) -> ref.removeEventListener(listener) }
         reactionListeners.clear()
         reactionsCache.clear()
-        typingListener?.let { db.getReference("typing").removeEventListener(it) }
-        statusListener?.let { db.getReference("status").removeEventListener(it) }
+        typingListener?.let { typingQuery?.removeEventListener(it) }
+        statusListener?.let { statusQuery?.removeEventListener(it) }
         connectedListener?.let { db.getReference(".info/connected").removeEventListener(it) }
         offsetListener?.let { db.getReference(".info/serverTimeOffset").removeEventListener(it) }
         settingsListener?.let { settingsRef?.removeEventListener(it) }
