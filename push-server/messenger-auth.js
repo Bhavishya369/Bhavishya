@@ -109,6 +109,7 @@ function registerMessengerAuthRoutes(app, config = {}) {
   const timestamp = config.firebaseTimestamp || Date.now;
   const allowLogin = createRateLimiter(LOGIN_WINDOW_MS, LOGIN_MAX_ATTEMPTS);
   const allowPasswordChange = createRateLimiter(PASSWORD_WINDOW_MS, PASSWORD_MAX_ATTEMPTS);
+  const allowReactionChanges = createRateLimiter(10 * 1000, 30);
 
   app.post('/messenger/login', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -335,6 +336,65 @@ function registerMessengerAuthRoutes(app, config = {}) {
       return res.status(401).json({ error: 'Could not update the password. Sign in again and retry.' });
     }
   });
+  app.post('/messenger/reactions', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!firebaseDb || !firebaseAuth) {
+      return res.status(503).json({ error: 'Reactions are temporarily unavailable.' });
+    }
+
+    try {
+      const idToken = getBearerToken(req);
+      if (!idToken) return res.status(401).json({ error: 'Sign in again to react.' });
+      const decoded = await firebaseAuth.verifyIdToken(idToken);
+      if (decoded.messenger !== true || typeof decoded.userKey !== 'string') {
+        return res.status(403).json({ error: 'A valid messenger session is required.' });
+      }
+
+      const messageKey = typeof req.body?.messageKey === 'string' ? req.body.messageKey : '';
+      const emoji = typeof req.body?.emoji === 'string' ? req.body.emoji.trim() : '';
+      const action = req.body?.action === 'remove' ? 'remove' : 'toggle';
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(messageKey) || !emoji || emoji.length > 16) {
+        return res.status(400).json({ error: 'Invalid reaction request.' });
+      }
+
+      const limiterKey = String(decoded.userKey) + ':' + messageKey;
+      if (!allowReactionChanges(limiterKey)) {
+        return res.status(429).json({ error: 'You are reacting too quickly. Please wait a moment.' });
+      }
+
+      const messageSnapshot = await firebaseDb.ref('chat/' + messageKey).once('value');
+      const message = messageSnapshot.val();
+      if (!message) return res.status(404).json({ error: 'Message not found.' });
+      const messageChannel = String(message.channel || 'general');
+      if (decoded.admin !== true && messageChannel !== String(decoded.channel || 'general')) {
+        return res.status(403).json({ error: 'You cannot react to a message in another channel.' });
+      }
+
+      const reactionUser = String(decoded.username || '') + ':' + String(decoded.deviceUserId || decoded.uid);
+      const reactionRef = firebaseDb.ref('reactions/' + messageKey);
+      const transaction = await reactionRef.transaction(current => {
+        const reactions = current && typeof current === 'object' ? { ...current } : {};
+        const users = Array.isArray(reactions[emoji]) ? [...reactions[emoji]] : [];
+        const index = users.indexOf(reactionUser);
+        if (action === 'remove') {
+          if (index === -1) return;
+          users.splice(index, 1);
+        } else if (index > -1) {
+          users.splice(index, 1);
+        } else {
+          users.push(reactionUser);
+        }
+        if (users.length) reactions[emoji] = users;
+        else delete reactions[emoji];
+        return Object.keys(reactions).length ? reactions : null;
+      });
+      return res.json({ ok: true, reactions: transaction.snapshot.val() || {} });
+    } catch (error) {
+      console.error('Messenger reaction update failed:', error.message);
+      return res.status(401).json({ error: 'Could not update this reaction. Please try again.' });
+    }
+  });
+
 }
 
 module.exports = {
