@@ -726,6 +726,18 @@ function saveEncryptedChatCache(messages) {
 // Use the deployed push server URL or override it by setting window.PUSH_SERVER_URL before login.js loads.
 const PUSH_SERVER_URL = window.PUSH_SERVER_URL || 'https://secret-messenger-push.onrender.com';
 
+async function fetchSharedBetterUiSettings() {
+  if (!messengerAuth.currentUser) throw new Error('Sign in again to view shared settings.');
+  const idToken = await messengerAuth.currentUser.getIdToken();
+  const response = await fetch(`${PUSH_SERVER_URL}/messenger/public-settings`, {
+    headers: { 'Authorization': `Bearer ${idToken}` },
+    cache: 'no-store'
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Unable to load shared settings.');
+  return result.users || {};
+}
+
 function pushChatMessage(message) {
   const messageRef = db.ref('chat').push();
   return messageRef.set(message);
@@ -12619,9 +12631,8 @@ async function populateRecentChatsList() {
     };
     renderUserOptions();
 
-    if (db && typeof db.ref === 'function') {
-      db.ref('users').once('value').then((snapshot) => {
-        const users = snapshot.val() || {};
+    if (messengerAuth.currentUser) {
+      fetchSharedBetterUiSettings().then((users) => {
         userNames = [...new Set(Object.keys(users)
           .map((key) => {
             const value = users[key] || {};
@@ -12632,15 +12643,11 @@ async function populateRecentChatsList() {
           .sort((first, second) => {
             const firstStartsWithDot = first.startsWith('.');
             const secondStartsWithDot = second.startsWith('.');
-            if (firstStartsWithDot !== secondStartsWithDot) {
-              return firstStartsWithDot ? -1 : 1;
-            }
+            if (firstStartsWithDot !== secondStartsWithDot) return firstStartsWithDot ? -1 : 1;
             return first.localeCompare(second);
           });
         renderUserOptions();
-      }).catch((error) => {
-        console.warn('Unable to load Better UI user import list:', error);
-      });
+      }).catch((error) => console.warn('Unable to load Better UI user import list:', error));
     }
   }
 
@@ -12760,18 +12767,16 @@ async function populateRecentChatsList() {
         return;
       }
       try {
-        const snapshot = await db.ref('users').once('value');
-        const users = snapshot.val() || {};
+        const users = await fetchSharedBetterUiSettings();
         const targetUser = Object.keys(users).find((key) => {
-          const userData = users[key] || {};
-          const usernameValue = typeof userData.username === 'string' ? userData.username.trim() : '';
+          const usernameValue = typeof users[key]?.username === 'string' ? users[key].username.trim() : '';
           return usernameValue === selectedUser || key === selectedUser;
         });
         if (!targetUser) {
           showNotification('Could not find that user’s Better UI configuration.', true);
           return;
         }
-        const sourceSettings = users[targetUser]?.settings?.betterUi;
+        const sourceSettings = users[targetUser]?.betterUi;
         if (!sourceSettings) {
           showNotification('That user has no saved Better UI settings to import.', true);
           return;
