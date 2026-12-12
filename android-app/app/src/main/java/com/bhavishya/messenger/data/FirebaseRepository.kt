@@ -687,6 +687,30 @@ class FirebaseRepository {
         )
     }
 
+    suspend fun setUserOfflineStateAndWait(
+        presenceSessionId: String?,
+        username: String,
+        deviceId: String,
+        notifyWhenOffline: Boolean,
+        removeStatus: Boolean
+    ) {
+        if (removeStatus && !presenceSessionId.isNullOrBlank()) {
+            db.getReference("status/$presenceSessionId").removeValue().await()
+        }
+        val safeKey = StringNormalizer.getFirebaseSafeUserKey(username)
+        val safeDeviceKey = StringNormalizer.getFirebaseSafeDeviceKey(deviceId)
+        db.getReference("users/$safeKey").updateChildren(
+            mapOf(
+                "online" to false,
+                "lastSeen" to ServerValue.TIMESTAMP,
+                "notifyWhenOffline" to notifyWhenOffline
+            )
+        ).await()
+        db.getReference("users/$safeKey/devices/$safeDeviceKey").updateChildren(
+            mapOf("offline" to true, "lastSeen" to ServerValue.TIMESTAMP)
+        ).await()
+    }
+
     fun observeStatus(
         onStatusSnapshot: (onlineUsers: List<OnlineUser>, allRawEntries: List<OnlineUser>, crazyOnline: List<CrazyOnlineUserItem>) -> Unit
     ) {
