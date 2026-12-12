@@ -3,114 +3,115 @@
     ".read": false,
     ".write": false,
     "users": {
-      ".read": "auth != null && auth.token.admin == true",
+      ".read": "auth != null && auth.token.messenger == true && auth.token.admin == true",
       ".write": false,
       "$userKey": {
-        ".read": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
+        ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)",
         ".write": false,
         "username": {
-          ".read": "auth != null",
+          ".read": "auth != null && auth.token.messenger == true",
           ".write": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)"
         },
         "online": {
-          ".read": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
-          ".write": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)"
+          ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)",
+          ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)"
         },
         "lastSeen": {
-          ".read": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
-          ".write": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)"
+          ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)",
+          ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)"
         },
         "channel": {
-          ".read": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
-          ".write": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)"
+          ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)",
+          ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)"
         },
         "notifyWhenOffline": {
-          ".read": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
-          ".write": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)"
+          ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)",
+          ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)"
         },
         "chatNotificationSentSinceLastVisit": {
-          ".read": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
-          ".write": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)"
+          ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)",
+          ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)"
         },
         "fcmToken": {
-          ".read": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
-          ".write": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)"
+          ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)",
+          ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)"
         },
         "settings": {
-          ".read": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
-          ".write": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
+          ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)",
+          ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)",
           "profileImage": {
-            ".read": "auth != null",
-            ".write": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)"
+            ".read": "auth != null && auth.token.messenger == true",
+            ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)"
           }
         },
         "devices": {
-          ".read": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
-          ".write": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)"
+          ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)",
+          ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)"
         },
         "lastChatVisitAt": {
-          ".read": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
-          ".write": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)"
+          ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)",
+          ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)"
         }
       }
     },
     "register": {
-      ".read": "auth != null && auth.token.admin == true",
+      ".read": "auth != null && auth.token.messenger == true && auth.token.admin == true",
       ".write": false,
       "$userKey": {
-        ".read": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
-        ".write": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)"
+        ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)",
+        ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)"
       }
     },
     "status": {
-      ".read": "auth != null && (auth.token.admin == true || (query.orderByChild == 'channel' && query.equalTo == auth.token.channel))",
-      ".write": "auth != null && auth.token.admin == true",
+      ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || (query.orderByChild == 'channel' && query.equalTo == auth.token.channel))",
+      ".write": "auth != null && auth.token.messenger == true && auth.token.admin == true",
       ".indexOn": [
         "channel"
       ],
       "$presenceId": {
-        ".read": "auth != null && (auth.token.admin == true || data.child('channel').val() == auth.token.channel)",
-        ".write": "auth != null && (auth.token.admin == true || (newData.exists() && newData.child('userId').val() == auth.token.deviceUserId && newData.child('channel').val() == auth.token.channel) || (!newData.exists() && data.child('userId').val() == auth.token.deviceUserId && data.child('channel').val() == auth.token.channel))"
+        ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || data.child('channel').val() == auth.token.channel)",
+        ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || (newData.exists() && newData.child('userId').val() == auth.token.deviceUserId && newData.child('channel').val() == auth.token.channel) || (!newData.exists() && data.child('userId').val() == auth.token.deviceUserId && data.child('channel').val() == auth.token.channel))"
       }
     },
     "chat": {
-      ".read": "auth != null && (auth.token.admin == true || (query.orderByChild == 'channel' && (query.equalTo == auth.token.channel || (auth.token.channel == 'general' && query.equalTo == null))))",
-      ".write": "auth != null && auth.token.admin == true",
+      ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || (query.orderByChild == 'channel' && (query.equalTo == auth.token.channel || (auth.token.channel == 'general' && query.equalTo == null))))",
+      ".write": "auth != null && auth.token.messenger == true && auth.token.admin == true",
       ".indexOn": [
         "timestamp",
         "channel",
         "userId"
       ],
       "$messageId": {
-        ".read": "auth != null && (auth.token.admin == true || data.child('channel').val() == auth.token.channel || (auth.token.channel == 'general' && !data.child('channel').exists()))",
-        ".write": "auth != null && (auth.token.admin == true || (newData.exists() && newData.child('userId').val() == auth.token.deviceUserId && (newData.child('channel').val() == auth.token.channel || (auth.token.channel == 'general' && !newData.child('channel').exists())) && (!data.exists() || data.child('userId').val() == auth.token.deviceUserId)) || (!newData.exists() && (data.child('channel').val() == auth.token.channel || (auth.token.channel == 'general' && !data.child('channel').exists()))))"
+        ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || data.child('channel').val() == auth.token.channel || (auth.token.channel == 'general' && !data.child('channel').exists()))",
+        ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || (newData.exists() && newData.child('userId').val() == auth.token.deviceUserId && (newData.child('channel').val() == auth.token.channel || (auth.token.channel == 'general' && !newData.child('channel').exists())) && (!data.exists() || data.child('userId').val() == auth.token.deviceUserId)) || (!newData.exists() && (data.child('channel').val() == auth.token.channel || (auth.token.channel == 'general' && !data.child('channel').exists()))))"
       }
     },
     "reactions": {
       ".read": false,
-      ".write": false,
+      ".write": "auth != null && auth.token.messenger == true && auth.token.admin == true",
       "$messageKey": {
-        ".read": "auth != null && auth.token.messenger === true && (auth.token.admin === true || root.child('chat').child($messageKey).child('channel').val() === auth.token.channel || (auth.token.channel === 'general' && !root.child('chat').child($messageKey).child('channel').exists()))"
+        ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || root.child('chat').child($messageKey).child('channel').val() == auth.token.channel || (auth.token.channel == 'general' && !root.child('chat').child($messageKey).child('channel').exists()))",
+        ".write": "auth != null && auth.token.messenger == true && auth.token.admin == true"
       }
     },
     "typing": {
-      ".read": "auth != null && (auth.token.admin == true || (query.orderByChild == 'channel' && query.equalTo == auth.token.channel))",
+      ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || (query.orderByChild == 'channel' && query.equalTo == auth.token.channel))",
       ".write": false,
       ".indexOn": [
         "channel"
       ],
       "$typingId": {
-        ".read": "auth != null && (auth.token.admin == true || data.child('channel').val() == auth.token.channel)",
-        ".write": "auth != null && (auth.token.admin == true || (newData.exists() && newData.child('userId').val() == auth.token.deviceUserId && newData.child('channel').val() == auth.token.channel) || (!newData.exists() && data.child('userId').val() == auth.token.deviceUserId && data.child('channel').val() == auth.token.channel))"
+        ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || data.child('channel').val() == auth.token.channel)",
+        ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || (newData.exists() && newData.child('userId').val() == auth.token.deviceUserId && newData.child('channel').val() == auth.token.channel) || (!newData.exists() && data.child('userId').val() == auth.token.deviceUserId && data.child('channel').val() == auth.token.channel))"
       }
     },
     "crazyMode": {
       "users": {
-        ".read": "auth != null && auth.token.admin == true",
-        ".write": "auth != null && auth.token.admin == true",
+        ".read": "auth != null && auth.token.messenger == true && auth.token.admin == true",
+        ".write": "auth != null && auth.token.messenger == true && auth.token.admin == true",
         "$userKey": {
-          ".read": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
-          ".write": "auth != null && (auth.token.admin == true || (!newData.exists() && auth.token.userKey == $userKey))"
+          ".read": "auth != null && auth.token.messenger == true && (auth.token.admin == true || auth.token.userKey == $userKey)",
+          ".write": "auth != null && auth.token.messenger == true && (auth.token.admin == true || (!newData.exists() && auth.token.userKey == $userKey))"
         }
       }
     },
