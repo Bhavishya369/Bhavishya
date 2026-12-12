@@ -8372,10 +8372,20 @@ async function populateRecentChatsList() {
 
   async function getCompleteBugGhostTranscript() {
     try {
-      const snapshot = await db.ref('chat').once('value');
+      let channelMessages = {};
+      if (userChannel === 'admin') {
+        channelMessages = (await db.ref('chat').once('value')).val() || {};
+      } else if (userChannel === 'general') {
+        const snapshots = await Promise.all([
+          db.ref('chat').orderByChild('channel').equalTo('general').once('value'),
+          db.ref('chat').orderByChild('channel').equalTo(null).once('value')
+        ]);
+        snapshots.forEach(snapshot => Object.assign(channelMessages, snapshot.val() || {}));
+      } else {
+        channelMessages = (await db.ref('chat').orderByChild('channel').equalTo(userChannel).once('value')).val() || {};
+      }
       const allEntries = await sortChatEntries(
-        getOrderedChatEntries(snapshot)
-          .filter(([, message]) => isMessageInCurrentChannel(message))
+        Object.entries(channelMessages).filter(([, message]) => isMessageInCurrentChannel(message))
       );
       const transcriptByKey = new Map();
       allEntries.forEach(([key, message]) => {
@@ -13476,8 +13486,10 @@ async function populateRecentChatsList() {
           query = db.ref('chat').orderByChild('channel').equalTo(userChannel);
         }
       } else {
-        // Last 100 messages
-        query = db.ref('chat').limitToLast(100);
+        // Last 100 messages in the current channel only.
+        query = userChannel === 'admin'
+          ? db.ref('chat').limitToLast(100)
+          : db.ref('chat').orderByChild('channel').equalTo(userChannel).limitToLast(100);
       }
       
       query.once('value').then((snapshot) => {
@@ -13557,18 +13569,24 @@ async function populateRecentChatsList() {
 
       await updateUserPresence(true);
 
-      // Update the existing messages from this device identity to the new display name.
-      db.ref('chat').orderByChild('userId').equalTo(oldUserId).once('value', (snapshot) => {
-        const updates = {};
-        snapshot.forEach((childSnap) => {
-          updates[`${childSnap.key}/name`] = username;
-        });
-        if (Object.keys(updates).length > 0) {
-          db.ref('chat').update(updates).catch(error => {
-            console.error('Could not update old message display names:', error);
-          });
-        }
-      });
+      // Update this device's visible messages without querying other channels.
+      const renameQueries = isAdmin
+        ? [db.ref('chat').orderByChild('userId').equalTo(oldUserId).once('value')]
+        : userChannel === 'general'
+          ? Promise.all([
+              db.ref('chat').orderByChild('channel').equalTo('general').once('value'),
+              db.ref('chat').orderByChild('channel').equalTo(null).once('value')
+            ])
+          : [db.ref('chat').orderByChild('channel').equalTo(userChannel).once('value')];
+      Promise.resolve(renameQueries).then(snapshots => {
+        const updates = [];
+        snapshots.forEach(snapshot => snapshot.forEach(childSnap => {
+          if (childSnap.val()?.userId === oldUserId) {
+            updates.push(db.ref(`chat/${childSnap.key}/name`).set(username));
+          }
+        }));
+        return Promise.all(updates);
+      }).catch(error => console.error('Could not update old message display names:', error));
 
       changeUsernameModal.style.display = 'none';
       showNotification('Username updated!');
@@ -13612,20 +13630,18 @@ async function populateRecentChatsList() {
     } else {
       // Clear current channel
       if (userChannel === 'general') {
-        // Get all messages and delete those without channel or with channel='general'
-        db.ref('chat').once('value', (snapshot) => {
-          const messages = snapshot.val();
-          if (messages) {
-            Object.keys(messages).forEach(key => {
-              const msg = messages[key];
-              if (!msg.channel || msg.channel === 'general') {
-                db.ref(`chat/${key}`).remove();
-              }
-            });
-            clearChatModal.style.display = 'none';
-            showNotification('General chat messages cleared!');
-          }
-        });
+        // Delete only General messages, including legacy messages without a channel field.
+        Promise.all([
+          db.ref('chat').orderByChild('channel').equalTo('general').once('value'),
+          db.ref('chat').orderByChild('channel').equalTo(null).once('value')
+        ]).then(snapshots => {
+          const keys = new Set();
+          snapshots.forEach(snapshot => snapshot.forEach(child => keys.add(child.key)));
+          return Promise.all([...keys].map(key => db.ref(`chat/${key}`).remove()));
+        }).then(() => {
+          clearChatModal.style.display = 'none';
+          showNotification('General chat messages cleared!');
+        }).catch(error => showNotification(error.message || 'Failed to clear General chat.', true));
       } else {
         // Delete only messages from current channel
         db.ref('chat').orderByChild('channel').equalTo(userChannel).once('value', (snapshot) => {
