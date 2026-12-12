@@ -14029,11 +14029,42 @@ function updateLoginBackground() {
 window.addEventListener('online', updateLoginBackground);
 window.addEventListener('offline', updateLoginBackground);
 
+function waitForMessengerAuthState() {
+  return new Promise((resolve) => {
+    let unsubscribe = null;
+    unsubscribe = firebase.auth().onAuthStateChanged((user) => {
+      if (unsubscribe) unsubscribe();
+      resolve(user || null);
+    }, () => resolve(null));
+  });
+}
+
 window.addEventListener("DOMContentLoaded", async () => {
   updateLoginBackground();
   // Check if user is already logged in AND session is still valid
   const storedUsername = localStorage.getItem('chat_username');
-  const isSessionValid = sessionStorage.getItem('session_valid') === 'true';
+  let isSessionValid = sessionStorage.getItem('session_valid') === 'true';
+
+  // A same-tab reload may restore the messenger UI only when Firebase also
+  // restores the signed-in custom-token session for this account and channel.
+  if (storedUsername && isSessionValid) {
+    const restoredChannel = localStorage.getItem('user_channel') || 'general';
+    if (!/^p-\\d{3}$/.test(restoredChannel)) {
+      const authUser = await waitForMessengerAuthState();
+      let claims = {};
+      try {
+        claims = authUser ? (await authUser.getIdTokenResult()).claims || {} : {};
+      } catch (_) {}
+      const adminStored = localStorage.getItem('user_is_admin') === 'true';
+      const validAdminSession = adminStored && claims.admin === true;
+      const validUserSession = !adminStored &&
+        claims.admin !== true &&
+        typeof claims.username === 'string' &&
+        normalizeName(claims.username) === normalizeName(storedUsername) &&
+        claims.channel === restoredChannel;
+      if (!validAdminSession && !validUserSession) isSessionValid = false;
+    }
+  }
   
   // Only auto-login if BOTH conditions are true:
   // 1. Username is stored in localStorage (from previous session)
