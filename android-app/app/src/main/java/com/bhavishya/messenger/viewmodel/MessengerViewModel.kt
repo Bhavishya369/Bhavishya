@@ -557,7 +557,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                     scheduleChatCacheSave(sess.username, sess.userChannel, updated)
                     if (msg.name != sess.username && !seenMarkedKeys.contains(msg.key)) {
                         seenMarkedKeys.add(msg.key)
-                        viewModelScope.launch { firebaseRepo.markMessagesAsSeen(listOf(msg.key), sess.username) }
+                        viewModelScope.launch { runCatching { network.markMessengerMessagesSeen(firebaseRepo.getMessengerIdToken(), listOf(msg.key)) } }
                     }
                     if (!isAppInForeground && msg.timestamp > initialLoadCompletedAt && msg.name != sess.username) {
                         maybePostLocalMessageNotification(msg)
@@ -581,7 +581,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
             .map { it.key }
         if (toMark.isNotEmpty()) {
             seenMarkedKeys.addAll(toMark)
-            viewModelScope.launch { firebaseRepo.markMessagesAsSeen(toMark, sess.username) }
+            viewModelScope.launch { runCatching { network.markMessengerMessagesSeen(firebaseRepo.getMessengerIdToken(), toMark) } }
         }
     }
 
