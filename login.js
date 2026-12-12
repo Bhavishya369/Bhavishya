@@ -5230,6 +5230,7 @@ function getEmojiDataForGroup(group, searchTerm) {
 }
 
 async function initializeChatApp() {
+  clearMessageReactionListeners();
   // DOM Elements for chat - get references FIRST before resetting
   const chatInput = document.getElementById('chatInput');
   let pendingClipboardFiles = [];
@@ -10675,6 +10676,7 @@ async function populateRecentChatsList() {
       }
       insertMessageByFirebaseOrder(messageDiv, msg, prevChildKey, true);
       currentMessages[key] = messageDiv;
+      displayMessageReactions(key);
       scheduleBugGhostQuestionRefresh();
 
       if (!profileImageCache.has(msg.name) && msg.name) {
