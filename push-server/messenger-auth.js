@@ -385,8 +385,10 @@ function registerMessengerAuthRoutes(app, config = {}) {
         return res.status(403).json({ error: 'A valid messenger session is required.' });
       }
 
-      const requested = typeof req.body?.channel === 'string' ? req.body.channel.trim() : '';
-      const channel = /^p-\d{3}$/i.test(requested) ? requested.toLowerCase() : requested;
+      const requested = typeof req.body?.channel === 'string' ? req.body.channel.trim().toLowerCase() : '';
+      const channel = /^ch-\d{3}$/.test(requested)
+        ? requested.slice(3)
+        : requested;
       if (!['general', 'admin'].includes(channel) && !/^\d{3}$/.test(channel) && !/^p-\d{3}$/.test(channel)) {
         return res.status(400).json({ error: 'Choose General, a three-digit channel, or a private channel.' });
       }
