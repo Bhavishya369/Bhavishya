@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - "calling.js"
+      - "login.js"
+      - "login.html"
+      - "push-server/**"
       - "calling.css"
       - "calling-browser-smoke.js"
       - "package.json"
@@ -45,6 +48,15 @@ jobs:
 
       - name: Install project dependencies
         run: npm ci
+
+      - name: Install Messenger backend dependencies
+        run: npm install --prefix push-server --package-lock=false
+
+      - name: Check Messenger JavaScript syntax
+        run: node --check login.js && node --check push-server/index.js && node --check push-server/messenger-auth.js
+
+      - name: Run Messenger backend tests
+        run: npm --prefix push-server test
 
       - name: Install Chromium and system dependencies
         run: npx playwright-core install --with-deps chromium
