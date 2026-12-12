@@ -6,6 +6,7 @@ const { registerPrivateChannelRoutes } = require('./private-channels');
 const {
   getMessengerChannel,
   getMessengerUid,
+  hashLegacyPassword,
   timingSafeTextEqual,
   validateLoginInput,
   verifyLegacyPassword
@@ -1279,6 +1280,46 @@ app.post('/messenger/auth/login', async (req, res) => {
   } catch (error) {
     console.error('Messenger login failed:', error.message);
     return res.status(500).json({ error: 'Unable to sign in right now. Please try again.' });
+  }
+});
+
+app.post('/messenger/auth/password', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+  try {
+    if (!adminApp || !db) {
+      return res.status(503).json({ error: 'Messenger password service is temporarily unavailable.' });
+    }
+    const match = String(req.headers.authorization || '').match(/^Bearer\\s+(.+)$/i);
+    if (!match) return res.status(401).json({ error: 'Sign in again before changing your password.' });
+
+    let identity;
+    try {
+      identity = await admin.auth(adminApp).verifyIdToken(match[1]);
+    } catch (_) {
+      return res.status(401).json({ error: 'Your Messenger session has expired. Sign in again.' });
+    }
+
+    const userKey = typeof identity.messengerUserKey === 'string' ? identity.messengerUserKey : '';
+    const username = typeof identity.messengerUsername === 'string' ? identity.messengerUsername : '';
+    const newPassword = req.body?.password;
+    if (identity.messenger !== true || !userKey || !username ||
+      getFirebaseSafeUserKey(username) !== userKey ||
+      typeof newPassword !== 'string' || !newPassword || newPassword.length > 1024) {
+      return res.status(400).json({ error: 'Invalid password update request.' });
+    }
+
+    const salt = crypto.randomBytes(16).toString('hex');
+    const passwordHash = hashLegacyPassword(newPassword, salt);
+    await db.ref(`users/${userKey}/loginCredential`).set({
+      salt,
+      passwordHash,
+      updatedAt: admin.database.ServerValue.TIMESTAMP
+    });
+    return res.json({ ok: true });
+  } catch (error) {
+    console.error('Messenger password update failed:', error.message);
+    return res.status(500).json({ error: 'Unable to update your password right now.' });
   }
 });
 
