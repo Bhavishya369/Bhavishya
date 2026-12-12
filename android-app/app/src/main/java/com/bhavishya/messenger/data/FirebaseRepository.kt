@@ -60,6 +60,7 @@ class FirebaseRepository {
     private var devicesRef: DatabaseReference? = null
     private var devicesListener: ValueEventListener? = null
     private var crazyUsersListener: ValueEventListener? = null
+    private var crazyUsersRef: DatabaseReference? = null
     private val profileImageListeners = mutableMapOf<String, Pair<DatabaseReference, ValueEventListener>>()
 
     @Volatile
@@ -613,7 +614,6 @@ class FirebaseRepository {
                         "username" to username,
                         "online" to true,
                         "lastSeen" to ServerValue.TIMESTAMP,
-                        "isAdmin" to isAdmin,
                         "channel" to userChannel,
                         "lastChatVisitAt" to ServerValue.TIMESTAMP,
                         "chatNotificationSentSinceLastVisit" to false,
@@ -1103,18 +1103,24 @@ class FirebaseRepository {
 
     fun observeCrazyModeUsers(
         currentUsername: String,
+        isAdmin: Boolean,
         onSelfRemoteChanged: (Boolean) -> Unit,
         onActiveMapChanged: (Map<String, Boolean>) -> Unit
     ) {
         val selfKey = StringNormalizer.getCrazyModeUserKey(currentUsername)
-        crazyUsersListener?.let { db.getReference("crazyMode/users").removeEventListener(it) }
+        crazyUsersListener?.let { crazyUsersRef?.removeEventListener(it) }
+        val ref = if (isAdmin) db.getReference("crazyMode/users")
+            else db.getReference("crazyMode/users/$selfKey")
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 val map = HashMap<String, Boolean>()
-                for (child in snapshot.children) {
-                    val key = child.key ?: continue
-                    val active = child.child("active").value as? Boolean ?: false
-                    map[key] = active
+                if (isAdmin) {
+                    for (child in snapshot.children) {
+                        val key = child.key ?: continue
+                        map[key] = child.child("active").value as? Boolean ?: false
+                    }
+                } else {
+                    map[selfKey] = snapshot.child("active").value as? Boolean ?: false
                 }
                 onActiveMapChanged(map)
                 onSelfRemoteChanged(map[selfKey] == true)
@@ -1122,7 +1128,8 @@ class FirebaseRepository {
 
             override fun onCancelled(error: DatabaseError) {}
         }
-        db.getReference("crazyMode/users").addValueEventListener(listener)
+        ref.addValueEventListener(listener)
+        crazyUsersRef = ref
         crazyUsersListener = listener
     }
 
@@ -1166,9 +1173,11 @@ class FirebaseRepository {
         offsetListener?.let { db.getReference(".info/serverTimeOffset").removeEventListener(it) }
         settingsListener?.let { settingsRef?.removeEventListener(it) }
         devicesListener?.let { devicesRef?.removeEventListener(it) }
-        crazyUsersListener?.let { db.getReference("crazyMode/users").removeEventListener(it) }
+        crazyUsersListener?.let { crazyUsersRef?.removeEventListener(it) }
         typingListener = null
+        typingQuery = null
         statusListener = null
+        statusQuery = null
         connectedListener = null
         offsetListener = null
         settingsRef = null
@@ -1176,6 +1185,7 @@ class FirebaseRepository {
         devicesRef = null
         devicesListener = null
         crazyUsersListener = null
+        crazyUsersRef = null
         profileImageListeners.values.forEach { (ref, listener) ->
             ref.removeEventListener(listener)
         }
