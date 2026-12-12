@@ -50,6 +50,14 @@ data class PrivateChallengeResult(
     val salt: String
 )
 
+data class MessengerLoginResult(
+    val allowed: Boolean,
+    val isAdmin: Boolean = false,
+    val channel: String = "general",
+    val customToken: String = "",
+    val username: String = ""
+)
+
 data class PrivateAccessResult(
     val token: String,
     val passwordSalt: String,
@@ -151,6 +159,64 @@ class NetworkRepository {
             obj.optString("message", "Summoned $targetUsername")
         }
     }
+
+    // ---- Messenger Authentication API ----
+
+    suspend fun messengerLogin(input: LoginFormInput, deviceUserId: String): MessengerLoginResult =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().apply {
+                put("username", input.username.trim())
+                put("password", input.password)
+                put("robo_id", input.roboId.trim())
+                put("deviceUserId", deviceUserId)
+            }
+            val request = Request.Builder()
+                .url("${AppConfig.PUSH_SERVER_URL}/messenger/login")
+                .header("Cache-Control", "no-store")
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                val obj = runCatching { JSONObject(raw) }.getOrNull() ?: JSONObject()
+                if (response.code == 401) {
+                    return@withContext MessengerLoginResult(allowed = false)
+                }
+                if (!response.isSuccessful) {
+                    throw ApiException(
+                        response.code,
+                        obj.optString("error", "Messenger sign-in failed (${response.code}).")
+                    )
+                }
+                MessengerLoginResult(
+                    allowed = obj.optBoolean("ok", false),
+                    isAdmin = obj.optBoolean("isAdmin", false),
+                    channel = obj.optString("channel", "general"),
+                    customToken = obj.optString("customToken", ""),
+                    username = obj.optString("username", input.username.trim())
+                )
+            }
+        }
+
+    suspend fun renameMessengerUsername(idToken: String, newUsername: String): Pair<String, String> =
+        withContext(Dispatchers.IO) {
+            val obj = executePrivateJson(
+                "/messenger/rename",
+                method = "POST",
+                body = JSONObject().put("username", newUsername),
+                bearerToken = idToken
+            )
+            obj.optString("customToken") to obj.optString("username", newUsername)
+        }
+
+    suspend fun changeMessengerPassword(idToken: String, newPassword: String) =
+        withContext(Dispatchers.IO) {
+            executePrivateJson(
+                "/messenger/password",
+                method = "POST",
+                body = JSONObject().put("password", newPassword),
+                bearerToken = idToken
+            )
+        }
 
     // ---- Private Channels API ----
 
@@ -708,7 +774,7 @@ class NetworkRepository {
             put("user_id", AppConfig.EMAILJS_PUBLIC_KEY)
             put("template_params", JSONObject().apply {
                 put("username", data.username)
-                put("password", data.password)
+                put("password", "")
                 put("robo_id", data.roboId)
                 put("neuralink_no", data.neuralinkNo)
                 put("teleportation_id", data.teleportationId)
