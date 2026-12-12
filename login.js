@@ -13235,14 +13235,44 @@ async function populateRecentChatsList() {
     }
   }
 
-  function selectAdminUser(selectedUsername) {
+  async function selectAdminUser(selectedUsername) {
     if (!isAdmin || !selectedUsername || selectedUsername === username) return;
     const targetUsername = selectedUsername.trim();
-    localStorage.setItem('chat_username', targetUsername);
-    localStorage.setItem('user_is_admin', 'true');
-    sessionStorage.setItem('session_valid', 'true');
-    markPageReload();
-    window.location.reload();
+    const targetUserId = localStorage.getItem(`chat_userId_${targetUsername}`) ||
+      `user_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+    localStorage.setItem(`chat_userId_${targetUsername}`, targetUserId);
+
+    try {
+      if (!messengerAuth.currentUser) throw new Error('Sign in again before switching users.');
+      const idToken = await messengerAuth.currentUser.getIdToken();
+      const response = await fetch(`${PUSH_SERVER_URL}/messenger/admin/switch-user`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${idToken}`
+        },
+        cache: 'no-store',
+        body: JSON.stringify({ username: targetUsername, deviceUserId: targetUserId })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.customToken) {
+        throw new Error(result.error || 'Could not switch the viewed user.');
+      }
+
+      await messengerAuth.signInWithCustomToken(result.customToken);
+      username = String(result.username || targetUsername).trim();
+      userId = targetUserId;
+      currentDeviceId = '';
+      currentDeviceLabel = '';
+      localStorage.setItem('chat_username', username);
+      localStorage.setItem('user_is_admin', 'true');
+      sessionStorage.setItem('session_valid', 'true');
+      markPageReload();
+      window.location.reload();
+    } catch (error) {
+      console.error('Admin user switch failed:', error);
+      showNotification(error.message || 'Could not switch the viewed user.', true);
+    }
   }
 
   function openAdminUsersModal() {
