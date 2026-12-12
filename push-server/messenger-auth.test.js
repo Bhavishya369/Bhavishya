@@ -22,7 +22,7 @@ function makeDb(initial = {}) {
     ref(path) {
       return {
         async once() {
-          const value = path.split('/').reduce((current, key) => current && current[key], values);
+          const value = path ? path.split('/').reduce((current, key) => current && current[key], values) : values;
           return { val: () => value ?? null, exists: () => value !== undefined && value !== null };
         },
         async set(value) {
@@ -31,6 +31,16 @@ function makeDb(initial = {}) {
           let node = values;
           for (const part of parts.slice(0, -1)) node = node[part] ||= {};
           node[parts[parts.length - 1]] = value;
+        },
+        async update(updates) {
+          writes.push({ path, value: updates });
+          for (const [relativePath, value] of Object.entries(updates)) {
+            const fullPath = [path, relativePath].filter(Boolean).join('/');
+            const parts = fullPath.split('/');
+            let node = values;
+            for (const part of parts.slice(0, -1)) node = node[part] ||= {};
+            node[parts[parts.length - 1]] = value;
+          }
         }
       };
     }
@@ -143,6 +153,70 @@ test('individual password overrides the common password', async () => {
   assert.equal(personal.statusCode, 200);
   assert.equal(db.writes.filter(write => write.path.endsWith('/loginCredential')).length, 1);
   assert.equal(db.writes.find(write => write.path.endsWith('/loginCredential')).value.hashVersion, 2);
+});
+
+test('admin login uses a separate Firebase identity', async () => {
+  const db = makeDb({ secretCode: 'shared-secret', secretCode2: 'admin-secret', users: {} });
+  let issuedUid = '';
+  const auth = { async createCustomToken(uid) { issuedUid = uid; return 'admin-token'; } };
+  const routes = makeApp({ firebaseDb: db, firebaseAuth: auth });
+  const response = await call(routes.get('/messenger/login'), { username: 'Alice', password: 'admin-secret' });
+  assert.equal(response.statusCode, 200);
+  assert.equal(issuedUid, 'messenger_admin');
+  assert.equal(db.writes.length, 0);
+});
+
+test('username rename preserves the password and redirects old username logins', async () => {
+  const salt = 'rename-salt';
+  const originalUid = 'msg_existing_account';
+  const db = makeDb({
+    secretCode: 'shared-secret',
+    secretCode2: 'admin-secret',
+    users: {
+      alice: {
+        username: 'Alice',
+        messengerUid: originalUid,
+        loginCredential: { salt, passwordHash: hashLegacyPassword('personal-pass', salt) },
+        settings: { theme: 'dark' }
+      }
+    }
+  });
+  let latestClaims;
+  const auth = {
+    async verifyIdToken(token) {
+      assert.equal(token, 'old-id-token');
+      return {
+        uid: originalUid,
+        messenger: true,
+        userKey: 'alice',
+        username: 'Alice',
+        channel: '042',
+        admin: false,
+        deviceUserId: 'device_123'
+      };
+    },
+    async createCustomToken(uid, claims) {
+      assert.equal(uid, originalUid);
+      latestClaims = claims;
+      return 'renamed-token';
+    }
+  };
+  const routes = makeApp({ firebaseDb: db, firebaseAuth: auth });
+  const renamed = await call(routes.get('/messenger/rename'), { username: 'Alice New' }, {
+    headers: { authorization: 'Bearer old-id-token' }
+  });
+  assert.equal(renamed.statusCode, 200);
+  assert.equal(renamed.body.username, 'Alice New');
+  assert.equal(latestClaims.userKey, 'alice_new');
+  assert.equal(db.values.users.alice.renamedTo, 'Alice New');
+  assert.equal(db.values.users.alice_new.messengerUid, originalUid);
+  assert.equal(db.values.users.alice_new.settings.theme, 'dark');
+
+  const login = await call(routes.get('/messenger/login'), { username: 'Alice', password: 'personal-pass' });
+  assert.equal(login.statusCode, 200);
+  assert.equal(login.body.username, 'Alice New');
+  assert.equal(latestClaims.userKey, 'alice_new');
+  assert.equal(latestClaims.username, 'Alice New');
 });
 
 test('admin password issues an admin token for the admin channel', async () => {
