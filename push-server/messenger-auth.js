@@ -337,6 +337,7 @@ function registerMessengerAuthRoutes(app, config = {}) {
         admin: isAdmin,
         deviceUserId: deviceUserId || ''
       };
+      if (username !== effectiveUsername) claims.previousUsername = username;
       await migrateLegacyChatChannels(firebaseDb);
       const customToken = await firebaseAuth.createCustomToken(uid, claims);
       return res.json({ ok: true, customToken, username: effectiveUsername, channel, isAdmin });
@@ -375,7 +376,8 @@ function registerMessengerAuthRoutes(app, config = {}) {
           username: newUsername,
           channel: typeof decoded.channel === 'string' ? decoded.channel : 'admin',
           admin: true,
-          deviceUserId: typeof decoded.deviceUserId === 'string' ? decoded.deviceUserId : ''
+          deviceUserId: typeof decoded.deviceUserId === 'string' ? decoded.deviceUserId : '',
+          previousUsername: decoded.username
         });
         return res.json({ ok: true, customToken, username: newUsername });
       }
@@ -419,7 +421,8 @@ function registerMessengerAuthRoutes(app, config = {}) {
         username: newUsername,
         channel: typeof decoded.channel === 'string' ? decoded.channel : 'general',
         admin: decoded.admin === true,
-        deviceUserId: typeof decoded.deviceUserId === 'string' ? decoded.deviceUserId : ''
+        deviceUserId: typeof decoded.deviceUserId === 'string' ? decoded.deviceUserId : '',
+        previousUsername: decoded.username
       };
       const customToken = await firebaseAuth.createCustomToken(decoded.uid, claims);
       return res.json({ ok: true, customToken, username: newUsername });
