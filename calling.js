@@ -827,8 +827,12 @@
     if (!activeCall) return closeCall('Call ended');
     const callId = activeCall.callId;
     if (endingCallId === callId) return;
-    endingCallId = callId;
     const endButton = document.getElementById('callEnd');
+    if (endButton) {
+      endButton.dataset.lastEndCallId = callId;
+      endButton.dataset.lastEndCallStack = new Error('endCall invoked').stack || '';
+    }
+    endingCallId = callId;
     if (endButton) endButton.disabled = true;
     try {
       await api(`/calling/calls/${encodeURIComponent(callId)}/end`, { method: 'POST', body: {} });
