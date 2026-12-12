@@ -49,7 +49,7 @@ function makeDb(initial = {}) {
 
 function makeApp(config) {
   const routes = new Map();
-  registerMessengerAuthRoutes({ post: (path, handler) => routes.set(path, handler) }, config);
+  registerMessengerAuthRoutes({ post: (path, handler) => routes.set(path, handler), get: (path, handler) => routes.set('GET ' + path, handler) }, config);
   return routes;
 }
 
@@ -246,6 +246,36 @@ test('password change requires a messenger token and stores a scrypt hash', asyn
   assert.equal(response.statusCode, 200);
   assert.equal(db.values.users.alice.loginCredential.hashVersion, 2);
   assert.equal((await verifyCredential('strong-pass-123', db.values.users.alice.loginCredential)).valid, true);
+});
+
+test('shared Better UI endpoint returns only public names and Better UI preferences', async () => {
+  const db = makeDb({
+    users: {
+      alice: {
+        username: 'Alice',
+        loginCredential: { salt: 'secret-salt', passwordHash: 'private-hash' },
+        fcmToken: 'private-fcm-token',
+        devices: { phone: { playerId: 'private-player-id' } },
+        settings: { betterUi: { enabled: true, accent: 'blue' }, theme: 'dark' }
+      },
+      bob: { username: 'Bob', settings: { theme: 'light' } }
+    }
+  });
+  const auth = {
+    async verifyIdToken(token) {
+      assert.equal(token, 'settings-id-token');
+      return { messenger: true, userKey: 'alice' };
+    }
+  };
+  const routes = makeApp({ firebaseDb: db, firebaseAuth: auth });
+  const response = await call(routes.get('GET /messenger/public-settings'), {}, {
+    headers: { authorization: 'Bearer settings-id-token' }
+  });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body.users.alice, { username: 'Alice', betterUi: { enabled: true, accent: 'blue' } });
+  assert.deepEqual(response.body.users.bob, { username: 'Bob', betterUi: null });
+  assert.equal(JSON.stringify(response.body).includes('private-hash'), false);
+  assert.equal(JSON.stringify(response.body).includes('private-fcm-token'), false);
 });
 
 test('login endpoint rate-limits repeated attempts for one username and IP', async () => {
