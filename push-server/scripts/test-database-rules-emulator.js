@@ -82,8 +82,10 @@ async function main() {
     }));
     await assertSucceeds(set(ref(alice, 'chat/g1/text'), 'Edited by Alice'));
     await assertFails(set(ref(alice, 'chat/g2/text'), 'Edited by Alice'));
-    await assertSucceeds(remove(ref(alice, 'chat/g2')));
+    await assertFails(remove(ref(alice, 'chat/g2')));
+    await assertSucceeds(remove(ref(alice, 'chat/g1')));
     await assertFails(remove(ref(alice, 'chat/c1')));
+    await assertSucceeds(set(ref(alice, 'chat/g2/seenBy/alice'), { name: 'Alice' }));
     await assertFails(set(ref(alice, 'chat/g1/seenBy/bob'), { name: 'Bob' }));
 
     await assertSucceeds(get(ref(alice, 'reactions/g1')));
@@ -109,11 +111,20 @@ async function main() {
     }));
 
     await assertSucceeds(get(ref(alice, 'users/alice/settings')));
+    await assertFails(get(ref(alice, 'users/alice')));
+    await assertFails(get(ref(alice, 'users/alice/loginCredential')));
+    await assertFails(get(ref(alice, 'users/alice/messengerUid')));
     await assertFails(get(ref(alice, 'users')));
     await assertFails(get(ref(alice, 'users/bob/settings')));
     await assertSucceeds(get(ref(alice, 'users/bob/settings/profileImage')));
     await assertSucceeds(set(ref(alice, 'users/alice/settings'), { theme: 'dark' }));
     await assertFails(set(ref(alice, 'users/bob/settings'), { theme: 'dark' }));
+    await assertSucceeds(set(ref(alice, 'users/alice/username'), 'Alice'));
+    await assertFails(set(ref(alice, 'users/alice/username'), 'Bob'));
+    await assertSucceeds(set(ref(alice, 'users/alice/channel'), 'general'));
+    await assertFails(set(ref(alice, 'users/alice/channel'), '042'));
+    await assertSucceeds(set(ref(alice, 'users/alice/devices/tablet'), { playerId: 'new-token' }));
+    await assertFails(set(ref(alice, 'users/bob/devices/tablet'), { playerId: 'forged-token' }));
     await assertFails(set(ref(alice, 'users/alice/loginCredential'), { passwordHash: 'forged' }));
     await assertFails(set(ref(alice, 'users/alice/messengerUid'), 'forged-uid'));
 
@@ -124,7 +135,7 @@ async function main() {
 
     for (const path of [
       'secretCode', 'secretCode2', 'loginAttempts',
-      'messengerCredentials/alice', '_private',
+      'messengerCredentials/alice', 'messengerSecrets/sharedPassword', '_private',
       'calling/calls/call1', 'privateChannelMessages/123/message1'
     ]) {
       await assertFails(get(ref(alice, path)));
