@@ -47,6 +47,10 @@
         "devices": {
           ".read": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
           ".write": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)"
+        },
+        "lastChatVisitAt": {
+          ".read": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)",
+          ".write": "auth != null && (auth.token.admin == true || auth.token.userKey == $userKey)"
         }
       }
     },
