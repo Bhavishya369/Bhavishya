@@ -465,7 +465,8 @@ function registerMessengerAuthRoutes(app, config = {}) {
         username: decoded.username,
         channel,
         admin: decoded.admin === true,
-        deviceUserId: typeof decoded.deviceUserId === 'string' ? decoded.deviceUserId : ''
+        deviceUserId: typeof decoded.deviceUserId === 'string' ? decoded.deviceUserId : '',
+        previousUsername: typeof decoded.previousUsername === 'string' ? decoded.previousUsername : ''
       });
       return res.json({ ok: true, customToken, channel });
     } catch (error) {
