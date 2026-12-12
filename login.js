@@ -4662,7 +4662,7 @@ async function checkSecretAndProceed(data) {
       const previousChannel = localStorage.getItem('user_channel') || 'general';
       localStorage.setItem(
         'previous_user_channel',
-        /^p-\\d{3}$/.test(previousChannel) ? 'general' : previousChannel
+        /^p-\d{3}$/.test(previousChannel) ? 'general' : previousChannel
       );
       localStorage.setItem('chat_username', username);
       localStorage.setItem('user_channel', userChannel);
