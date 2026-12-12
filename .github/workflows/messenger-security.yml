@@ -1,0 +1,39 @@
+name: Messenger security migration checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "login.js"
+      - "push-server/**"
+      - ".github/workflows/messenger-security.yml"
+  push:
+    branches: [main]
+    paths:
+      - "login.js"
+      - "push-server/**"
+      - ".github/workflows/messenger-security.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  syntax-and-server-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check frontend and server syntax
+        run: |
+          node --check login.js
+          node --check push-server/index.js
+      - name: Run push-server tests
+        working-directory: push-server
+        run: |
+          npm install --ignore-scripts
+          npm test
