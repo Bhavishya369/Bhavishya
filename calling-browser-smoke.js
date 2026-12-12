@@ -426,7 +426,7 @@ async function runCancelSyncTest(alice, bob) {
   await startRingingCall(alice, bob);
   for (const [label, page] of [['Alice', alice], ['Bob', bob]]) {
     const endButton = page.locator('#callEnd');
-    if (await endButton.isDisabled()) throw new Error(`${type} ${label}: End Call stayed disabled after call acceptance`);
+    if (await endButton.isDisabled()) throw new Error(`Ringing cancellation ${label}: End Call stayed disabled before cancellation`);
   }
   await alice.locator('#callEnd').click();
   await alice.locator('#callingScreen').waitFor({ state: 'hidden' });
@@ -496,6 +496,12 @@ async function runCall(alice, bob, type) {
     }
   }
 
+  for (const [label, page] of [['Alice', alice], ['Bob', bob]]) {
+    const endButton = page.locator('#callEnd');
+    if (await endButton.isDisabled()) {
+      throw new Error(`${type} ${label}: End Call remained disabled after media connected`);
+    }
+  }
   await alice.locator('#callEnd').click();
   await Promise.all([
     alice.locator('#callingScreen').waitFor({ state: 'hidden' }),
