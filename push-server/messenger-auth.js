@@ -8,6 +8,7 @@ const SCRYPT_KEY_LENGTH = 64;
 const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 12;
+const LOGIN_IP_MAX_ATTEMPTS = 60;
 const PASSWORD_WINDOW_MS = 15 * 60 * 1000;
 const PASSWORD_MAX_ATTEMPTS = 5;
 
@@ -161,6 +162,7 @@ function registerMessengerAuthRoutes(app, config = {}) {
   const firebaseAuth = config.firebaseAuth || null;
   const timestamp = config.firebaseTimestamp || Date.now;
   const allowLogin = createRateLimiter(LOGIN_WINDOW_MS, LOGIN_MAX_ATTEMPTS);
+  const allowLoginByIp = createRateLimiter(LOGIN_WINDOW_MS, LOGIN_IP_MAX_ATTEMPTS);
   const allowPasswordChange = createRateLimiter(PASSWORD_WINDOW_MS, PASSWORD_MAX_ATTEMPTS);
   const allowReactionChanges = createRateLimiter(10 * 1000, 30);
   const allowPublicSettingsReads = createRateLimiter(60 * 1000, 20);
@@ -192,7 +194,7 @@ function registerMessengerAuthRoutes(app, config = {}) {
     }
 
     const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
-    if (!allowLogin(ip + ':' + userKey)) {
+    if (!allowLoginByIp(ip) || !allowLogin(ip + ':' + userKey)) {
       return res.status(429).json({ error: 'Too many login attempts. Please wait and try again.' });
     }
 
