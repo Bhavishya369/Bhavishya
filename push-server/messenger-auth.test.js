@@ -108,7 +108,8 @@ test('common password signs in to the requested channel and issues scoped claims
   assert.equal(issued.claims.userKey, 'alice');
   assert.equal(issued.claims.admin, false);
   assert.equal(issued.claims.deviceUserId, 'device_123');
-  assert.equal(db.writes.length, 0);
+  assert.equal(db.writes.length, 1);
+  assert.equal(db.writes[0].path, 'users/alice/messengerUid');
 });
 
 test('does not accept the shared password in another form field', async () => {
@@ -140,8 +141,8 @@ test('individual password overrides the common password', async () => {
 
   const personal = await call(routes.get('/messenger/login'), { username: 'Alice', password: 'personal-pass' });
   assert.equal(personal.statusCode, 200);
-  assert.equal(db.writes.length, 1);
-  assert.equal(db.writes[0].value.hashVersion, 2);
+  assert.equal(db.writes.filter(write => write.path.endsWith('/loginCredential')).length, 1);
+  assert.equal(db.writes.find(write => write.path.endsWith('/loginCredential')).value.hashVersion, 2);
 });
 
 test('admin password issues an admin token for the admin channel', async () => {
