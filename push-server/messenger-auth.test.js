@@ -10,21 +10,41 @@ const {
   hashPassword,
   verifyCredential,
   createMessengerUid,
-  registerMessengerAuthRoutes
+  registerMessengerAuthRoutes,
+  migrateLegacyMessengerSecrets,
+  migrateLegacyChatChannels
 } = require('./messenger-auth');
 
 function makeDb(initial = {}) {
   const values = structuredClone(initial);
   const writes = [];
+  const readPath = path => path ? path.split('/').reduce((current, key) => current && current[key], values) : values;
+  const makeSnapshot = value => ({
+    val: () => value ?? null,
+    exists: () => value !== undefined && value !== null,
+    forEach(callback) {
+      Object.entries(value || {}).forEach(([key, childValue]) => callback({ key, val: () => childValue }));
+    }
+  });
   return {
     values,
     writes,
-    ref(path) {
-      return {
+    ref(path = '') {
+      const queryOptions = {};
+      const ref = {
         async once() {
-          const value = path ? path.split('/').reduce((current, key) => current && current[key], values) : values;
-          return { val: () => value ?? null, exists: () => value !== undefined && value !== null };
+          let value = readPath(path);
+          if (queryOptions.orderByChild && queryOptions.hasEqualTo) {
+            const entries = Object.entries(value || {}).filter(([, childValue]) =>
+              (childValue && childValue[queryOptions.orderByChild]) === queryOptions.equalTo
+            ).slice(0, queryOptions.limitToFirst || Infinity);
+            value = Object.fromEntries(entries);
+          }
+          return makeSnapshot(value);
         },
+        orderByChild(child) { queryOptions.orderByChild = child; return ref; },
+        equalTo(value) { queryOptions.equalTo = value; queryOptions.hasEqualTo = true; return ref; },
+        limitToFirst(limit) { queryOptions.limitToFirst = limit; return ref; },
         async set(value) {
           writes.push({ path, value });
           const parts = path.split('/');
@@ -107,6 +127,36 @@ test('normalizes usernames and maps all supported channel forms', () => {
   assert.equal(extractChannel('P-123'), 'p-123');
   assert.equal(extractChannel('not-a-channel'), 'general');
   assert.match(createMessengerUid('alice'), /^msg_[a-f0-9]{64}$/);
+});
+
+test('migrates legacy messenger secrets to server-only storage', async () => {
+  const db = makeDb({ secretCode: 'shared-secret', secretCode2: 'admin-secret' });
+  const result = await migrateLegacyMessengerSecrets(db);
+  assert.equal(result.migrated, true);
+  assert.equal(db.values.messengerSecrets.sharedPassword, 'shared-secret');
+  assert.equal(db.values.messengerSecrets.adminPassword, 'admin-secret');
+  assert.equal(db.values.secretCode, undefined);
+  assert.equal(db.values.secretCode2, undefined);
+  assert.equal(db.values._private.messengerSecretsMigrationV1, true);
+  assert.equal((await migrateLegacyMessengerSecrets(db)).migrated, false);
+});
+
+test('migrates legacy messages without a channel into General in bounded batches', async () => {
+  const db = makeDb({
+    chat: {
+      old1: { text: 'legacy one' },
+      old2: { text: 'legacy two', channel: '' },
+      channel42: { text: 'private channel', channel: '042' }
+    }
+  });
+  const result = await migrateLegacyChatChannels(db, 1);
+  assert.equal(result.migrated, true);
+  assert.equal(result.messages, 2);
+  assert.equal(db.values.chat.old1.channel, 'general');
+  assert.equal(db.values.chat.old2.channel, 'general');
+  assert.equal(db.values.chat.channel42.channel, '042');
+  assert.equal(db.values._private.chatChannelMigrationV1, true);
+  assert.equal((await migrateLegacyChatChannels(db)).migrated, false);
 });
 
 test('verifies legacy and scrypt password credentials', async () => {
