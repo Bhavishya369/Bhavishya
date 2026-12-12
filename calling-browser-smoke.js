@@ -492,6 +492,11 @@ async function runCall(alice, bob, type) {
     }
   }
 
+  console.log('CALL_END_STATE', JSON.stringify(await alice.locator('#callEnd').evaluate(el => ({
+    disabled: el.disabled,
+    lastEndCallId: el.dataset.lastEndCallId || '',
+    lastEndCallStack: el.dataset.lastEndCallStack || ''
+  }))));
   await alice.locator('#callEnd').click();
   await Promise.all([
     alice.locator('#callingScreen').waitFor({ state: 'hidden' }),
