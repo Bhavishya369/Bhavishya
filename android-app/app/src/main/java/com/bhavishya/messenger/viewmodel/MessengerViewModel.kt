@@ -270,31 +270,47 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun restoreExistingSessionIfValid() {
         val saved = prefs.getSavedSession() ?: return
-        chatCacheKey = prefs.getChatCacheSessionKey(saved.username)
-        val cachedSettings = prefs.getCachedUserSettings(saved.username)
-        val selfSafeKey = StringNormalizer.getFirebaseSafeUserKey(saved.username)
-        val initialProfiles = buildMap {
-            val img = cachedSettings.profileImage.ifBlank { prefs.getCachedProfileImage(selfSafeKey).orEmpty() }
-            if (img.isNotBlank()) put(selfSafeKey, img)
-        }
-        _uiState.update {
-            it.copy(
-                session = saved,
-                currentDeviceNotificationsEnabled = prefs.isCurrentDeviceNotificationsEnabled(),
-                settings = cachedSettings,
-                userProfileImages = initialProfiles
-            )
-        }
-        if (StringNormalizer.isPrivateChannelId(saved.userChannel)) {
-            val pSess = prefs.getPrivateChannelSession(saved.userChannel)
-            if (pSess != null) {
-                currentPrivateSession = pSess
-                enterMessengerAndStartLoader()
-            } else {
-                _uiState.update { it.copy(route = AppRoute.PrivateChannelGate(saved.userChannel)) }
+        viewModelScope.launch {
+            val hasFirebaseUser = firebaseRepo.awaitMessengerAuth()
+            val claims = if (hasFirebaseUser) firebaseRepo.getMessengerClaims() else emptyMap()
+            val validSession = claims["messenger"] == true &&
+                claims["username"] == saved.username &&
+                claims["admin"] == saved.isAdmin &&
+                (claims["admin"] == true || claims["channel"] == saved.userChannel) &&
+                claims["deviceUserId"] == saved.userId
+
+            if (!validSession) {
+                firebaseRepo.signOutMessenger()
+                prefs.clearSession()
+                return@launch
             }
-        } else {
-            enterMessengerAndStartLoader()
+
+            chatCacheKey = prefs.getChatCacheSessionKey(saved.username)
+            val cachedSettings = prefs.getCachedUserSettings(saved.username)
+            val selfSafeKey = StringNormalizer.getFirebaseSafeUserKey(saved.username)
+            val initialProfiles = buildMap {
+                val img = cachedSettings.profileImage.ifBlank { prefs.getCachedProfileImage(selfSafeKey).orEmpty() }
+                if (img.isNotBlank()) put(selfSafeKey, img)
+            }
+            _uiState.update {
+                it.copy(
+                    session = saved,
+                    currentDeviceNotificationsEnabled = prefs.isCurrentDeviceNotificationsEnabled(),
+                    settings = cachedSettings,
+                    userProfileImages = initialProfiles
+                )
+            }
+            if (StringNormalizer.isPrivateChannelId(saved.userChannel)) {
+                val pSess = prefs.getPrivateChannelSession(saved.userChannel)
+                if (pSess != null) {
+                    currentPrivateSession = pSess
+                    enterMessengerAndStartLoader()
+                } else {
+                    _uiState.update { it.copy(route = AppRoute.PrivateChannelGate(saved.userChannel)) }
+                }
+            } else {
+                enterMessengerAndStartLoader()
+            }
         }
     }
 
