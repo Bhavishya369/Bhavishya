@@ -237,6 +237,15 @@ class NetworkRepository {
             )
         }
 
+    suspend fun fetchSharedBetterUiSettings(idToken: String): JSONObject =
+        withContext(Dispatchers.IO) {
+            executePrivateJson(
+                "/messenger/public-settings",
+                method = "GET",
+                bearerToken = idToken
+            )
+        }
+
     // ---- Private Channels API ----
 
     private fun executePrivateJson(
