@@ -51,7 +51,7 @@ function makeDb(initial = {}) {
             else node[parts[parts.length - 1]] = value;
           }
         },
-        async transaction(updater) {
+        transaction: async function (updater) {
           const parts = path.split('/');
           let node = values;
           for (const part of parts.slice(0, -1)) node = node[part] ||= {};
