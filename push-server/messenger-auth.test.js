@@ -280,6 +280,59 @@ test('admin password issues an admin token for the admin channel', async () => {
   assert.equal(claims.channel, 'admin');
 });
 
+test('admin can switch the viewed username without changing the admin identity', async () => {
+  const db = makeDb({ users: { bob: { username: 'Bob' } } });
+  let issued;
+  const auth = {
+    async verifyIdToken(token) {
+      assert.equal(token, 'admin-id-token');
+      return {
+        uid: 'messenger_admin',
+        messenger: true,
+        admin: true,
+        userKey: 'alice',
+        username: 'Alice',
+        channel: 'admin',
+        deviceUserId: 'device_alice'
+      };
+    },
+    async createCustomToken(uid, claims) {
+      issued = { uid, claims };
+      return 'switched-admin-token';
+    }
+  };
+  const routes = makeApp({ firebaseDb: db, firebaseAuth: auth });
+  const response = await call(routes.get('/messenger/admin/switch-user'), {
+    username: 'Bob',
+    deviceUserId: 'device_bob'
+  }, { headers: { authorization: 'Bearer admin-id-token' } });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.customToken, 'switched-admin-token');
+  assert.equal(response.body.username, 'Bob');
+  assert.equal(issued.uid, 'messenger_admin');
+  assert.equal(issued.claims.userKey, 'bob');
+  assert.equal(issued.claims.username, 'Bob');
+  assert.equal(issued.claims.admin, true);
+  assert.equal(issued.claims.channel, 'admin');
+  assert.equal(issued.claims.deviceUserId, 'device_bob');
+});
+
+test('non-admin cannot use admin user switching', async () => {
+  const db = makeDb({ users: { bob: { username: 'Bob' } } });
+  const auth = {
+    async verifyIdToken() {
+      return { uid: 'msg_alice', messenger: true, admin: false, userKey: 'alice' };
+    }
+  };
+  const routes = makeApp({ firebaseDb: db, firebaseAuth: auth });
+  const response = await call(routes.get('/messenger/admin/switch-user'), {
+    username: 'Bob',
+    deviceUserId: 'device_bob'
+  }, { headers: { authorization: 'Bearer user-id-token' } });
+  assert.equal(response.statusCode, 403);
+});
+
 test('password change requires a messenger token and stores a scrypt hash', async () => {
   const db = makeDb({ users: { alice: {} } });
   const auth = {
