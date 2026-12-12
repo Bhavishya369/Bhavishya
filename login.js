@@ -3155,10 +3155,11 @@ function markChatVisited() {
 
   if (username && db) {
     const safeKey = getFirebaseSafeUserKey(username);
-    db.ref(`users/${safeKey}`).update({
-      chatNotificationSentSinceLastVisit: false,
-      lastChatVisitAt: lastChatVisitAt
-    }).catch(() => {});
+    const userRef = db.ref(`users/${safeKey}`);
+    Promise.all([
+      userRef.child('chatNotificationSentSinceLastVisit').set(false),
+      userRef.child('lastChatVisitAt').set(lastChatVisitAt)
+    ]).catch(() => {});
   }
 }
 
@@ -6789,22 +6790,21 @@ async function initializeChatApp() {
       try {
         await Promise.all([
           userStatusRef.onDisconnect().remove(),
-          userRef.onDisconnect().update({
-            online: false,
-            lastSeen: firebase.database.ServerValue.TIMESTAMP,
-            notifyWhenOffline: true
-          })
+          userRef.child('online').onDisconnect().set(false),
+          userRef.child('lastSeen').onDisconnect().set(firebase.database.ServerValue.TIMESTAMP),
+          userRef.child('notifyWhenOffline').onDisconnect().set(true)
         ]);
 
+        const userPresenceUpdates = {
+          username: username,
+          lastSeen: null,
+          online: true,
+          channel: userChannel,
+          notifyWhenOffline: false,
+          chatNotificationSentSinceLastVisit: false
+        };
         await Promise.all([
-          userRef.update({
-            username: username,
-            lastSeen: null,
-            online: true,
-            channel: userChannel,
-            notifyWhenOffline: false,
-            chatNotificationSentSinceLastVisit: false
-          }),
+          ...Object.entries(userPresenceUpdates).map(([field, value]) => userRef.child(field).set(value)),
           userStatusRef.set({
             username: username,
             userId: userId,
@@ -6826,7 +6826,8 @@ async function initializeChatApp() {
               isAdmin,
               channel: userChannel
             }),
-            userRef.update({ online: true, lastSeen: null })
+            userRef.child('online').set(true),
+            userRef.child('lastSeen').set(null)
           ])
             .catch((error) => console.error('Unable to refresh user presence:', error));
         }, PRESENCE_HEARTBEAT_INTERVAL_MS);
@@ -6841,11 +6842,9 @@ async function initializeChatApp() {
       try {
         await Promise.all([
           userStatusRef.remove(),
-          userRef.update({
-            online: false,
-            lastSeen: firebase.database.ServerValue.TIMESTAMP,
-            notifyWhenOffline: true
-          })
+          userRef.child('online').set(false),
+          userRef.child('lastSeen').set(firebase.database.ServerValue.TIMESTAMP),
+          userRef.child('notifyWhenOffline').set(true)
         ]);
       } catch (error) {
         console.error('Unable to mark user offline:', error);
