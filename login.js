@@ -13855,7 +13855,7 @@ async function populateRecentChatsList() {
   });
 
   // Back to login function
-  function backToLogin() {
+  async function backToLogin() {
     finalizeActivityRegistration();
     stopPresenceMonitoring();
     updateUserPresence(false);
@@ -13881,6 +13881,7 @@ async function populateRecentChatsList() {
     localStorage.removeItem('user_is_admin');
     localStorage.removeItem('from_admin');
     sessionStorage.removeItem('session_valid'); // Clear session validation
+    await messengerAuth.signOut().catch(error => console.warn('Messenger sign-out failed:', error));
 
     window.location.href = 'login.html';
   }
@@ -13900,6 +13901,7 @@ async function populateRecentChatsList() {
       localStorage.removeItem('user_channel');
       localStorage.removeItem('user_is_admin');
       localStorage.removeItem('from_admin');
+      messengerAuth.signOut().catch(error => console.warn('Messenger sign-out failed:', error));
       window.location.href = 'login.html';
     });
   }
@@ -14041,16 +14043,37 @@ function updateLoginBackground() {
 window.addEventListener('online', updateLoginBackground);
 window.addEventListener('offline', updateLoginBackground);
 
+function waitForMessengerAuthUser() {
+  return new Promise(resolve => {
+    let unsubscribe = () => {};
+    unsubscribe = messengerAuth.onAuthStateChanged(
+      user => { unsubscribe(); resolve(user); },
+      () => { unsubscribe(); resolve(null); }
+    );
+  });
+}
+
 window.addEventListener("DOMContentLoaded", async () => {
   updateLoginBackground();
   // Check if user is already logged in AND session is still valid
   const storedUsername = localStorage.getItem('chat_username');
-  const isSessionValid = sessionStorage.getItem('session_valid') === 'true';
-  
-  // Only auto-login if BOTH conditions are true:
-  // 1. Username is stored in localStorage (from previous session)
-  // 2. Session is still valid (user didn't close browser/tab)
-  if (storedUsername && isSessionValid) {
+  let isSessionValid = sessionStorage.getItem('session_valid') === 'true';
+  const messengerUser = await waitForMessengerAuthUser();
+
+  // A localStorage username is not proof of login: require the matching Firebase identity.
+  if (storedUsername && isSessionValid && messengerUser) {
+    const tokenResult = await messengerUser.getIdTokenResult().catch(() => null);
+    const claims = tokenResult?.claims || {};
+    if (claims.messenger !== true || claims.messengerUsername !== storedUsername.trim()) {
+      await messengerAuth.signOut().catch(() => {});
+      isSessionValid = false;
+    }
+  } else {
+    isSessionValid = false;
+  }
+
+  // Only restore the app when both the tab session and server-issued identity are valid.
+  if (storedUsername && isSessionValid && messengerUser) {
     // User is already logged in, restore session
     username = storedUsername.trim();
     
