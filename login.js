@@ -4665,6 +4665,28 @@ function createLinkPreviewHTML(previewData) {
   `;
 }
 
+async function saveUserPassword(password) {
+  const value = String(password || '');
+  if (value.length < 8 || value.length > 128) {
+    throw new Error('Choose a password between 8 and 128 characters.');
+  }
+  const user = messengerAuth.currentUser;
+  if (!user) throw new Error('Sign in again before changing your password.');
+  const idToken = await user.getIdToken();
+  const response = await fetch(`${PUSH_SERVER_URL}/messenger/password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${idToken}`
+    },
+    cache: 'no-store',
+    body: JSON.stringify({ password: value })
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Could not update the secure password.');
+  return true;
+}
+
 async function checkSecretAndProceed(data) {
   const form = document.getElementById('login-form');
   try {
