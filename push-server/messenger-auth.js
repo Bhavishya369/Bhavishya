@@ -313,24 +313,32 @@ function registerMessengerAuthRoutes(app, config = {}) {
         return res.json({ ok: true, customToken, username: newUsername });
       }
       if (newUserKey !== oldUserKey) {
-        const [oldSnapshot, targetSnapshot] = await Promise.all([
+        const [oldSnapshot, targetSnapshot, oldCredentialsSnapshot, targetCredentialsSnapshot] = await Promise.all([
           firebaseDb.ref('users/' + oldUserKey).once('value'),
-          firebaseDb.ref('users/' + newUserKey).once('value')
+          firebaseDb.ref('users/' + newUserKey).once('value'),
+          firebaseDb.ref('messengerCredentials/' + oldUserKey).once('value'),
+          firebaseDb.ref('messengerCredentials/' + newUserKey).once('value')
         ]);
         const oldRecord = oldSnapshot.val() || {};
         const targetRecord = targetSnapshot.val() || {};
-        if (targetSnapshot.exists() && targetRecord.messengerUid !== decoded.uid) {
+        const oldCredentials = oldCredentialsSnapshot.val() || {};
+        const targetCredentials = targetCredentialsSnapshot.val() || {};
+        if (targetSnapshot.exists() && targetCredentials.messengerUid !== decoded.uid) {
           return res.status(409).json({ error: 'That username is already in use.' });
         }
 
-        const mergedRecord = Object.assign({}, targetRecord, oldRecord, {
-          username: newUsername,
+        const mergedRecord = Object.assign({}, targetRecord, oldRecord, { username: newUsername });
+        delete mergedRecord.loginCredential;
+        delete mergedRecord.messengerUid;
+        const mergedCredentials = Object.assign({}, targetCredentials, oldCredentials, {
           messengerUid: decoded.uid
         });
         const updates = {};
         updates['users/' + newUserKey] = mergedRecord;
         updates['users/' + oldUserKey + '/renamedTo'] = newUsername;
         updates['users/' + oldUserKey + '/renamedAt'] = Date.now();
+        updates['messengerCredentials/' + newUserKey] = mergedCredentials;
+        updates['messengerCredentials/' + oldUserKey] = null;
         await firebaseDb.ref().update(updates);
       } else {
         await firebaseDb.ref('users/' + oldUserKey + '/username').set(newUsername);
