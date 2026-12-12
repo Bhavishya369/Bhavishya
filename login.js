@@ -7759,10 +7759,7 @@ async function populateRecentChatsList() {
         generalLi.addEventListener('click', () => {
           if (userChannel !== 'general') {
             if (confirm('Switch to General Chat?')) {
-              userChannel = 'general';
-              localStorage.setItem('user_channel', 'general');
-              markPageReload();
-              window.location.reload();
+              switchMessengerChannel('general');
             }
           }
         });
@@ -7781,10 +7778,7 @@ async function populateRecentChatsList() {
             channelLi.addEventListener('click', () => {
               if (userChannel !== channel) {
                 if (confirm(`Switch to Channel CH-${channel}?`)) {
-                  userChannel = channel;
-                  localStorage.setItem('user_channel', channel);
-                  markPageReload();
-                  window.location.reload();
+                  switchMessengerChannel(channel);
                 }
               }
             });
@@ -7803,10 +7797,7 @@ async function populateRecentChatsList() {
         adminLi.addEventListener('click', () => {
           if (userChannel !== 'admin') {
             if (confirm('Switch to Admin Panel?')) {
-              userChannel = 'admin';
-              localStorage.setItem('user_channel', 'admin');
-              markPageReload();
-              window.location.reload();
+              switchMessengerChannel('admin');
             }
           }
         });
@@ -7830,10 +7821,7 @@ async function populateRecentChatsList() {
     const channelCode = joinChannelInput.value.trim();
     if (channelCode && /^\d{3}$/.test(channelCode)) {
       if (confirm(`Join Channel CH-${channelCode}?`)) {
-        userChannel = channelCode;
-        localStorage.setItem('user_channel', channelCode);
-        markPageReload();
-        window.location.reload();
+        switchMessengerChannel(channelCode);
       }
     } else {
       showNotification('Please enter a valid 3-digit channel code (e.g., 100)', true);
@@ -12464,10 +12452,7 @@ async function populateRecentChatsList() {
       showNotification('You are already in Admin Panel.');
     } else {
       if (confirm('Switch to Admin Panel?')) {
-        userChannel = 'admin';
-        localStorage.setItem('user_channel', 'admin');
-        markPageReload();
-        window.location.reload();
+        switchMessengerChannel('admin');
       }
     }
   });
@@ -13740,26 +13725,12 @@ async function populateRecentChatsList() {
     document.querySelector('#clearChatModal .modal-body p').textContent = 'Are you sure you want to clear all messages from the current chat? This action cannot be undone.';
   });
 
-  confirmChannelBtn.addEventListener('click', () => {
+  confirmChannelBtn.addEventListener('click', async () => {
     const newChannel = channelCodeInput.value.trim();
-    if (newChannel) {
-      if (newChannel === 'general' || newChannel === 'admin' || /^\d{3}$/.test(newChannel) || /^p-\d{3}$/i.test(newChannel)) {
-        const normalizedChannel = /^p-\d{3}$/i.test(newChannel) ? newChannel.toLowerCase() : newChannel;
-        if (/^p-\d{3}$/.test(normalizedChannel)) {
-          localStorage.setItem(
-            'previous_user_channel',
-            /^p-\d{3}$/.test(userChannel) ? 'general' : userChannel
-          );
-        }
-        userChannel = normalizedChannel;
-        localStorage.setItem('user_channel', userChannel);
-        switchChannelModal.style.display = 'none';
-        markPageReload();
-        window.location.reload();
-      } else {
-        showNotification('Enter "general", "admin", a 3-digit channel, or p-XXX for a private channel.', true);
-      }
-    }
+    if (!newChannel) return;
+    const normalizedChannel = /^p-\d{3}$/i.test(newChannel) ? newChannel.toLowerCase() : newChannel;
+    const switched = await switchMessengerChannel(normalizedChannel);
+    if (switched) switchChannelModal.style.display = 'none';
   });
 
   cancelChannelBtn.addEventListener('click', () => {
@@ -14043,6 +14014,50 @@ function markSessionValid() {
 function markPageReload() {
   // Use localStorage instead of sessionStorage since it persists through reload
   localStorage.setItem('page_reload_in_progress', 'true');
+}
+
+async function switchMessengerChannel(requestedChannel) {
+  const requested = String(requestedChannel || '').trim();
+  const channel = /^p-\d{3}$/i.test(requested) ? requested.toLowerCase() : requested;
+  if (!['general', 'admin'].includes(channel) && !/^\d{3}$/.test(channel) && !/^p-\d{3}$/.test(channel)) {
+    showNotification('Enter "general", "admin", a 3-digit channel, or p-XXX.', true);
+    return false;
+  }
+
+  try {
+    if (!messengerAuth.currentUser) throw new Error('Sign in again before switching channels.');
+    const idToken = await messengerAuth.currentUser.getIdToken();
+    const response = await fetch(`${PUSH_SERVER_URL}/messenger/switch-channel`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${idToken}`
+      },
+      cache: 'no-store',
+      body: JSON.stringify({ channel })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.customToken) {
+      throw new Error(result.error || 'Could not switch channels.');
+    }
+
+    await messengerAuth.signInWithCustomToken(result.customToken);
+    if (/^p-\d{3}$/.test(channel)) {
+      const previousChannel = localStorage.getItem('user_channel') || userChannel || 'general';
+      localStorage.setItem('previous_user_channel',
+        /^p-\d{3}$/.test(previousChannel) ? 'general' : previousChannel);
+    }
+    userChannel = channel;
+    localStorage.setItem('user_channel', channel);
+    localStorage.setItem('user_is_admin', isAdmin ? 'true' : 'false');
+    markPageReload();
+    window.location.reload();
+    return true;
+  } catch (error) {
+    console.error('Channel switch failed:', error);
+    showNotification(error.message || 'Could not switch channels.', true);
+    return false;
+  }
 }
 
 // Clear session when browser/tab closes
