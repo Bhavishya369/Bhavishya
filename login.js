@@ -743,6 +743,23 @@ function pushChatMessage(message) {
   return messageRef.set(message);
 }
 
+async function saveUserPassword(password) {
+  if (!messengerAuth.currentUser) throw new Error('Sign in again before changing your password.');
+  const idToken = await messengerAuth.currentUser.getIdToken();
+  const response = await fetch(`${PUSH_SERVER_URL}/messenger/password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${idToken}`
+    },
+    cache: 'no-store',
+    body: JSON.stringify({ password })
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Could not update your password.');
+  return result;
+}
+
 async function markPublicMessagesSeen(messageKeys) {
   const keys = [...new Set((messageKeys || []).filter(Boolean))].slice(0, 100);
   if (!keys.length || !messengerAuth.currentUser) return;
