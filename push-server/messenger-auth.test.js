@@ -440,3 +440,17 @@ test('login endpoint rate-limits repeated attempts for one username and IP', asy
   }
   assert.equal(last.statusCode, 429);
 });
+
+test('login endpoint rate-limits attempts across different usernames from one IP', async () => {
+  const db = makeDb({ secretCode: 'right', secretCode2: '', users: {} });
+  const auth = { async createCustomToken() { return 'token'; } };
+  const routes = makeApp({ firebaseDb: db, firebaseAuth: auth });
+  let last;
+  for (let i = 0; i < 61; i++) {
+    last = await call(routes.get('/messenger/login'), {
+      username: `Guess${i}`,
+      password: 'wrong'
+    });
+  }
+  assert.equal(last.statusCode, 429);
+});
