@@ -300,6 +300,7 @@ let presenceHeartbeatTimer = null;
 const seenMessagesMarked = new Set();
 let currentMessages = {};
 let allMessageReactions = {};
+const messageReactionListeners = new Map();
 let isAdmin = false;
 let activitySessionRef = null;
 let activitySessionId = '';
@@ -2707,6 +2708,7 @@ async function appendInitialMessages(snapshot, progressOptions = {}, orderedEntr
     collectNode(messageDiv);
     currentMessages[key] = messageDiv;
     renderMessageReactions(key, msg.reactions || allMessageReactions[key] || {}, messageDiv);
+    displayMessageReactions(key);
     startupMessageRenderIndex += 1;
     batchCount += 1;
     if (!progressOptions.silent && startupMessageRenderIndex % renderBatchSize === 0) {
@@ -4993,7 +4995,27 @@ function closeExtendedEmojiPicker() {
   });
 }
 
-// Toggle reaction (add/remove)
+// Toggle reaction (add/remove) through the authenticated server.
+async function sendReactionUpdate(messageKey, emoji, action = 'toggle') {
+  if (!messengerAuth.currentUser) throw new Error('Sign in again to react.');
+  const idToken = await messengerAuth.currentUser.getIdToken();
+  const response = await fetch(`${PUSH_SERVER_URL}/messenger/reactions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${idToken}`
+    },
+    cache: 'no-store',
+    body: JSON.stringify({ messageKey, emoji, action })
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Failed to update reaction.');
+  allMessageReactions[messageKey] = result.reactions || {};
+  const messageDiv = currentMessages[messageKey] || document.querySelector(`[data-key="${messageKey}"]`);
+  renderMessageReactions(messageKey, allMessageReactions[messageKey], messageDiv);
+  return result.reactions || {};
+}
+
 function toggleReaction(messageKey, messageId, emoji) {
   if (!messageKey || !messageId || !emoji) return;
 
@@ -5019,55 +5041,48 @@ function toggleReaction(messageKey, messageId, emoji) {
     return;
   }
 
-  if (/^p-\d{3}$/.test(userChannel)) {
+  if (/^p-\\d{3}$/.test(userChannel)) {
     window.privateChannelToggleReaction?.(messageKey, emoji);
     return;
   }
 
-  const reactionsRef = db.ref(`reactions/${messageKey}`);
-  const currentUserReaction = `${username}:${userId}`;
-
-  reactionsRef.transaction((current) => {
-    const reactions = current && typeof current === 'object' ? { ...current } : {};
-    const users = Array.isArray(reactions[emoji]) ? [...reactions[emoji]] : [];
-    const index = users.indexOf(currentUserReaction);
-
-    if (index > -1) {
-      users.splice(index, 1);
-    } else {
-      users.push(currentUserReaction);
-    }
-
-    if (users.length > 0) {
-      reactions[emoji] = users;
-    } else {
-      delete reactions[emoji];
-    }
-
-    return Object.keys(reactions).length > 0 ? reactions : null;
-  }, (error, committed, snapshot) => {
-    if (error) {
+  sendReactionUpdate(messageKey, emoji, 'toggle')
+    .then(() => saveRecentReaction(emoji))
+    .catch(error => {
       console.error('Error saving message reaction:', error);
-      showNotification('Failed to save reaction. Please try again.', true);
-      return;
-    }
-    if (!committed) return;
-
-    saveRecentReaction(emoji);
-    renderMessageReactions(messageKey, snapshot.val() || {});
-  });
+      showNotification(error.message || 'Failed to save reaction. Please try again.', true);
+    });
 }
 
-// Display reactions on message
+// Subscribe only to reactions for messages the user is allowed to read.
 function displayMessageReactions(messageKey) {
-  const messageDiv = document.querySelector(`[data-key="${messageKey}"]`);
+  if (!messageKey || messageReactionListeners.has(messageKey)) return;
+  const messageDiv = currentMessages[messageKey] || document.querySelector(`[data-key="${messageKey}"]`);
   if (!messageDiv) return;
 
   const reactionsRef = db.ref(`reactions/${messageKey}`);
-
-  reactionsRef.once('value', (snapshot) => {
-    renderMessageReactions(messageKey, snapshot.val() || {});
+  const handler = snapshot => {
+    const reactions = snapshot.val() || {};
+    allMessageReactions[messageKey] = reactions;
+    const target = currentMessages[messageKey] || document.querySelector(`[data-key="${messageKey}"]`);
+    renderMessageReactions(messageKey, reactions, target);
+  };
+  reactionsRef.on('value', handler, error => {
+    console.error('Unable to load reactions for message:', messageKey, error);
   });
+  messageReactionListeners.set(messageKey, { ref: reactionsRef, handler });
+}
+
+function stopMessageReactionListener(messageKey) {
+  const listener = messageReactionListeners.get(messageKey);
+  if (!listener) return;
+  listener.ref.off('value', listener.handler);
+  messageReactionListeners.delete(messageKey);
+  delete allMessageReactions[messageKey];
+}
+
+function clearMessageReactionListeners() {
+  for (const messageKey of messageReactionListeners.keys()) stopMessageReactionListener(messageKey);
 }
 
 function renderMessageReactions(messageKey, reactions, messageDiv = document.querySelector(`[data-key="${messageKey}"]`)) {
@@ -5162,42 +5177,9 @@ function showReactionUsers(messageKey, emoji, users) {
 }
 
 function removeUserReaction(messageKey, emoji) {
-  const reactionsRef = db.ref(`reactions/${messageKey}`);
-  const currentUserReaction = `${username}:${userId}`;
-
-  reactionsRef.transaction((current) => {
-    if (!current || typeof current !== 'object' || !Array.isArray(current[emoji])) {
-      return;
-    }
-
-    const reactions = { ...current };
-    const users = [...reactions[emoji]];
-    const index = users.indexOf(currentUserReaction);
-    if (index === -1) return;
-
-    users.splice(index, 1);
-    if (users.length > 0) {
-      reactions[emoji] = users;
-    } else {
-      delete reactions[emoji];
-    }
-
-    return Object.keys(reactions).length > 0 ? reactions : null;
-  }, (error, committed, snapshot) => {
-    if (error) {
-      console.error('Error removing message reaction:', error);
-      showNotification('Failed to remove reaction. Please try again.', true);
-      return;
-    }
-    if (!committed) return;
-
-    const reactions = snapshot.val() || {};
-    renderMessageReactions(messageKey, reactions);
-
-    const modal = document.getElementById('reactionUsersModal');
-    if (modal && modal.classList.contains('show')) {
-      showReactionUsers(messageKey, emoji, reactions[emoji] || []);
-    }
+  sendReactionUpdate(messageKey, emoji, 'remove').catch(error => {
+    console.error('Unable to remove reaction:', error);
+    showNotification(error.message || 'Failed to remove reaction.', true);
   });
 }
 
@@ -6704,22 +6686,6 @@ async function initializeChatApp() {
     if (document.hidden) updateTypingStatus(false);
   });
 
-  // Listen for reactions changes in real-time
-  if (!isPrivateChannel) afterChatLoader(() => {
-    const startupTask = backgroundLoadProgress.begin('Initial reactions sync');
-    db.ref('reactions').on('value', (snapshot) => {
-      allMessageReactions = snapshot.val() || {};
-      document.querySelectorAll('.message[data-key]').forEach((messageDiv) => {
-        const messageKey = messageDiv.dataset.key;
-        const reactions = allMessageReactions[messageKey] || {};
-        renderMessageReactions(messageKey, reactions);
-      });
-      startupTask.complete();
-    }, (error) => {
-      startupTask.fail();
-      console.error('Unable to load message reactions:', error);
-    });
-  });
 
   // Listen for other users typing in the same channel
   afterChatLoader(() => {
