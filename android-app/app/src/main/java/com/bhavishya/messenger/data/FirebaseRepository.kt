@@ -402,18 +402,18 @@ class FirebaseRepository {
         db.getReference("chat/$key").removeValue().await()
     }
 
-    suspend fun clearChannelMessages(channel: String, isAdmin: Boolean) {
+    suspend fun clearChannelMessages(channel: String, isAdmin: Boolean, userId: String) {
         if (isAdmin && channel == "admin") {
             clearAllChannels()
             return
         }
         val snap = db.getReference("chat").orderByChild("channel").equalTo(channel).get().await()
-        val updates = hashMapOf<String, Any?>()
-        snap.children.forEach { child ->
-            val key = child.key ?: return@forEach
-            updates["chat/$key"] = null
+        val keys = snap.children.mapNotNull { child ->
+            val key = child.key ?: return@mapNotNull null
+            val messageUserId = child.child("userId").value?.toString().orEmpty()
+            if (isAdmin || messageUserId == userId) key else null
         }
-        updates.forEach { (path, value) -> db.getReference(path).setValue(value).await() }
+        keys.forEach { key -> db.getReference("chat/$key").removeValue().await() }
     }
 
     suspend fun clearAllChannels() {
