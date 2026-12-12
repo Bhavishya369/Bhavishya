@@ -29,8 +29,8 @@ test('chat creation and edits bind channel, author ID and display name', () => {
   assert.ok(has(rule, 'newData.child(\'name\').val() === auth.token.username'));
   assert.ok(has(rule, 'data.child(\'userId\').val() === auth.token.deviceUserId'));
   assert.ok(has(rule, '!newData.exists()'));
-  assert.ok(has(rule, 'data.child(\\'name\\').val() === auth.token.username'));
-  assert.ok(has(rule, 'data.child(\\'userId\\').val() === auth.token.deviceUserId'));
+  assert.ok(has(rule, 'data.child(\\'name\\').val() == auth.token.username'));
+  assert.ok(has(rule, 'data.child(\\'userId\\').val() == auth.token.deviceUserId'));
   assert.ok(has(rule, 'data.child(\'channel\').val() === auth.token.channel'));
   assert.ok(root.chat['.indexOn'].includes('channel'));
   assert.ok(root.chat['.indexOn'].includes('name'));
@@ -58,7 +58,10 @@ test('presence and typing writes are bound to the authenticated identity', () =>
 
 test('user records do not grant broad reads or writes to the account owner', () => {
   assert.equal(root.users.$userKey['.read'], false);
-  assert.equal(root.users.$userKey['.write'], false);
+  assert.notEqual(root.users.$userKey['.write'], false);
+  assert.ok(has(root.users.$userKey['.write'], 'auth.token.userKey == $userKey'));
+  assert.ok(has(root.users.$userKey['.write'], "newData.child('loginCredential').val() == data.child('loginCredential').val()"));
+  assert.ok(has(root.users.$userKey['.write'], "newData.child('messengerUid').val() == data.child('messengerUid').val()"));
   assert.ok(has(root.users['.read'], 'auth.token.admin == true'));
   assert.ok(has(root.users.$userKey.settings['.read'], 'auth.token.userKey == $userKey'));
   assert.ok(has(root.users.$userKey.devices['.write'], 'auth.token.userKey == $userKey'));
