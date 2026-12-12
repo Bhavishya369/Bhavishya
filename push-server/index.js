@@ -3,6 +3,7 @@ const express = require('express');
 const admin = require('firebase-admin');
 const crypto = require('crypto');
 const { registerPrivateChannelRoutes } = require('./private-channels');
+const { registerMessengerAuthRoutes } = require('./messenger-auth');
 const { issueNativeLinkCode, resolveNativeLinkCode } = require('./native-link-codes');
 const {
   hashDesktopDeviceSecret,
@@ -1187,6 +1188,12 @@ app.post('/summon-user', async (req, res) => {
 });
 
 const port = process.env.PORT || 3000;
+registerMessengerAuthRoutes(app, {
+  firebaseDb: db,
+  firebaseAuth: adminApp ? adminApp.auth() : null,
+  firebaseTimestamp: admin.database.ServerValue.TIMESTAMP
+});
+
 registerPrivateChannelRoutes(app, {
   firebaseDb: db,
   firebaseTimestamp: admin.database.ServerValue.TIMESTAMP,
