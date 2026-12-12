@@ -40,6 +40,15 @@ test('presence and typing writes are bound to the authenticated identity', () =>
   assert.ok(has(statusWrite, 'auth.token.admin'));
 });
 
+test('users can update their own profile without changing credentials or roles', () => {
+  const rule = root.users.$userKey['.write'];
+  assert.notEqual(rule, false);
+  assert.ok(has(rule, 'auth.token.userKey == $userKey'));
+  assert.ok(has(rule, "newData.child('loginCredential').val() == data.child('loginCredential').val()"));
+  assert.ok(has(rule, "newData.child('messengerUid').val() == data.child('messengerUid').val()"));
+  assert.ok(has(rule, "newData.child('isAdmin').val() == data.child('isAdmin').val()"));
+});
+
 test('direct username and channel changes must match signed-in claims', () => {
   assert.ok(has(root.users.$userKey.username['.validate'], 'auth.token.username'));
   assert.ok(has(root.users.$userKey.channel['.validate'], 'auth.token.channel'));
