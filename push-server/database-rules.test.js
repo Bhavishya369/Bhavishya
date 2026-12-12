@@ -37,10 +37,13 @@ test('chat writes bind creation, edits and deletion to the signed-in author', ()
 });
 
 test('read receipts are limited to the signed-in user and message channel', () => {
-  const rule = root.chat.$messageId.seenBy.$userKey['.write'];
+  const receipt = root.chat.$messageId.seenBy.$userKey;
+  const rule = receipt['.write'];
   assert.ok(has(rule, 'auth.token.userKey == $userKey'));
   assert.ok(has(rule, "root.child('chat')"));
   assert.ok(has(rule, 'auth.token.channel'));
+  assert.ok(has(receipt['.validate'], 'newData.val() == data.val()'));
+  assert.ok(has(receipt['.validate'], 'auth.token.userKey == $userKey'));
 });
 
 test('presence and typing writes are bound to the authenticated identity', () => {
