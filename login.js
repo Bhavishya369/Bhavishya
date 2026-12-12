@@ -725,6 +725,11 @@ function saveEncryptedChatCache(messages) {
 // URL of your push server (Render, Heroku, etc.).
 // Use the deployed push server URL or override it by setting window.PUSH_SERVER_URL before login.js loads.
 const PUSH_SERVER_URL = window.PUSH_SERVER_URL || 'https://secret-messenger-push.onrender.com';
+
+function pushChatMessage(message) {
+  const messageRef = db.ref('chat').push();
+  return messageRef.set(message);
+}
 const ONE_SIGNAL_PATH_PREFIX = (window.ONE_SIGNAL_PATH_PREFIX || '').replace(/^\/+|\/+$/g, '');
 const ONE_SIGNAL_SCOPE_OVERRIDE = window.ONE_SIGNAL_SCOPE_OVERRIDE || '/';
 let replyToMessage = null;
@@ -4367,7 +4372,7 @@ async function sendVoiceMessage(audioBlob) {
       }
     };
     
-    await db.ref('chat').push(message);
+    await pushChatMessage(message);
     showNotification('Voice message sent!');
     
   } catch (error) {
@@ -6669,7 +6674,7 @@ async function initializeChatApp() {
   function updateTypingStatus(isUserTyping) {
     isTyping = isUserTyping;
     if (isPrivateChannel) return;
-    typingRef.set(isTyping ? { username, timestamp: Date.now() } : null);
+    typingRef.set(isTyping ? { username, userId, channel: userChannel, timestamp: Date.now() } : null);
   }
 
   chatInput.addEventListener('input', () => {
@@ -6690,7 +6695,8 @@ async function initializeChatApp() {
   // Listen for other users typing in the same channel
   afterChatLoader(() => {
     const startupTask = backgroundLoadProgress.begin('Initial typing sync');
-    db.ref('typing').on('value', (snapshot) => {
+    const typingQuery = isAdmin ? db.ref('typing') : db.ref('typing').orderByChild('channel').equalTo(userChannel);
+    typingQuery.on('value', (snapshot) => {
       const typingData = snapshot.val() || {};
       const typingUsers = [];
       const typingActivityWindow = 3000;
@@ -6743,7 +6749,6 @@ async function initializeChatApp() {
             username: username,
             lastSeen: null,
             online: true,
-            isAdmin: isAdmin,
             channel: userChannel,
             notifyWhenOffline: false,
             chatNotificationSentSinceLastVisit: false
@@ -6972,7 +6977,7 @@ async function initializeChatApp() {
   }
 
   // Listen for online users in the same channel
-  onlineUsersStatusRef = db.ref('status');
+  onlineUsersStatusRef = isAdmin ? db.ref('status') : db.ref('status').orderByChild('channel').equalTo(userChannel);
   const onlineUsersStartupTask = backgroundLoadProgress.begin('Online users', 2);
   onlineUsersStatusHandler = (snapshot) => {
     const isInitialOnlineSnapshot = !onlineUsersInitialSnapshotReceived;
@@ -6986,7 +6991,7 @@ async function initializeChatApp() {
     Object.entries(users).forEach(([statusId, user]) => {
       if (!user || user.online !== true) inactiveStatusRemovals[statusId] = null;
     });
-    if (Object.keys(inactiveStatusRemovals).length) {
+    if (isAdmin && Object.keys(inactiveStatusRemovals).length) {
       db.ref('status').update(inactiveStatusRemovals).catch((error) => {
         console.error('Unable to remove inactive presence records:', error);
       });
@@ -9969,7 +9974,7 @@ async function populateRecentChatsList() {
     return entries;
   }
 
-  const query = isPrivateChannel ? null : userChannel === 'general' || userChannel === 'admin'
+  const query = isPrivateChannel ? null : userChannel === 'admin'
     ? db.ref('chat')
     : db.ref('chat').orderByChild('channel').equalTo(userChannel);
 
@@ -10608,15 +10613,12 @@ async function populateRecentChatsList() {
     }
 
     let realtimeQuery = query;
-    if (userChannel === 'general' || userChannel === 'admin') {
-      if (lastLoadedKey) {
-        realtimeQuery = db.ref('chat')
-          .orderByChild('timestamp')
-          .startAt(lastLoadedTimestamp, lastLoadedKey);
-      }
+    if (userChannel === 'admin') {
+      realtimeQuery = db.ref('chat').orderByChild('timestamp').limitToLast(200);
+    } else if (userChannel === 'general') {
+      realtimeQuery = db.ref('chat').orderByChild('channel').equalTo('general').limitToLast(200);
     } else {
-      // For private channels, preserve the channel-specific query.
-      realtimeQuery = query;
+      realtimeQuery = query.limitToLast(200);
     }
 
     messageListener = realtimeQuery;
@@ -10742,7 +10744,7 @@ async function populateRecentChatsList() {
   });
 
   // Listen for message updates (for editing)
-  if (!isPrivateChannel) db.ref('chat').on('child_changed', (snapshot) => {
+  if (!isPrivateChannel) messageListener.on('child_changed', (snapshot) => {
     const msg = snapshot.val();
     const key = snapshot.key;
     if (!msg) return;
@@ -10787,8 +10789,9 @@ async function populateRecentChatsList() {
   });
 
   // Listen for message deletions
-  if (!isPrivateChannel) db.ref('chat').on('child_removed', (snapshot) => {
+  if (!isPrivateChannel) messageListener.on('child_removed', (snapshot) => {
     const key = snapshot.key;
+    stopMessageReactionListener(key);
     removeCachedChatMessage(key);
     const messageDiv = document.querySelector(`[data-key="${key}"]`);
     if (messageDiv) {
