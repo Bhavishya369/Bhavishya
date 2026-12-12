@@ -230,7 +230,7 @@ class FirebaseRepository {
     }
 
     fun messageMatchesChannel(msg: ChatMessage, isAdmin: Boolean, userChannel: String): Boolean {
-        if (isAdmin) return true
+        if (isAdmin && userChannel == "admin") return true
         val messageChannel = msg.channel.ifBlank { "general" }
         return messageChannel == userChannel
     }
