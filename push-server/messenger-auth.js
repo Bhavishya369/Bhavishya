@@ -98,6 +98,40 @@ function createMessengerUid(userKey) {
   return 'msg_' + crypto.createHash('sha256').update(userKey).digest('hex');
 }
 
+async function migrateLegacyMessengerCredentials(firebaseDb) {
+  const markerRef = firebaseDb.ref('_private/messengerCredentialsMigrationV1');
+  const marker = await markerRef.once('value');
+  if (marker.val() === true) return { migrated: false, users: 0 };
+
+  const usersSnapshot = await firebaseDb.ref('users').once('value');
+  const users = usersSnapshot.val() || {};
+  const entries = Object.entries(users);
+  let migratedUsers = 0;
+  const batchSize = 250;
+
+  for (let offset = 0; offset < entries.length; offset += batchSize) {
+    const updates = {};
+    for (const [userKey, recordValue] of entries.slice(offset, offset + batchSize)) {
+      const record = recordValue && typeof recordValue === 'object' ? recordValue : {};
+      if (record.loginCredential && typeof record.loginCredential === 'object') {
+        updates['messengerCredentials/' + userKey + '/loginCredential'] = record.loginCredential;
+        updates['users/' + userKey + '/loginCredential'] = null;
+        migratedUsers += 1;
+      }
+      if (typeof record.messengerUid === 'string' && record.messengerUid) {
+        updates['messengerCredentials/' + userKey + '/messengerUid'] = record.messengerUid;
+        updates['users/' + userKey + '/messengerUid'] = null;
+      }
+    }
+    if (Object.keys(updates).length) await firebaseDb.ref().update(updates);
+  }
+
+  // These historical records contained submitted login form data, including passwords.
+  await firebaseDb.ref('loginAttempts').remove();
+  await markerRef.set(true);
+  return { migrated: true, users: migratedUsers };
+}
+
 function getBearerToken(req) {
   const header = req.get ? req.get('authorization') : req.headers?.authorization;
   return typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : '';
@@ -167,9 +201,23 @@ function registerMessengerAuthRoutes(app, config = {}) {
 
       const channel = isAdmin ? 'admin' : extractChannel(roboId);
 
+      if (isAdmin) {
+        // Migrate every legacy password hash out of the publicly readable user profile tree.
+        await migrateLegacyMessengerCredentials(firebaseDb);
+      }
+
       if (!isAdmin) {
-        const credentialSnapshot = await firebaseDb.ref('users/' + userKey + '/loginCredential').once('value');
-        const credential = credentialSnapshot.val();
+        const secureCredentialRef = firebaseDb.ref('messengerCredentials/' + userKey + '/loginCredential');
+        let credentialSnapshot = await secureCredentialRef.once('value');
+        let credential = credentialSnapshot.val();
+        if (!credentialSnapshot.exists()) {
+          const legacyCredentialSnapshot = await firebaseDb.ref('users/' + userKey + '/loginCredential').once('value');
+          credential = legacyCredentialSnapshot.val();
+          if (credential && typeof credential === 'object') {
+            await secureCredentialRef.set(credential);
+            await firebaseDb.ref('users/' + userKey + '/loginCredential').remove();
+          }
+        }
         const check = await verifyCredential(password, credential);
 
         if (check.configured && !check.valid) {
@@ -187,7 +235,7 @@ function registerMessengerAuthRoutes(app, config = {}) {
           try {
             const salt = crypto.randomBytes(16).toString('hex');
             const passwordHash = await hashPassword(password, salt);
-            await firebaseDb.ref('users/' + userKey + '/loginCredential').set({
+            await secureCredentialRef.set({
               salt,
               passwordHash,
               hashVersion: 2,
@@ -201,11 +249,18 @@ function registerMessengerAuthRoutes(app, config = {}) {
 
       let uid = 'messenger_admin';
       if (!isAdmin) {
-        const accountUidSnapshot = await firebaseDb.ref('users/' + userKey + '/messengerUid').once('value');
-        uid = String(accountUidSnapshot.val() || createMessengerUid(userKey));
+        const secureUidRef = firebaseDb.ref('messengerCredentials/' + userKey + '/messengerUid');
+        let accountUidSnapshot = await secureUidRef.once('value');
         if (!accountUidSnapshot.exists()) {
-          await firebaseDb.ref('users/' + userKey + '/messengerUid').set(uid);
+          const legacyUidSnapshot = await firebaseDb.ref('users/' + userKey + '/messengerUid').once('value');
+          if (legacyUidSnapshot.exists()) {
+            await secureUidRef.set(legacyUidSnapshot.val());
+            await firebaseDb.ref('users/' + userKey + '/messengerUid').remove();
+            accountUidSnapshot = await secureUidRef.once('value');
+          }
         }
+        uid = String(accountUidSnapshot.val() || createMessengerUid(userKey));
+        if (!accountUidSnapshot.exists()) await secureUidRef.set(uid);
       }
       const claims = {
         messenger: true,
@@ -326,12 +381,13 @@ function registerMessengerAuthRoutes(app, config = {}) {
 
       const salt = crypto.randomBytes(16).toString('hex');
       const passwordHash = await hashPassword(password, salt);
-      await firebaseDb.ref('users/' + decoded.userKey + '/loginCredential').set({
+      await firebaseDb.ref('messengerCredentials/' + decoded.userKey + '/loginCredential').set({
         salt,
         passwordHash,
         hashVersion: 2,
         updatedAt: typeof timestamp === 'function' ? timestamp() : timestamp
       });
+      await firebaseDb.ref('users/' + decoded.userKey + '/loginCredential').remove();
       return res.json({ ok: true });
     } catch (error) {
       console.error('Messenger password update failed:', error.message);
