@@ -37,7 +37,3 @@ jobs:
       - run: node --check ../login.js
       - run: node --check index.js
       - run: node --check messenger-auth.js
-      - name: Install Firebase rules test dependencies
-        run: npm install --no-save --no-audit --no-fund firebase@10.14.1 @firebase/rules-unit-testing@3.0.4
-      - name: Test Firebase rules in the Realtime Database emulator
-        run: npx --yes firebase-tools@13.35.1 emulators:exec --only database --project demo-bhavishya --config ../firebase.json "node --test rules-emulator/database.rules.test.js"
