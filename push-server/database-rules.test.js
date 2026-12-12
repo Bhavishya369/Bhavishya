@@ -12,50 +12,57 @@ test('Firebase root access is denied by default', () => {
   assert.equal(root['.write'], false);
 });
 
-test('chat reads require a messenger token and a channel-scoped query', () => {
+test('chat reads are channel-scoped and admin-only root reads are supported', () => {
   const rule = root.chat['.read'];
-  assert.ok(has(rule, 'auth.token.messenger == true'));
-  assert.ok(has(rule, "query.orderByChild == 'channel'"));
-  assert.ok(has(rule, 'query.equalTo == auth.token.channel'));
-  assert.ok(has(rule, 'auth.token.admin == true'));
+  assert.ok(has(rule, 'auth != null'));
+  assert.ok(has(rule, "query.orderByChild === 'channel'"));
+  assert.ok(has(rule, 'query.equalTo === auth.token.channel'));
+  assert.ok(has(rule, 'auth.token.admin === true'));
+  assert.ok(has(root.chat, '.indexOn'));
 });
 
-test('chat writes bind messages to the signed-in user and prevent cross-user deletion', () => {
+test('new chat messages are bound to the signed-in username, device and channel', () => {
   const rule = root.chat.$messageId['.write'];
-  assert.ok(has(rule, 'newData.child(\'userId\').val() == auth.token.deviceUserId'));
-  assert.ok(has(rule, 'newData.child(\'name\').val() == auth.token.username'));
-  assert.ok(has(rule, 'data.child(\'userId\').val() == auth.token.deviceUserId'));
-  assert.ok(has(rule, 'data.child(\'name\').val() == auth.token.username'));
-  assert.ok(has(rule, 'newData.child(\'channel\').val() == auth.token.channel'));
+  assert.ok(has(rule, "newData.child('userId').val() === auth.token.deviceUserId"));
+  assert.ok(has(rule, "newData.child('name').val() === auth.token.username"));
+  assert.ok(has(rule, "newData.child('channel').val() === auth.token.channel"));
+  assert.ok(has(rule, "data.child('channel').val() === auth.token.channel"));
 });
 
-test('presence and typing writes are bound to the authenticated identity', () => {
-  const statusWrite = root.status.$presenceId['.write'];
-  const typingWrite = root.typing.$typingId['.write'];
-  for (const rule of [statusWrite, typingWrite]) {
-    assert.ok(has(rule, 'auth.token.deviceUserId'));
-    assert.ok(has(rule, 'auth.token.username'));
-    assert.ok(has(rule, 'auth.token.channel'));
+test('message edits are limited to owned fields and read receipts are not client-writable', () => {
+  const message = root.chat.$messageId;
+  for (const field of ['text', 'time', 'edited']) {
+    assert.ok(has(message[field]['.write'], "auth.token.deviceUserId"));
   }
-  assert.ok(has(statusWrite, 'auth.token.admin'));
+  assert.ok(has(message.name['.write'], 'auth.token.username'));
+  assert.equal(message.seenBy, undefined);
 });
 
-test('users can update their own profile without changing credentials or roles', () => {
-  const rule = root.users.$userKey['.write'];
-  assert.notEqual(rule, false);
-  assert.ok(has(rule, 'auth.token.userKey == $userKey'));
-  assert.ok(has(rule, "newData.child('loginCredential').val() == data.child('loginCredential').val()"));
-  assert.ok(has(rule, "newData.child('messengerUid').val() == data.child('messengerUid').val()"));
-  assert.ok(has(rule, "newData.child('isAdmin').val() == data.child('isAdmin').val()"));
+test('presence and typing are channel-scoped and identity-bound', () => {
+  for (const path of ['status', 'typing']) {
+    const section = root[path];
+    assert.ok(has(section['.read'], 'query.orderByChild'));
+    assert.ok(has(section['.read'], 'query.equalTo === auth.token.channel'));
+    assert.ok(has(section.$sessionId?.['.write'] || section.$typingId?.['.write'], 'auth.token.deviceUserId'));
+  }
 });
 
-test('direct username and channel changes must match signed-in claims', () => {
-  assert.ok(has(root.users.$userKey.username['.validate'], 'auth.token.username'));
-  assert.ok(has(root.users.$userKey.channel['.validate'], 'auth.token.channel'));
+test('user records expose only explicitly permitted fields', () => {
+  assert.ok(has(root.users['.read'], 'auth.token.admin === true'));
+  assert.ok(has(root.users.$userKey.settings['.write'], 'auth.token.userKey === $userKey'));
+  assert.equal(root.users.$userKey.loginCredential['.read'], false);
+  assert.equal(root.users.$userKey.loginCredential['.write'], false);
+  assert.equal(root.users.$userKey.messengerUid['.read'], false);
+  assert.equal(root.users.$userKey.messengerUid['.write'], false);
 });
 
-test('credentials, private messages, calling data and login logs are server-only', () => {
-  for (const path of ['loginAttempts', 'secretCode', 'secretCode2', 'privateChannelMessages', 'calling', 'messengerCredentials']) {
+test('reactions are readable per message and writable only by trusted server/admin', () => {
+  assert.ok(has(root.reactions.$messageId['.read'], 'root.child(\\'chat\\')'));
+  assert.ok(has(root.reactions.$messageId['.write'], 'auth.token.admin === true'));
+});
+
+test('credentials, secrets, private messages, calling and login logs are server-only', () => {
+  for (const path of ['loginAttempts', 'secretCode', 'secretCode2', 'privateChannelMessages', 'calling', 'messengerCredentials', '_private']) {
     assert.equal(root[path]['.read'], false, path + ' read');
     assert.equal(root[path]['.write'], false, path + ' write');
   }
