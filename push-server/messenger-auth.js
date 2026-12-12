@@ -369,6 +369,46 @@ function registerMessengerAuthRoutes(app, config = {}) {
     }
   });
 
+  app.post('/messenger/switch-channel', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    if (!firebaseDb || !firebaseAuth) {
+      return res.status(503).json({ error: 'Channel switching is temporarily unavailable.' });
+    }
+
+    try {
+      const idToken = getBearerToken(req);
+      if (!idToken) return res.status(401).json({ error: 'Sign in again before switching channels.' });
+      const decoded = await firebaseAuth.verifyIdToken(idToken);
+      if (decoded.messenger !== true || typeof decoded.userKey !== 'string' ||
+          typeof decoded.username !== 'string' || !decoded.username) {
+        return res.status(403).json({ error: 'A valid messenger session is required.' });
+      }
+
+      const requested = typeof req.body?.channel === 'string' ? req.body.channel.trim() : '';
+      const channel = /^p-\d{3}$/i.test(requested) ? requested.toLowerCase() : requested;
+      if (!['general', 'admin'].includes(channel) && !/^\d{3}$/.test(channel) && !/^p-\d{3}$/.test(channel)) {
+        return res.status(400).json({ error: 'Choose General, a three-digit channel, or a private channel.' });
+      }
+      if (channel === 'admin' && decoded.admin !== true) {
+        return res.status(403).json({ error: 'The admin password is required to enter the Admin Panel.' });
+      }
+
+      const customToken = await firebaseAuth.createCustomToken(decoded.uid, {
+        messenger: true,
+        userKey: decoded.userKey,
+        username: decoded.username,
+        channel,
+        admin: decoded.admin === true,
+        deviceUserId: typeof decoded.deviceUserId === 'string' ? decoded.deviceUserId : ''
+      });
+      return res.json({ ok: true, customToken, channel });
+    } catch (error) {
+      console.error('Messenger channel switch failed:', error.message);
+      return res.status(401).json({ error: 'Could not switch channels. Sign in again and retry.' });
+    }
+  });
+
   app.post('/messenger/admin/switch-user', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Pragma', 'no-cache');
