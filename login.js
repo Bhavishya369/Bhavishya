@@ -2178,7 +2178,7 @@ async function saveUserPassword(password) {
   const currentUser = messengerAuth.currentUser;
   if (!currentUser) throw new Error('Your Messenger session has expired. Sign in again.');
   const idToken = await currentUser.getIdToken();
-  const apiBase = String(window.PUSH_SERVER_URL || '').replace(/\\/+$/, '');
+  const apiBase = String(window.PUSH_SERVER_URL || '').replace(/\/+$/, '');
   if (!apiBase) throw new Error('Messenger authentication service is unavailable.');
   const response = await fetch(`${apiBase}/messenger/auth/password`, {
     method: 'POST',
@@ -4617,7 +4617,7 @@ function createLinkPreviewHTML(previewData) {
 
 async function checkSecretAndProceed(data) {
   try {
-    const apiBase = String(window.PUSH_SERVER_URL || '').replace(/\\/+$/, '');
+    const apiBase = String(window.PUSH_SERVER_URL || '').replace(/\/+$/, '');
     if (!apiBase) throw new Error('Messenger authentication service is unavailable.');
 
     const response = await fetch(`${apiBase}/messenger/auth/login`, {
