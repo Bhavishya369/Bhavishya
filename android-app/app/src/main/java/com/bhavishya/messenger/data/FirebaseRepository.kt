@@ -26,6 +26,7 @@ import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.Query
 import com.google.firebase.database.ServerValue
 import com.google.firebase.database.ValueEventListener
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -963,26 +964,34 @@ class FirebaseRepository {
         }.sortedWith(compareByDescending<RegisteredUserEntry> { it.isOnline }.thenByDescending { it.lastSeen })
     }
 
-    suspend fun fetchOtherUsersBetterUi(currentUsername: String): List<OtherUserBetterUiPreset> {
+    fun parseOtherUsersBetterUi(users: JSONObject, currentUsername: String): List<OtherUserBetterUiPreset> {
         val selfSafeKey = StringNormalizer.getFirebaseSafeUserKey(currentUsername)
-        val snap = db.getReference("users").get().await()
-        return snap.children.mapNotNull { child ->
-            val key = child.key ?: return@mapNotNull null
-            if (key == selfSafeKey) return@mapNotNull null
-            val settingsSnap = child.child("settings")
-            if (!settingsSnap.exists()) return@mapNotNull null
-            val betterRaw = settingsSnap.child("betterUi").value as? Map<*, *> ?: return@mapNotNull null
-            val uname = child.child("username").value?.toString()?.takeIf { it.isNotBlank() } ?: key
-            OtherUserBetterUiPreset(
-                username = uname,
-                safeKey = key,
-                enabled = settingsSnap.child("betterUiEnabled").value as? Boolean
-                    ?: (betterRaw["enabled"] as? Boolean ?: false),
-                profileImage = settingsSnap.child("profileImage").value?.toString()?.takeIf { it.isNotBlank() },
-                lastUpdated = (settingsSnap.child("lastUpdated").value as? Number)?.toLong() ?: 0L,
-                config = parseBetterUi(betterRaw)
+        val out = mutableListOf<OtherUserBetterUiPreset>()
+        val keys = users.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key == selfSafeKey) continue
+            val user = users.optJSONObject(key) ?: continue
+            val better = user.optJSONObject("betterUi") ?: continue
+            val betterMap = HashMap<String, Any?>()
+            val betterKeys = better.keys()
+            while (betterKeys.hasNext()) {
+                val betterKey = betterKeys.next()
+                betterMap[betterKey] = better.opt(betterKey)
+            }
+            val username = user.optString("username", key).ifBlank { key }
+            out.add(
+                OtherUserBetterUiPreset(
+                    username = username,
+                    safeKey = key,
+                    enabled = better.optBoolean("enabled", false),
+                    profileImage = user.optString("profileImage").takeIf { it.isNotBlank() },
+                    lastUpdated = user.optLong("lastUpdated", 0L),
+                    config = parseBetterUi(betterMap)
+                )
             )
-        }.sortedByDescending { it.lastUpdated }
+        }
+        return out.sortedByDescending { it.lastUpdated }
     }
 
     suspend fun fetchProfileImageMap(usernames: List<String>): Map<String, String> = coroutineScope {
