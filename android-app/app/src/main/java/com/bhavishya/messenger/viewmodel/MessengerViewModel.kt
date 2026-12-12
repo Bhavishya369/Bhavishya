@@ -1606,7 +1606,7 @@ class MessengerViewModel(application: Application) : AndroidViewModel(applicatio
                     network.privateClearMessages(pSess.channelId, pSess.roomToken)
                     _uiState.update { it.copy(messages = emptyList()) }
                 } else {
-                    firebaseRepo.clearChannelMessages(sess.userChannel, sess.isAdmin)
+                    firebaseRepo.clearChannelMessages(sess.userChannel, sess.isAdmin, sess.userId)
                 }
                 showToast("Chat cleared", ToastType.SUCCESS)
             }.onFailure {
