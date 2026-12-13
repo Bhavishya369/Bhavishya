@@ -7,8 +7,8 @@
   "observability": { "enabled": true },
   "vars": {
     "ALLOWED_ORIGINS": "https://bhavishya369.github.io",
-    "MIGRATION_API_ENABLED": "false",
-    "GOOGLE_IDENTITY_MIGRATION_READY": "false",
+    "MIGRATION_API_ENABLED": "true",
+    "GOOGLE_IDENTITY_MIGRATION_READY": "true",
     "GOOGLE_NEW_CALLING_ACCOUNTS_ENABLED": "true",
     "GOOGLE_OAUTH_CLIENT_ID": "10438001798-5t69hsameasrtm2c04n231qipjk8dl9u.apps.googleusercontent.com",
     "HATCHABLE_OTP_URL": "https://messenger-otp.hatchable.site",

@@ -99,10 +99,10 @@ window.ChatLoader.cacheReady=window.ChatLoader.prepare().catch(error=>{
   <!-- Optional SDKs are loaded only when their features are used. -->
   <script>
     window.OneSignalDeferred = window.OneSignalDeferred || [];
-    window.PUSH_SERVER_URL = window.PUSH_SERVER_URL || 'https://secret-messenger-push.onrender.com';
-    window.BHAVISHYA_CLOUDFLARE_API_URL = window.BHAVISHYA_CLOUDFLARE_API_URL || '';
-    window.BHAVISHYA_MESSENGER_DATA_PROVIDER = window.BHAVISHYA_MESSENGER_DATA_PROVIDER || 'firebase';
-    window.BHAVISHYA_CALLING_AUTH_PROVIDER = window.BHAVISHYA_CALLING_AUTH_PROVIDER || 'firebase';
+    window.BHAVISHYA_CLOUDFLARE_API_URL = window.BHAVISHYA_CLOUDFLARE_API_URL || 'https://bhavishya-messenger-api.bhavishya-frontend.workers.dev';
+    window.PUSH_SERVER_URL = window.PUSH_SERVER_URL || window.BHAVISHYA_CLOUDFLARE_API_URL;
+    window.BHAVISHYA_MESSENGER_DATA_PROVIDER = window.BHAVISHYA_MESSENGER_DATA_PROVIDER || 'cloudflare';
+    window.BHAVISHYA_CALLING_AUTH_PROVIDER = window.BHAVISHYA_CALLING_AUTH_PROVIDER || 'cloudflare';
     window.ONE_SIGNAL_PATH_PREFIX = 'Bhavishya/';
     window.ONE_SIGNAL_SCOPE_OVERRIDE = '/Bhavishya/';
   </script>
