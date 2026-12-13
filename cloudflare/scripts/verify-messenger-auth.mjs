@@ -76,6 +76,23 @@ const db = {
             return { meta: { changes: 1 } };
           },
           async all() {
+            if (sql.includes('FROM message_reactions AS reaction')) {
+              const channelRestricted = sql.includes('AND chat.channel = ?');
+              const requestedKeys = new Set(params.slice(0, channelRestricted ? -1 : undefined));
+              const channel = channelRestricted ? params.at(-1) : null;
+              return {
+                results: [...reactionState.entries()]
+                  .filter(([key, active]) => {
+                    const [messageKey] = key.split('|');
+                    return active && requestedKeys.has(messageKey) &&
+                      (!channel || channel === 'general');
+                  })
+                  .map(([key]) => {
+                    const [message_id, emoji, reactor_key] = key.split('|');
+                    return { message_id, emoji, reactor_key };
+                  })
+              };
+            }
             if (!sql.includes('SELECT emoji,reactor_key FROM message_reactions')) return { results: [] };
             return { results: [...reactionState.entries()].filter(([key, active]) => active && key.startsWith(`${params[0]}|`))
               .map(([key]) => { const [, emoji, reactor_key] = key.split('|'); return { emoji, reactor_key }; }) };
@@ -150,6 +167,10 @@ const deniedReaction = await handleMessengerAuth(new Request('https://worker.inv
   body: JSON.stringify({ messageKey: 'message_fixture_1', emoji: '✨', action: 'toggle' })
 }), env);
 assert.equal(deniedReaction.status, 403, 'deny reactions across channels');
+const unauthenticatedReactionRead = await handleMessengerAuth(new Request(
+  'https://worker.invalid/messenger/reactions?messageKeys=message_fixture_1'
+), env);
+assert.equal(unauthenticatedReactionRead.status, 401, 'require authentication for batched reaction reads');
 
 async function toggleAdminReaction() {
   return handleMessengerAuth(new Request('https://worker.invalid/messenger/reactions', {
@@ -160,9 +181,32 @@ async function toggleAdminReaction() {
 const addedReaction = await toggleAdminReaction();
 assert.equal(addedReaction.status, 200, 'allow an admin to react to a message');
 assert.deepEqual((await addedReaction.json()).reactions['✨'], ['Alice:browser_device_1']);
+const reactionReadUrl = new URL('https://worker.invalid/messenger/reactions');
+reactionReadUrl.searchParams.set('messageKeys', 'message_fixture_1,missing_message');
+const allowedReactionRead = await handleMessengerAuth(new Request(reactionReadUrl, {
+  headers: { Authorization: `Bearer ${adminResult.sessionToken}` }
+}), env);
+assert.equal(allowedReactionRead.status, 200, 'read reactions for message batches');
+assert.deepEqual((await allowedReactionRead.json()).reactions, {
+  message_fixture_1: { '✨': ['Alice:browser_device_1'] },
+  missing_message: {}
+});
+const deniedReactionRead = await handleMessengerAuth(new Request(reactionReadUrl, {
+  headers: { Authorization: `Bearer ${sharedResult.sessionToken}` }
+}), env);
+assert.equal(deniedReactionRead.status, 200);
+assert.deepEqual((await deniedReactionRead.json()).reactions, {
+  message_fixture_1: {},
+  missing_message: {}
+}, 'do not reveal reactions for messages in another channel');
 const removedReaction = await toggleAdminReaction();
 assert.equal(removedReaction.status, 200, 'toggle an existing reaction off');
 assert.deepEqual((await removedReaction.json()).reactions, {});
+const invalidReactionRead = await handleMessengerAuth(new Request(
+  `https://worker.invalid/messenger/reactions?messageKeys=${Array.from({ length: 101 }, (_, index) => `message_${index}`).join(',')}`,
+  { headers: { Authorization: `Bearer ${adminResult.sessionToken}` } }
+), env);
+assert.equal(invalidReactionRead.status, 400, 'bound reaction batch sizes');
 
 const channelDenied = await handleMessengerAuth(new Request('https://worker.invalid/messenger/switch-channel', {
   method: 'POST', headers: { Authorization: `Bearer ${sharedResult.sessionToken}`, 'Content-Type': 'application/json' },

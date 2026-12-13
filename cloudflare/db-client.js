@@ -215,8 +215,39 @@
       return result;
     }
     async _read(path, query) {
+      if (path[0] === '.info') {
+        const infoPath = path.join('/');
+        const connected = typeof WebSocket === 'function' && this._socket?.readyState === WebSocket.OPEN;
+        const value = infoPath === '.info/connected' ? connected
+          : infoPath === '.info/serverTimeOffset' ? 0
+            : infoPath === '.info' ? { connected, serverTimeOffset: 0 }
+              : null;
+        return new Snapshot(value, path.at(-1) || null, 0, query);
+      }
       const result = await this._request('GET', path, query);
       return new Snapshot(result.value, path.at(-1) || null, result.revision, query);
+    }
+    async readReactions(messageKeys) {
+      const keys = [...new Set((messageKeys || []).map(key => String(key)))];
+      if (!keys.length) return {};
+      if (keys.length > 100 || keys.some(key => !/^[A-Za-z0-9_-]{1,128}$/.test(key))) {
+        throw new Error('Invalid reaction message keys.');
+      }
+      const token = await this.tokenProvider();
+      if (!token) throw new Error('Sign in before reading Messenger reactions.');
+      const url = new URL(`${this.apiBase}/messenger/reactions`);
+      url.searchParams.set('messageKeys', keys.join(','));
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store'
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const error = new Error(result.error || `Cloudflare request failed (${response.status}).`);
+        error.status = response.status;
+        throw error;
+      }
+      return result.reactions || {};
     }
     async _write(path, op, value, expectedRevision) {
       const result = await this._request('POST', path, null, { op, value, expectedRevision });

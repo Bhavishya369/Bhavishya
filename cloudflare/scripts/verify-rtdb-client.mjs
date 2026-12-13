@@ -8,6 +8,7 @@ const scriptPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 const source = fs.readFileSync(scriptPath, 'utf8');
 const intervals = [];
 const sockets = [];
+const requests = [];
 const state = {
   a: { text: 'first', timestamp: 1 },
   b: { text: 'second', timestamp: 2 }
@@ -64,8 +65,12 @@ const context = {
   setInterval(callback) { intervals.push(callback); return intervals.length; },
   clearInterval() {},
   fetch: async (url, init) => {
+    requests.push({ url: String(url), method: init?.method || 'GET' });
     if (String(url).endsWith('/messenger/session')) {
       return { ok: true, json: async () => ({ claims: { messenger: true, channel: 'general' } }) };
+    }
+    if (String(url).includes('/messenger/reactions?')) {
+      return { ok: true, json: async () => ({ reactions: { a: { '✨': ['Alice:device'] }, b: {} } }) };
     }
     if (init?.method === 'POST') return { ok: true, json: async () => ({ ok: true, revision: 2 }) };
     return { ok: true, json: async () => ({ value: JSON.parse(JSON.stringify(state)), revision: 1 }) };
@@ -88,6 +93,17 @@ assert.deepEqual(Array.from(sockets[0].protocols), ['bearer', 'worker-session'],
 assert.deepEqual(added.map(([key]) => key), ['a', 'b'], 'emit initial child_added events in order');
 assert.equal(changed.length, 0, 'do not emit child_changed events for the initial snapshot');
 assert.equal(removed.length, 0, 'do not emit child_removed events for the initial snapshot');
+const requestsBeforeInfoReads = requests.length;
+assert.equal((await database.ref('.info/connected').once('value')).val(), true,
+  'resolve Firebase connection info from the local WebSocket state');
+assert.equal((await database.ref('.info/serverTimeOffset').once('value')).val(), 0,
+  'resolve Firebase server time offset locally');
+assert.equal(requests.length, requestsBeforeInfoReads, 'do not send Firebase .info paths to the Worker');
+assert.deepEqual(await database.readReactions(['a', 'b']), {
+  a: { '✨': ['Alice:device'] },
+  b: {}
+}, 'read reactions in one authenticated batch');
+assert.equal(new URL(requests.at(-1).url).searchParams.get('messageKeys'), 'a,b');
 
 delete state.b;
 state.a = { text: 'updated', timestamp: 3 };
