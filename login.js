@@ -1386,6 +1386,10 @@ let betterUiLensDisplacementMap = null;
 let betterUiSettings = { ...DEFAULT_BETTER_UI_SETTINGS };
 
 function getBetterUiStorageKey(key) {
+  return getUserSettingStorageKey(key);
+}
+
+function getUserSettingStorageKey(key) {
   return `${key}:${encodeURIComponent(username.trim())}`;
 }
 
@@ -1749,7 +1753,7 @@ async function saveSettingsToFirebase() {
     const settings = {
       profileImage: userProfileImage || '',
       chatBackground: chatBackground,
-      chatBackgroundCustom: localStorage.getItem('chat_background_custom') || '',
+      chatBackgroundCustom: localStorage.getItem(getUserSettingStorageKey('chat_background_custom')) || '',
       notificationsEnabled: notificationsEnabled,
       betterUiEnabled: betterUiEnabled,
       betterUi: getBetterUiSettingsSnapshot(),
@@ -1759,6 +1763,12 @@ async function saveSettingsToFirebase() {
       lastUpdated: firebase.database.ServerValue.TIMESTAMP
     };
     
+    localStorage.setItem(getUserSettingStorageKey('chat_background'), chatBackground);
+    localStorage.setItem(getUserSettingStorageKey('notifications_enabled'), notificationsEnabled.toString());
+    localStorage.setItem(getUserSettingStorageKey('theme'), settings.theme);
+    if (settings.chatBackgroundCustom) {
+      localStorage.setItem(getUserSettingStorageKey('chat_background_custom'), settings.chatBackgroundCustom);
+    }
     await settingsRef.set(settings);
     return true;
   } catch (error) {
@@ -1819,58 +1829,71 @@ async function loadSettingsFromFirebase() {
       );
     }
     if (!settings || (settings.theme !== 'dark' && settings.theme !== 'light')) {
-      localStorage.setItem('theme', 'dark');
+      const cachedTheme = localStorage.getItem(getUserSettingStorageKey('theme'));
+      const theme = cachedTheme === 'light' ? 'light' : 'dark';
+      localStorage.setItem('theme', theme);
       document.documentElement.classList.remove('--dark-theme', '--light-theme');
-      document.documentElement.classList.add('--dark-theme');
-      window.ChatLoader?.setTheme('dark');
-      syncBetterUiStyleVars();
+      document.documentElement.classList.add(`--${theme}-theme`);
+      window.ChatLoader?.setTheme(theme);
       const themeSwitch = document.getElementById('themeSwitch');
-      if (themeSwitch) themeSwitch.checked = true;
+      if (themeSwitch) themeSwitch.checked = theme === 'dark';
+      syncBetterUiStyleVars();
     }
     
     if (settings) {
-      // Load profile image
-      if (Object.prototype.hasOwnProperty.call(settings, 'profileImage')) {
-        cacheUserProfileImage(username, settings.profileImage);
-      }
-      
-      // Load chat background
+      // Load chat background before profile and other visible settings.
       if (settings.chatBackground) {
         chatBackground = settings.chatBackground;
         localStorage.setItem('chat_background', settings.chatBackground);
+        localStorage.setItem(getUserSettingStorageKey('chat_background'), settings.chatBackground);
         
-        if (settings.chatBackground === 'custom' && settings.chatBackgroundCustom) {
-          localStorage.setItem('chat_background_custom', settings.chatBackgroundCustom);
-          applyCustomBackground(settings.chatBackgroundCustom);
+        const customBackground = settings.chatBackgroundCustom ||
+          localStorage.getItem(getUserSettingStorageKey('chat_background_custom'));
+        if (settings.chatBackground === 'custom' && customBackground) {
+          localStorage.setItem('chat_background_custom', customBackground);
+          localStorage.setItem(getUserSettingStorageKey('chat_background_custom'), customBackground);
+          applyCustomBackground(customBackground);
         } else {
-          applyChatBackground(settings.chatBackground);
+          applyChatBackground(settings.chatBackground === 'custom' ? 'default' : settings.chatBackground);
         }
       } else {
         chatBackground = 'default';
         localStorage.setItem('chat_background', 'default');
+        localStorage.setItem(getUserSettingStorageKey('chat_background'), 'default');
         localStorage.removeItem('chat_background_custom');
+        localStorage.removeItem(getUserSettingStorageKey('chat_background_custom'));
         applyChatBackground('default');
+      }
+
+      // Load the current user's profile after the wallpaper is visible.
+      if (Object.prototype.hasOwnProperty.call(settings, 'profileImage')) {
+        cacheUserProfileImage(username, settings.profileImage);
       }
       
       // Load notifications setting
       if (settings.hasOwnProperty('notificationsEnabled')) {
         notificationsEnabled = settings.notificationsEnabled;
         localStorage.setItem('notifications_enabled', notificationsEnabled.toString());
+        localStorage.setItem(getUserSettingStorageKey('notifications_enabled'), notificationsEnabled.toString());
         const notificationToggle = document.getElementById('notificationToggle');
         if (notificationToggle) {
           notificationToggle.checked = notificationsEnabled;
         }
         if (notificationsEnabled && 'Notification' in window) {
-          if (Notification.permission === 'granted') {
-            await subscribeOneSignal();
-          } else {
-            await requestNotificationPermissionIfNeeded();
-          }
+          setTimeout(async () => {
+            try {
+              if (Notification.permission === 'granted') await subscribeOneSignal();
+              else await requestNotificationPermissionIfNeeded();
+            } catch (error) {
+              console.error('Unable to initialize notifications:', error);
+            }
+          }, 0);
         }
       } else {
-        notificationsEnabled = localStorage.getItem('notifications_enabled') !== 'false';
+        notificationsEnabled = localStorage.getItem(getUserSettingStorageKey('notifications_enabled')) !== 'false';
         localStorage.setItem('notifications_enabled', notificationsEnabled.toString());
-        await saveSettingsToFirebase();
+        localStorage.setItem(getUserSettingStorageKey('notifications_enabled'), notificationsEnabled.toString());
+        setTimeout(() => { void saveSettingsToFirebase(); }, 0);
       }
 
       if (settings.hasOwnProperty('betterUi')) {
@@ -1899,10 +1922,12 @@ async function loadSettingsFromFirebase() {
           applyBetterUi(false);
         }
       }
+      syncBetterUiStyleVars();
       
       // Load theme
-      if (settings.theme) {
+      if (settings.theme === 'dark' || settings.theme === 'light') {
         localStorage.setItem('theme', settings.theme);
+        localStorage.setItem(getUserSettingStorageKey('theme'), settings.theme);
         document.documentElement.classList.remove('--dark-theme', '--light-theme');
         document.documentElement.classList.add(`--${settings.theme}-theme`);
         window.ChatLoader?.setTheme(settings.theme);
@@ -1921,7 +1946,7 @@ async function loadSettingsFromFirebase() {
     return false;
   } catch (error) {
     console.error('Error loading settings from Firebase:', error);
-    return false;
+    throw error;
   }
 }
 
@@ -1930,11 +1955,14 @@ function setupSettingsSyncListener() {
   if (!username) return;
   
   try {
-    subscribeToUserProfileImage(username);
     const safeKey = getFirebaseSafeUserKey(username);
     const settingsRef = db.ref(`users/${safeKey}/settings`);
     settingsRef.on('value', (snapshot) => {
       const settings = snapshot.val();
+      if (settings && Object.prototype.hasOwnProperty.call(settings, 'profileImage') &&
+          settings.profileImage !== userProfileImage) {
+        cacheUserProfileImage(username, settings.profileImage);
+      }
       if (settings && settings.lastUpdated) {
         // Only apply if settings are from a different source (not just saved locally)
         if (Date.now() - settings.lastUpdated > 2000) {
@@ -1949,8 +1977,10 @@ function setupSettingsSyncListener() {
           if (settings.chatBackground && settings.chatBackground !== chatBackground) {
             chatBackground = settings.chatBackground;
             localStorage.setItem('chat_background', settings.chatBackground);
+            localStorage.setItem(getUserSettingStorageKey('chat_background'), settings.chatBackground);
             if (settings.chatBackground === 'custom' && settings.chatBackgroundCustom) {
               localStorage.setItem('chat_background_custom', settings.chatBackgroundCustom);
+              localStorage.setItem(getUserSettingStorageKey('chat_background_custom'), settings.chatBackgroundCustom);
               applyCustomBackground(settings.chatBackgroundCustom);
             } else {
               applyChatBackground(settings.chatBackground);
@@ -1961,6 +1991,7 @@ function setupSettingsSyncListener() {
           if (settings.hasOwnProperty('notificationsEnabled') && settings.notificationsEnabled !== notificationsEnabled) {
             notificationsEnabled = settings.notificationsEnabled;
             localStorage.setItem('notifications_enabled', notificationsEnabled.toString());
+            localStorage.setItem(getUserSettingStorageKey('notifications_enabled'), notificationsEnabled.toString());
             const notificationToggle = document.getElementById('notificationToggle');
             if (notificationToggle) {
               notificationToggle.checked = notificationsEnabled;
@@ -1968,8 +1999,10 @@ function setupSettingsSyncListener() {
           }
           
           // Theme
-          if (settings.theme && settings.theme !== localStorage.getItem('theme')) {
+          if ((settings.theme === 'dark' || settings.theme === 'light') &&
+              settings.theme !== localStorage.getItem('theme')) {
             localStorage.setItem('theme', settings.theme);
+            localStorage.setItem(getUserSettingStorageKey('theme'), settings.theme);
             document.documentElement.classList.remove('--dark-theme', '--light-theme');
             document.documentElement.classList.add(`--${settings.theme}-theme`);
             window.ChatLoader?.setTheme(settings.theme);
@@ -3183,6 +3216,7 @@ let startupMessageRenderTotal = 0;
 
 // Startup progress checkpoints (percentages)
 const STARTUP_CHECKPOINTS = {
+  appearance: 20,
   settings: 25,
   messages: 75,
   recent: 85,
@@ -3192,6 +3226,7 @@ const STARTUP_CHECKPOINTS = {
 };
 
 const startupCompleted = {
+  appearance: false,
   settings: false,
   messages: false,
   recent: false,
@@ -3199,6 +3234,7 @@ const startupCompleted = {
   sync: false,
   ready: false
 };
+let startupAppearanceReady = false;
 
 function markStartupCheckpoint(name, label) {
   if (!STARTUP_CHECKPOINTS[name]) return;
@@ -3207,10 +3243,11 @@ function markStartupCheckpoint(name, label) {
     return;
   }
   startupCompleted[name] = true;
+  if (name === 'appearance') startupAppearanceReady = true;
   if (name !== 'ready' && readyRequirements.every(checkpoint => startupCompleted[checkpoint])) {
     startupCompleted.ready = true;
   }
-  if (startupCompleted.ready && typeof window.ChatLoader?.markSiteReady === 'function') {
+  if (startupAppearanceReady && typeof window.ChatLoader?.markSiteReady === 'function') {
     window.ChatLoader.markSiteReady();
   }
   // Determine highest completed percentage
@@ -3258,6 +3295,7 @@ async function showAppLoader() {
   Object.keys(startupCompleted).forEach((checkpoint) => {
     startupCompleted[checkpoint] = false;
   });
+  startupAppearanceReady = false;
   const started = await window.ChatLoader.start();
   if (!started) {
     showLoaderStartError();
@@ -3275,7 +3313,7 @@ function updateAppLoaderProgress(percent, label) {
   if (label && typeof window.ChatLoader?.setStatus === 'function') {
     window.ChatLoader.setStatus(label);
   }
-  if (startupCompleted.ready && typeof window.ChatLoader?.markSiteReady === 'function') {
+  if (startupAppearanceReady && typeof window.ChatLoader?.markSiteReady === 'function') {
     window.ChatLoader.markSiteReady();
   }
 }
@@ -4947,10 +4985,10 @@ async function migrateSettingsToFirebase() {
     // Only migrate if Firebase is empty
     if (!snapshot.exists()) {
       const localProfileImage = localStorage.getItem(`profile_image_${username}`);
-      const localBackground = localStorage.getItem('chat_background') || 'default';
-      const localBackgroundCustom = localStorage.getItem('chat_background_custom') || '';
-      const localNotifications = localStorage.getItem('notifications_enabled') === 'true';
-      const localTheme = localStorage.getItem('theme') || 'dark';
+      const localBackground = localStorage.getItem(getUserSettingStorageKey('chat_background')) || 'default';
+      const localBackgroundCustom = localStorage.getItem(getUserSettingStorageKey('chat_background_custom')) || '';
+      const localNotifications = localStorage.getItem(getUserSettingStorageKey('notifications_enabled')) === 'true';
+      const localTheme = localStorage.getItem(getUserSettingStorageKey('theme')) || 'dark';
       
       // Only save if there's actual data to migrate
       if (localProfileImage || localBackground !== 'default' || localBackgroundCustom || localNotifications || localTheme !== 'dark') {
@@ -4964,6 +5002,12 @@ async function migrateSettingsToFirebase() {
         };
         
         await settingsRef.set(settings);
+        localStorage.setItem(getUserSettingStorageKey('chat_background'), localBackground);
+        localStorage.setItem(getUserSettingStorageKey('notifications_enabled'), localNotifications.toString());
+        localStorage.setItem(getUserSettingStorageKey('theme'), localTheme);
+        if (localBackgroundCustom) {
+          localStorage.setItem(getUserSettingStorageKey('chat_background_custom'), localBackgroundCustom);
+        }
         console.log('Settings migrated to Firebase for username:', username);
       }
     }
@@ -5549,6 +5593,15 @@ function getEmojiDataForGroup(group, searchTerm) {
 
 async function initializeChatApp() {
   clearMessageReactionListeners();
+  let resolveInitialAppearanceReady;
+  let initialAppearanceReadyResolved = false;
+  const initialAppearanceReady = new Promise(resolve => {
+    resolveInitialAppearanceReady = () => {
+      if (initialAppearanceReadyResolved) return;
+      initialAppearanceReadyResolved = true;
+      resolve();
+    };
+  });
   // DOM Elements for chat - get references FIRST before resetting
   const chatInput = document.getElementById('chatInput');
   let pendingClipboardFiles = [];
@@ -5556,6 +5609,7 @@ async function initializeChatApp() {
   const sendBtn = document.getElementById('sendBtn');
   messagesDiv = document.getElementById('messages');
   chatDiv = document.getElementById('chat');
+  const inputRow = document.querySelector('.chat__input-row');
   const emojiBtn = document.getElementById('emojiBtn');
   const voiceBtn = document.getElementById('voiceBtn');
   const attachBtn = document.getElementById('attachBtn');
@@ -5797,38 +5851,65 @@ async function initializeChatApp() {
     chatDiv.removeAttribute('style');
   }
   
-  // CRITICAL: Reset all settings to defaults for new user login
-  // This prevents settings leakage from previous user
-  userProfileImage = null;
-  chatBackground = 'default';
-  notificationsEnabled = false;
-  localStorage.setItem('chat_background', 'default');
-  localStorage.removeItem('chat_background_custom');
-  applyChatBackground('default');
+  // Restore this user's cached appearance before remote settings are fetched.
+  userProfileImage = localStorage.getItem(`profile_image_${username}`) ||
+    localStorage.getItem(`profile_${username}`) || null;
+  chatBackground = localStorage.getItem(getUserSettingStorageKey('chat_background')) || 'default';
+  notificationsEnabled = localStorage.getItem(getUserSettingStorageKey('notifications_enabled')) !== 'false';
+  const cachedCustomBackground = localStorage.getItem(getUserSettingStorageKey('chat_background_custom'));
+  if (chatBackground === 'custom' && cachedCustomBackground) {
+    applyCustomBackground(cachedCustomBackground);
+  } else {
+    applyChatBackground(chatBackground === 'custom' ? 'default' : chatBackground);
+  }
+  cacheUserProfileImage(username, userProfileImage);
+
+  const cachedBetterUiSettings = localStorage.getItem(getBetterUiStorageKey('better_ui_settings'));
+  if (cachedBetterUiSettings) {
+    try {
+      betterUiSettings = normalizeBetterUiSettings(JSON.parse(cachedBetterUiSettings));
+    } catch (error) {
+      restoreDefaultBetterUiSettings();
+    }
+  } else {
+    betterUiSettings = { ...DEFAULT_BETTER_UI_SETTINGS };
+  }
+  betterUiEnabled = localStorage.getItem(getBetterUiStorageKey('better_ui_enabled')) === 'true';
+  const cachedMenuBetterUiToggle = document.getElementById('menuBetterUiToggle');
+  if (cachedMenuBetterUiToggle) cachedMenuBetterUiToggle.checked = betterUiEnabled;
+  applyBetterUi(betterUiEnabled);
   
   // Load cross-device settings from Firebase and setup sync listener
-  // AFTER DOM is cleared, so new settings apply cleanly
+  // after local appearance is ready; the initial chat read waits for this phase.
   afterChatLoader(() => {
     const startupTask = backgroundLoadProgress.begin('Settings and profile');
-    loadSettingsFromFirebase().then(async (settingsLoaded) => {
-      if (!settingsLoaded) {
-        migrateSettingsToFirebase();
-      }
-      setupSettingsSyncListener();
-      await getUserProfileImage(username);
-      markStartupCheckpoint('settings', 'Settings sync ready');
-      startupTask.complete();
+    void (async () => {
+      try {
+        const settingsLoaded = await loadSettingsFromFirebase();
+        if (!settingsLoaded) void migrateSettingsToFirebase();
+        setupSettingsSyncListener();
+        markStartupCheckpoint('settings', 'Settings sync ready');
+        startupTask.complete();
 
-      setTimeout(() => {
-        console.log('🚀 Chat app initialized, running diagnostics...');
-        logNotificationDiagnostics();
-      }, 2000);
-    }).catch((error) => {
-      startupTask.fail();
-      console.error('Unable to finish settings and profile startup:', error);
-      showNotification('Unable to load settings and profile updates.', true);
-      markStartupCheckpoint('settings', 'Settings sync unavailable');
-    });
+        setTimeout(() => {
+          console.log('🚀 Chat app initialized, running diagnostics...');
+          logNotificationDiagnostics();
+        }, 2000);
+      } catch (error) {
+        startupTask.fail();
+        console.error('Unable to finish settings and profile startup:', error);
+        showNotification('Unable to load settings and profile updates.', true);
+        markStartupCheckpoint('settings', 'Settings sync unavailable');
+      } finally {
+        const chatApp = document.getElementById('chat-app');
+        if (chatApp) {
+          chatApp.style.display = 'flex';
+          chatApp.setAttribute('aria-busy', 'true');
+        }
+        inputRow?.setAttribute('inert', '');
+        resolveInitialAppearanceReady();
+      }
+    })();
   });
   const sidebarToggle = document.getElementById('sidebarToggle');
   const chatSidebar = document.getElementById('chatSidebar');
@@ -6022,14 +6103,11 @@ async function initializeChatApp() {
   });
 
   // Load settings from localStorage
-  notificationsEnabled = localStorage.getItem('notifications_enabled') !== 'false';
-  chatBackground = localStorage.getItem('chat_background') || 'default';
-  userProfileImage = localStorage.getItem(`profile_image_${username}`);
-  
-  // Also check for old profile image format without the full path
-  if (!userProfileImage) {
-    userProfileImage = localStorage.getItem(`profile_${username}`);
-  }
+  notificationsEnabled = localStorage.getItem(getUserSettingStorageKey('notifications_enabled')) !== 'false';
+  chatBackground = localStorage.getItem(getUserSettingStorageKey('chat_background')) || 'default';
+  userProfileImage = localStorage.getItem(`profile_image_${username}`) ||
+    localStorage.getItem(`profile_${username}`) || null;
+  cacheUserProfileImage(username, userProfileImage);
   
   // Set user avatar with profile image if available
   if (userProfileImage) {
@@ -6041,11 +6119,10 @@ async function initializeChatApp() {
     userAvatar.textContent = username.charAt(0).toUpperCase();
   }
 
-  // Apply chat background to both message area and entire chat container
-  // Only apply AFTER settings are loaded from Firebase
+  // Apply the cached chat background to both message area and chat container.
   if (chatBackground === 'custom') {
     // Load custom background image for current user
-    const customBgUrl = localStorage.getItem(`chat_background_custom_${username}`);
+    const customBgUrl = localStorage.getItem(getUserSettingStorageKey('chat_background_custom'));
     if (customBgUrl) {
       messagesDiv.className = 'chat__messages bg-custom';
       messagesDiv.style.backgroundImage = `url('${customBgUrl}')`;
@@ -6071,7 +6148,8 @@ async function initializeChatApp() {
   }
 
   // Theme management
-  const savedTheme = localStorage.getItem('theme') || 'dark';
+  const savedTheme = localStorage.getItem(getUserSettingStorageKey('theme')) || 'dark';
+  document.documentElement.classList.remove('--dark-theme', '--light-theme');
   document.documentElement.classList.add(`--${savedTheme}-theme`);
   window.ChatLoader?.setTheme(savedTheme);
   if (betterUiEnabled) {
@@ -6079,6 +6157,7 @@ async function initializeChatApp() {
   }
   themeSwitch.checked = savedTheme === 'dark';
   syncBetterUiStyleVars();
+  markStartupCheckpoint('appearance', 'Wallpaper, profile, and visible settings ready');
 
   themeSwitch.addEventListener('change', async () => {
     const newTheme = themeSwitch.checked ? 'dark' : 'light';
@@ -10359,9 +10438,9 @@ async function populateRecentChatsList() {
     }
   }
 
-  // Begin the chat read as soon as its query is ready so it can overlap with
-  // settings, cache decryption, and other startup work below.
-  const initialChatMessagesPromise = loadInitialChatMessages()
+  // Load visible appearance and the current profile before spending a D1 read on chat.
+  const initialChatMessagesPromise = initialAppearanceReady
+    .then(() => loadInitialChatMessages())
     .then(messages => ({ messages }))
     .catch(error => ({ error }));
 
@@ -10371,6 +10450,7 @@ async function populateRecentChatsList() {
         .map(([, message]) => message?.name)
         .filter(name => typeof name === 'string' && name.trim())
         .map(name => name.trim())
+        .filter(senderName => normalizeName(senderName) !== normalizeName(username))
     );
     await Promise.all(Array.from(senderNames, senderName =>
       getUserProfileImage(senderName).catch(error => {
@@ -10403,6 +10483,10 @@ async function populateRecentChatsList() {
   let historyAnchor = null;
   let loaderAnimationDone = false;
   let backgroundHistoryRenderTask = null;
+  const finishInitialChatLoading = () => {
+    inputRow?.removeAttribute('inert');
+    document.getElementById('chat-app')?.removeAttribute('aria-busy');
+  };
 
   function setBackgroundHistoryProgress(processed, total) {
     if (!total) return;
@@ -10767,7 +10851,12 @@ async function populateRecentChatsList() {
     renderedFromCache ? 'Checking Firebase for new messages' : 'Fetching messages from Firebase'
   );
   initialChatMessagesPromise.then(async ({ messages, error }) => {
-    if (error) throw error;
+    if (error) {
+      console.error('Error loading initial chat messages:', error);
+      showNotification('Unable to load chat messages. Please try again.', true);
+      finishInitialChatLoading();
+      return;
+    }
     updateAppLoaderProgress(
       renderedFromCache ? 72 : 30,
       renderedFromCache ? 'Comparing cached messages with Firebase' : 'Messages received; preparing chat'
@@ -10786,6 +10875,7 @@ async function populateRecentChatsList() {
       console.error('Error loading initial chat messages:', error);
       const chatAppEl = document.getElementById('chat-app');
       if (chatAppEl) chatAppEl.style.display = 'flex';
+      finishInitialChatLoading();
       showNotification('Unable to load chat messages. Please try again.', true);
       hideAppLoader();
       return;
@@ -10902,6 +10992,7 @@ async function populateRecentChatsList() {
     ]) || null;
 
     initialLoadComplete = true;
+    finishInitialChatLoading();
     if (isPrivateChannel) {
       initialPage.entries.slice(-20).forEach(([key, message]) => {
         if (normalizeName(message.name) !== normalizeName(username)) {
@@ -13248,7 +13339,9 @@ async function populateRecentChatsList() {
         const bgType = option.dataset.bg;
         chatBackground = bgType;
         localStorage.setItem('chat_background', bgType);
+        localStorage.setItem(getUserSettingStorageKey('chat_background'), bgType);
         localStorage.removeItem('chat_background_custom');
+        localStorage.removeItem(getUserSettingStorageKey('chat_background_custom'));
         await saveSettingsToFirebase();
         
         // Update CSS class on messages div
@@ -13314,6 +13407,8 @@ async function populateRecentChatsList() {
           chatBackground = 'custom';
           localStorage.setItem('chat_background', 'custom');
           localStorage.setItem('chat_background_custom', uploadedUrl);
+          localStorage.setItem(getUserSettingStorageKey('chat_background'), 'custom');
+          localStorage.setItem(getUserSettingStorageKey('chat_background_custom'), uploadedUrl);
           await saveSettingsToFirebase();
           
           // Update messages container and chat container with background image
@@ -13807,6 +13902,8 @@ async function populateRecentChatsList() {
       const bgType = option.dataset.bg;
       chatBackground = bgType;
       localStorage.setItem('chat_background', bgType);
+      localStorage.setItem(getUserSettingStorageKey('chat_background'), bgType);
+      localStorage.removeItem(getUserSettingStorageKey('chat_background_custom'));
       
       // Update CSS class
       const messagesDiv = document.getElementById('messages');

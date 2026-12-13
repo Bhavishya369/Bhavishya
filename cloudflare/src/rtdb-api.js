@@ -124,11 +124,15 @@ async function canRead(parts, query, claims, env) {
 async function readRecords(env, path) {
   const exact = await env.DB.prepare('SELECT path,value_json,revision FROM rtdb_records WHERE path = ?').bind(path).first();
   if (exact) return [{ ...exact, value: JSON.parse(exact.value_json) }];
-  const prefix = path ? `${path}/` : '';
-  const rows = await env.DB.prepare(
-    'SELECT path,value_json,revision FROM rtdb_records WHERE substr(path,1,?) = ? ORDER BY path LIMIT 5000'
-  ).bind(prefix.length, prefix).all();
-  return rows.results.map(row => ({ ...row, value: JSON.parse(row.value_json) }));
+  const descendantPrefix = `${path}/`;
+  // '/' is the separator; '0' is its next ASCII character for the exclusive bound.
+  const descendantRangeEnd = `${path}0`;
+  const result = path
+    ? await env.DB.prepare(
+      'SELECT path,value_json,revision FROM rtdb_records WHERE path >= ? AND path < ? ORDER BY path LIMIT 5000'
+    ).bind(descendantPrefix, descendantRangeEnd).all()
+    : await env.DB.prepare('SELECT path,value_json,revision FROM rtdb_records ORDER BY path LIMIT 5000').all();
+  return result.results.map(row => ({ ...row, value: JSON.parse(row.value_json) }));
 }
 
 function setNested(root, parts, value) {
@@ -436,8 +440,13 @@ async function persistAt(env, parts, value) {
   }
   if (value === null || value === undefined) {
     const path = parts.join('/');
-    const prefix = path ? `${path}/` : '';
-    await env.DB.prepare('DELETE FROM rtdb_records WHERE path = ? OR substr(path,1,?) = ?').bind(path, prefix.length, prefix).run();
+    if (path) {
+      await env.DB.prepare(
+        'DELETE FROM rtdb_records WHERE path = ? OR (path >= ? AND path < ?)'
+      ).bind(path, `${path}/`, `${path}0`).run();
+    } else {
+      await env.DB.prepare('DELETE FROM rtdb_records').run();
+    }
     if (parts[0] === 'chat') {
       if (parts.length === 1) await env.DB.prepare('DELETE FROM chat_messages').run();
       else if (parts.length === 2) await syncChatRecord(env, path, null);

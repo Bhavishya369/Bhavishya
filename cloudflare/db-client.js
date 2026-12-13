@@ -18,6 +18,49 @@
     return time.join('') + random.join('');
   }
 
+  function compareQueryValues(a, b, orderBy) {
+    if (a === b) return 0;
+    if (a == null) return -1;
+    if (b == null) return 1;
+    if (orderBy === 'timestamp' || orderBy === 'message_timestamp') {
+      a = Number(a);
+      b = Number(b);
+    }
+    if (a === b) return 0;
+    return a < b ? -1 : 1;
+  }
+
+  function matchesQuery(key, value, query) {
+    const orderBy = query.orderByChild;
+    const childValue = chatQueryValue(key, value, orderBy);
+    if (query.equalTo !== undefined && compareQueryValues(childValue, query.equalTo, orderBy) !== 0) return false;
+    if (query.startAt !== undefined && compareQueryValues(childValue, query.startAt, orderBy) < 0) return false;
+    if (query.endAt !== undefined && compareQueryValues(childValue, query.endAt, orderBy) > 0) return false;
+    if (orderBy && orderBy !== 'key' && query.startAtKey !== undefined &&
+        compareQueryValues(childValue, query.startAt, orderBy) === 0 && key < query.startAtKey) return false;
+    if (orderBy && orderBy !== 'key' && query.endAtKey !== undefined &&
+        compareQueryValues(childValue, query.endAt, orderBy) === 0 && key > query.endAtKey) return false;
+    return true;
+  }
+
+  function compareQueryChildren(a, b, query) {
+    const orderBy = query.orderByChild;
+    const aValue = chatQueryValue(a[0], a[1], orderBy);
+    const bValue = chatQueryValue(b[0], b[1], orderBy);
+    return compareQueryValues(aValue, bValue, orderBy) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+  }
+
+  function chatQueryValue(key, value, orderBy) {
+    if (orderBy === 'channel') return String(value?.channel || 'general');
+    if (orderBy === 'timestamp') {
+      const timestamp = Number(value?.timestamp);
+      if (Number.isFinite(timestamp)) return Math.trunc(timestamp);
+      const parsed = Date.parse(value?.time || '');
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+    return key;
+  }
+
   class Snapshot {
     constructor(value, key, revision = 0, query = {}) {
       this._value = value == null ? null : value;
@@ -94,6 +137,34 @@
       let active = true;
       let inFlight = false;
       let pollRequested = false;
+      const updateChildren = snapshot => {
+        const children = new Map();
+        snapshot.forEach(child => { children.set(child.key, child); });
+        if (event === 'child_added') {
+          let previousKey = null;
+          for (const [childKey, child] of children) {
+            if (!initialized || !previousChildren.has(childKey)) callback(child, previousKey);
+            previousKey = childKey;
+          }
+        } else if (initialized && event === 'child_changed') {
+          let previousKey = null;
+          for (const [childKey, child] of children) {
+            const oldChild = previousChildren.get(childKey);
+            if (oldChild && JSON.stringify(oldChild.val()) !== JSON.stringify(child.val())) {
+              callback(child, previousKey);
+            }
+            previousKey = childKey;
+          }
+        } else if (initialized && event === 'child_removed') {
+          let previousKey = null;
+          for (const [childKey, child] of previousChildren) {
+            if (!children.has(childKey)) callback(child, previousKey);
+            else previousKey = childKey;
+          }
+        }
+        previousChildren = children;
+        initialized = true;
+      };
       const poll = async () => {
         if (!active) return;
         if (inFlight) {
@@ -107,34 +178,7 @@
           if (event === 'value') {
             const serialized = JSON.stringify(snapshot.val());
             if (serialized !== previous) { previous = serialized; callback(snapshot); }
-          } else {
-            const children = new Map();
-            snapshot.forEach(child => { children.set(child.key, child); });
-            if (event === 'child_added') {
-              let previousKey = null;
-              for (const [childKey, child] of children) {
-                if (!initialized || !previousChildren.has(childKey)) callback(child, previousKey);
-                previousKey = childKey;
-              }
-            } else if (initialized && event === 'child_changed') {
-              let previousKey = null;
-              for (const [childKey, child] of children) {
-                const oldChild = previousChildren.get(childKey);
-                if (oldChild && JSON.stringify(oldChild.val()) !== JSON.stringify(child.val())) {
-                  callback(child, previousKey);
-                }
-                previousKey = childKey;
-              }
-            } else if (initialized && event === 'child_removed') {
-              let previousKey = null;
-              for (const [childKey, child] of previousChildren) {
-                if (!children.has(childKey)) callback(child, previousKey);
-                else previousKey = childKey;
-              }
-            }
-            previousChildren = children;
-            initialized = true;
-          }
+          } else updateChildren(snapshot);
         } catch (error) {
           if (active && typeof cancelCallback === 'function') cancelCallback(error);
         } finally {
@@ -145,6 +189,57 @@
           }
         }
       };
+      const refreshChangedChild = childEvent && this.path.join('/') === 'chat' &&
+        Number.isInteger(this.query.limitToLast) && this.query.limitToLast > 0 &&
+        ((this.query.orderByChild === 'channel' && this.query.equalTo !== undefined) ||
+          this.query.orderByChild === 'timestamp')
+        ? changedPath => {
+          const prefix = 'chat/';
+          if (!changedPath.startsWith(prefix)) return false;
+          const childKey = changedPath.slice(prefix.length).split('/')[0];
+          if (!childKey) return false;
+          if (inFlight) {
+            pollRequested = true;
+            return true;
+          }
+          inFlight = true;
+          let refreshWholeQuery = false;
+          void (async () => {
+            try {
+              const child = await this.database._read(['chat', childKey], {});
+              if (!active) return;
+              const value = child.val();
+              const nextChildren = new Map(previousChildren);
+              if (value !== null && value !== undefined && matchesQuery(childKey, value, this.query)) {
+                nextChildren.set(childKey, child);
+              } else {
+                nextChildren.delete(childKey);
+              }
+              const limitedChildren = [...nextChildren.entries()]
+                .sort((a, b) => compareQueryChildren(a, b, this.query))
+                .slice(-this.query.limitToLast);
+              if (previousChildren.size >= this.query.limitToLast &&
+                  limitedChildren.length < this.query.limitToLast) {
+                refreshWholeQuery = true;
+                return;
+              }
+              updateChildren(new Snapshot(Object.fromEntries(limitedChildren.map(([key, snapshot]) =>
+                [key, snapshot.val()]
+              )), this.key, child.revision, this.query));
+            } catch (error) {
+              if (error.status === 403) refreshWholeQuery = true;
+              else if (active && typeof cancelCallback === 'function') cancelCallback(error);
+            } finally {
+              inFlight = false;
+              if (active && (refreshWholeQuery || pollRequested)) {
+                pollRequested = false;
+                poll();
+              }
+            }
+          })();
+          return true;
+        }
+        : null;
       poll();
       const timer = setInterval(() => {
         if (!this.database._socket || this.database._socket.readyState !== 1) return poll();
@@ -157,7 +252,7 @@
       }
       listeners.set(key, timer);
       this._listeners.set(event, listeners);
-      this.database._registerListener(this, event, key, timer, poll, () => { active = false; });
+      this.database._registerListener(this, event, key, timer, poll, () => { active = false; }, refreshChangedChild);
       this.database._connectRealtime().catch(error => {
         if (typeof cancelCallback === 'function') cancelCallback(error);
         else console.error('Realtime connection failed; polling remains active:', error);
@@ -199,6 +294,7 @@
       this.tokenProvider = tokenProvider;
       this.apiBase = apiBase.replace(/\/+$/, '');
       this._listeners = new Set();
+      this._inFlightReads = new Map();
       this._socket = null;
       this._socketToken = '';
       this._socketUserKey = '';
@@ -209,8 +305,8 @@
       this._reconnectDelay = 1000;
     }
     ref(path = '') { return new Reference(this, String(path || '')); }
-    async _request(method, path, query, body) {
-      const token = await this.tokenProvider();
+    async _request(method, path, query, body, tokenOverride) {
+      const token = tokenOverride || await this.tokenProvider();
       if (!token) throw new Error('Sign in before accessing Messenger data.');
       const url = new URL(`${this.apiBase}/rtdb`);
       if (method === 'GET') {
@@ -242,8 +338,20 @@
               : null;
         return new Snapshot(value, path.at(-1) || null, 0, query);
       }
-      const result = await this._request('GET', path, query);
-      return new Snapshot(result.value, path.at(-1) || null, result.revision, query);
+      const token = await this.tokenProvider();
+      if (!token) throw new Error('Sign in before accessing Messenger data.');
+      const key = JSON.stringify([token, path.join('/'), query || {}]);
+      let request = this._inFlightReads.get(key);
+      if (!request) {
+        request = this._request('GET', path, query, undefined, token)
+          .then(result => new Snapshot(result.value, path.at(-1) || null, result.revision, query));
+        this._inFlightReads.set(key, request);
+      }
+      try {
+        return await request;
+      } finally {
+        if (this._inFlightReads.get(key) === request) this._inFlightReads.delete(key);
+      }
     }
     async readReactions(messageKeys) {
       const keys = [...new Set((messageKeys || []).map(key => String(key)))];
@@ -271,8 +379,8 @@
       const result = await this._request('POST', path, null, { op, value, expectedRevision });
       return result;
     }
-    _registerListener(ref, event, callback, timer, poll, stop) {
-      this._listeners.add({ path: ref.path.join('/'), event, callback, timer, poll, stop });
+    _registerListener(ref, event, callback, timer, poll, stop, refreshChangedChild) {
+      this._listeners.add({ path: ref.path.join('/'), event, callback, timer, poll, stop, refreshChangedChild });
     }
     _removeListeners(path, event, callback) {
       for (const listener of this._listeners) {
@@ -360,7 +468,9 @@
         for (const listener of this._listeners) {
           const listenerPath = listener.path;
           if (!changedPath || changedPath === listenerPath || changedPath.startsWith(`${listenerPath}/`) ||
-              listenerPath.startsWith(`${changedPath}/`)) listener.poll();
+              listenerPath.startsWith(`${changedPath}/`)) {
+            if (!listener.refreshChangedChild?.(changedPath)) listener.poll();
+          }
         }
       }
     }
