@@ -6,7 +6,7 @@ The production cutover is complete. Pull request #16 was merged as `07c38d97ac38
 
 The final Firebase snapshot had 3,261 source paths and matched the production D1 import. Normalized counts were verified across 12 tables: 882 users, 1,674 messages, 19,079 receipts, 60 reactions, 1 encrypted private-channel message, 2 Calling credentials, 6 profiles, 9 devices, 45 calls, and 835 activity sessions. The owner reported successful staging Google sign-in, OTP/private-channel escrow, and OneSignal delivery, and accepted the preserved incomplete credential, orphan reaction group, and unusable timestamp.
 
-Firebase rules/data and Render remain intact for rollback; full Firebase removal is not part of this cutover. The Windows plugin source was updated, but a new binary was not built or distributed because the .NET SDK was unavailable in this environment. The detailed progress notes below describe work over time; earlier fail-closed and Firebase-default statements are historical and superseded by this status.
+Firebase rules/data and Render remain intact for rollback; full Firebase removal is not part of this cutover. The Windows Calling plugin was published locally for `win-x64` with .NET SDK 10.0.405. The package `windows-app/BhavishyaCallingPlugin/publish/BhavishyaCallingPlugin-win-x64-cloudflare-20261213.zip` contains the executable and required icon and was checked for the production Worker endpoint. It has not been runtime-tested or published as a public GitHub release. The detailed progress notes below describe work over time; earlier fail-closed and Firebase-default statements are historical and superseded by this status.
 
 ## Goal and constraints
 
