@@ -11083,6 +11083,10 @@ async function populateRecentChatsList() {
         initialSyncTask.fail();
         console.error('Unable to synchronize live chat messages:', error);
       });
+      if (!isPrivateChannel) {
+        messageListener.on('child_changed', handleMessageChanged);
+        messageListener.on('child_removed', handleMessageRemoved);
+      }
       if (!lastLoadedKey) {
         initialSyncReceived = true;
         initialSyncTask.complete();
@@ -11099,8 +11103,7 @@ async function populateRecentChatsList() {
     hideAppLoader();
   });
 
-  // Listen for message updates (for editing)
-  if (!isPrivateChannel) messageListener.on('child_changed', (snapshot) => {
+  function handleMessageChanged(snapshot) {
     const msg = snapshot.val();
     const key = snapshot.key;
     if (!msg) return;
@@ -11142,10 +11145,9 @@ async function populateRecentChatsList() {
         existingEditedBadge.remove();
       }
     }
-  });
+  }
 
-  // Listen for message deletions
-  if (!isPrivateChannel) messageListener.on('child_removed', (snapshot) => {
+  function handleMessageRemoved(snapshot) {
     const key = snapshot.key;
     stopMessageReactionListener(key);
     removeCachedChatMessage(key);
@@ -11154,7 +11156,7 @@ async function populateRecentChatsList() {
       messageDiv.remove();
       delete currentMessages[key];
     }
-  });
+  }
 
   // Edit message
   function editMessage(key, messageDiv) {
