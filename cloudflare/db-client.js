@@ -93,11 +93,17 @@
       let initialized = false;
       let active = true;
       let inFlight = false;
+      let pollRequested = false;
       const poll = async () => {
-        if (!active || inFlight) return;
+        if (!active) return;
+        if (inFlight) {
+          pollRequested = true;
+          return;
+        }
         inFlight = true;
         try {
           const snapshot = await this.database._read(this.path, this.query);
+          if (!active) return;
           if (event === 'value') {
             const serialized = JSON.stringify(snapshot.val());
             if (serialized !== previous) { previous = serialized; callback(snapshot); }
@@ -131,7 +137,13 @@
           }
         } catch (error) {
           if (active && typeof cancelCallback === 'function') cancelCallback(error);
-        } finally { inFlight = false; }
+        } finally {
+          inFlight = false;
+          if (pollRequested && active) {
+            pollRequested = false;
+            poll();
+          }
+        }
       };
       poll();
       const timer = setInterval(() => {
@@ -139,10 +151,13 @@
       }, 60000);
       const listeners = this._listeners.get(event) || new Map();
       const existing = listeners.get(key);
-      if (existing) clearInterval(existing);
+      if (existing) {
+        clearInterval(existing);
+        this.database._removeListeners(this.path, event, key);
+      }
       listeners.set(key, timer);
       this._listeners.set(event, listeners);
-      this.database._registerListener(this, event, key, timer, poll);
+      this.database._registerListener(this, event, key, timer, poll, () => { active = false; });
       this.database._connectRealtime().catch(error => {
         if (typeof cancelCallback === 'function') cancelCallback(error);
         else console.error('Realtime connection failed; polling remains active:', error);
@@ -256,13 +271,14 @@
       const result = await this._request('POST', path, null, { op, value, expectedRevision });
       return result;
     }
-    _registerListener(ref, event, callback, timer, poll) {
-      this._listeners.add({ path: ref.path.join('/'), event, callback, timer, poll });
+    _registerListener(ref, event, callback, timer, poll, stop) {
+      this._listeners.add({ path: ref.path.join('/'), event, callback, timer, poll, stop });
     }
     _removeListeners(path, event, callback) {
       for (const listener of this._listeners) {
         if ((path.length === 0 || listener.path === path.join('/')) && (!event || listener.event === event) && (!callback || listener.callback === callback)) {
           clearInterval(listener.timer);
+          listener.stop();
           this._listeners.delete(listener);
         }
       }
@@ -308,6 +324,7 @@
         this._reconnectTimer = null;
         this._reconnectDelay = 1000;
         this._socketUserKey = userKey;
+        this._notifyConnectionInfo();
         for (const action of this._disconnectActions.values()) await this._sendDisconnectAction(action, false);
         return socket;
       })();
@@ -317,6 +334,7 @@
         if (failedSocket && failedSocket.readyState !== WebSocket.OPEN) {
           this._socket = null;
           this._socketToken = '';
+          this._notifyConnectionInfo();
           try { failedSocket.close(); } catch (_) {}
         }
         this._scheduleReconnect();
@@ -346,10 +364,16 @@
         }
       }
     }
+    _notifyConnectionInfo() {
+      for (const listener of this._listeners) {
+        if (listener.path === '.info' || listener.path.startsWith('.info/')) listener.poll();
+      }
+    }
     _handleSocketClose(socket) {
       if (this._socket !== socket) return;
       this._socket = null;
       this._socketToken = '';
+      this._notifyConnectionInfo();
       for (const [requestId, pending] of this._pendingDisconnect) {
         clearTimeout(pending.timeout);
         pending.reject(new Error('Realtime connection closed before the disconnect action was confirmed.'));
@@ -371,6 +395,7 @@
       const previous = this._socket;
       this._socket = null;
       this._socketToken = '';
+      this._notifyConnectionInfo();
       if (previous) previous.close(1000, 'Messenger session changed.');
       await this._connectRealtime();
     }
@@ -422,6 +447,12 @@
       this._socket = null;
       this._socketToken = '';
       this._socketUserKey = '';
+      this._notifyConnectionInfo();
+      for (const listener of this._listeners) {
+        clearInterval(listener.timer);
+        listener.stop();
+      }
+      this._listeners.clear();
       this._disconnectActions.clear();
       for (const [requestId, pending] of this._pendingDisconnect) {
         clearTimeout(pending.timeout);

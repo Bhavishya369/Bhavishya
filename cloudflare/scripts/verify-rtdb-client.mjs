@@ -79,6 +79,10 @@ const context = {
 vm.runInNewContext(source, context);
 
 const database = new window.CloudflareRealtimeDatabase(async () => 'worker-session', 'https://worker.invalid');
+const connectionStates = [];
+const connectionRef = database.ref('.info/connected');
+const connectionHandler = snapshot => connectionStates.push(snapshot.val());
+connectionRef.on('value', connectionHandler);
 const added = [];
 const changed = [];
 const removed = [];
@@ -90,6 +94,8 @@ await new Promise(resolve => setTimeout(resolve, 10));
 assert.equal(sockets.length, 1, 'open a channel WebSocket for realtime updates');
 assert.equal(sockets[0].url, 'wss://worker.invalid/rooms/channel-general');
 assert.deepEqual(Array.from(sockets[0].protocols), ['bearer', 'worker-session'], 'pass the session via WebSocket subprotocols, not the URL');
+assert.deepEqual(connectionStates, [false, true],
+  'notify Firebase-compatible connection listeners when the WebSocket opens');
 assert.deepEqual(added.map(([key]) => key), ['a', 'b'], 'emit initial child_added events in order');
 assert.equal(changed.length, 0, 'do not emit child_changed events for the initial snapshot');
 assert.equal(removed.length, 0, 'do not emit child_removed events for the initial snapshot');
@@ -124,6 +130,10 @@ delete state.b;
 state.a = { text: 'updated', timestamp: 3 };
 state.c = { text: 'third', timestamp: 4 };
 sockets[0].close();
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(connectionStates.at(-1), false,
+  'notify Firebase-compatible connection listeners when the WebSocket closes');
+connectionRef.off('value', connectionHandler);
 for (const poll of intervals) await poll();
 
 assert.deepEqual(added.map(([key]) => key), ['a', 'b', 'c'], 'emit only newly added children after initialization');
@@ -143,5 +153,6 @@ assert.equal(sockets.at(-1).sent.at(-1).type, 'disconnect-cancel', 'cancel regis
 await database.ref('typing/alice_general').set({ username: 'Alice', channel: 'general' });
 assert.equal(sockets.at(-1).sent.at(-1).type, 'invalidate', 'notify room listeners after a successful database write');
 database.close();
+assert.equal(database._listeners.size, 0, 'stop polling listeners when the Messenger session closes');
 
 console.log('Realtime adapter checks passed: WebSocket channel auth, child events, server-side disconnect registration/cancellation, and write invalidation.');

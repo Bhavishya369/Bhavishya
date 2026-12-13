@@ -117,7 +117,7 @@ Do not copy the Firebase Web config (`apiKey`, `authDomain`, `databaseURL`, or `
 
 | Worker setting | Type | State / purpose |
 | --- | --- | --- |
-| `ALLOWED_ORIGINS` | Variable | Set to the GitHub Pages origin. |
+| `ALLOWED_ORIGINS` | Variable | Set to the GitHub Pages origin and exact local development origins. |
 | `MIGRATION_API_ENABLED` | Variable | `false` until parity and acceptance gates pass. |
 | `GOOGLE_IDENTITY_MIGRATION_READY` | Variable | `false` until owner account recovery/linking and sign-in acceptance pass. |
 | `GOOGLE_NEW_CALLING_ACCOUNTS_ENABLED` | Variable | `true` per owner approval; takes effect only after `GOOGLE_IDENTITY_MIGRATION_READY=true` and the API gate is enabled. Unmapped users receive fresh Calling UIDs; legacy records remain in D1 but are not attached or deleted. |

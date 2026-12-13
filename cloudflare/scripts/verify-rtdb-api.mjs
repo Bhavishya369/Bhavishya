@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { generateKeyPairSync, sign, webcrypto } from 'node:crypto';
 import worker, { MessengerRoom } from '../src/index.js';
 
@@ -15,6 +16,26 @@ globalThis.fetch = async url => {
   assert.equal(String(url), 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com');
   return Response.json({ keys: [jwk] }, { headers: { 'Cache-Control': 'public, max-age=3600' } });
 };
+
+const workerConfig = JSON.parse(await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8'));
+const corsEnv = { ALLOWED_ORIGINS: workerConfig.vars.ALLOWED_ORIGINS };
+for (const origin of corsEnv.ALLOWED_ORIGINS.split(',')) {
+  const preflight = await worker.fetch(new Request('https://worker.invalid/messenger/login', {
+    method: 'OPTIONS',
+    headers: {
+      Origin: origin,
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'content-type'
+    }
+  }), corsEnv);
+  assert.equal(preflight.status, 204, `allow CORS preflight from ${origin}`);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), origin);
+}
+const deniedPreflight = await worker.fetch(new Request('https://worker.invalid/messenger/login', {
+  method: 'OPTIONS',
+  headers: { Origin: 'https://untrusted.invalid', 'Access-Control-Request-Method': 'POST' }
+}), corsEnv);
+assert.equal(deniedPreflight.status, 403, 'continue denying CORS requests from untrusted origins');
 
 const message = { channel: 'general', userId: 'device-1', name: 'Sample', text: 'fixture', timestamp: 1000 };
 const mockDb = {
