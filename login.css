@@ -277,30 +277,37 @@ input[type="submit"] {
 
 .chat-back-button {
   position: relative !important;
-  background: transparent !important;
-  border: none !important;
-  color: #888888 !important;
+  width: 36px !important;
+  height: 36px !important;
+  padding: 0 !important;
+  background: var(--secondary-bg) !important;
+  border: 1px solid var(--border-color) !important;
+  border-radius: 50% !important;
+  color: var(--text-primary) !important;
   font-size: 16px !important;
   cursor: pointer;
-  width: auto !important;
-  height: auto !important;
-  padding: 0 4px !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
-  transition: color 0.2s;
+  transition: background-color 0.2s, border-color 0.2s, color 0.2s, transform 0.2s;
   flex-shrink: 0;
   line-height: 1;
   z-index: auto !important;
   top: auto !important;
   left: auto !important;
-  border-radius: 0 !important;
   backdrop-filter: none !important;
 }
 
 .chat-back-button:hover {
-  background: transparent !important;
-  color: var(--accent-color);
+  background: var(--accent-color) !important;
+  border-color: var(--accent-color) !important;
+  color: #fff !important;
+  transform: translateX(-1px);
+}
+
+.chat-back-button:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
 }
 
 .chat-back-button i {
