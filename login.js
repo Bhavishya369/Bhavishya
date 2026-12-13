@@ -415,7 +415,7 @@ let currentMessages = {};
 let allMessageReactions = {};
 const messageReactionListeners = new Map();
 const MESSAGE_REACTION_REFRESH_INTERVAL_MS = 15000;
-const MESSAGE_REACTION_REFRESH_BATCH_SIZE = 100;
+const MESSAGE_REACTION_REFRESH_BATCH_SIZE = 50;
 let messageReactionRefreshTimer = null;
 let messageReactionRefreshScheduled = false;
 let messageReactionRefreshInFlight = false;
@@ -899,8 +899,50 @@ async function markPublicMessagesSeen(messageKeys) {
     body: JSON.stringify({ messageKeys: keys })
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || 'Could not update read receipts.');
+  if (!response.ok) {
+    const error = new Error(result.error || 'Could not update read receipts.');
+    error.status = response.status;
+    throw error;
+  }
   return result;
+}
+const pendingPublicSeenMessageKeys = new Set();
+let publicSeenFlushTimer = null;
+let publicSeenFlushInProgress = false;
+
+function schedulePublicSeenFlush(delay = 150) {
+  if (publicSeenFlushTimer || !pendingPublicSeenMessageKeys.size) return;
+  publicSeenFlushTimer = window.setTimeout(() => {
+    publicSeenFlushTimer = null;
+    flushPublicSeenMessages();
+  }, delay);
+}
+
+function queuePublicMessagesSeen(messageKeys) {
+  for (const key of messageKeys) pendingPublicSeenMessageKeys.add(key);
+  schedulePublicSeenFlush();
+}
+
+async function flushPublicSeenMessages() {
+  if (publicSeenFlushInProgress || !pendingPublicSeenMessageKeys.size) return;
+  publicSeenFlushInProgress = true;
+  const keys = Array.from(pendingPublicSeenMessageKeys).slice(0, 100);
+  keys.forEach(key => pendingPublicSeenMessageKeys.delete(key));
+  let retryDelay = 1000;
+  try {
+    await markPublicMessagesSeen(keys);
+  } catch (error) {
+    console.warn('Batch mark seen failed:', error);
+    if (error.status === 429) {
+      keys.forEach(key => pendingPublicSeenMessageKeys.add(key));
+      retryDelay = 30000;
+    } else {
+      keys.forEach(key => seenMessagesMarked.delete(key));
+    }
+  } finally {
+    publicSeenFlushInProgress = false;
+    schedulePublicSeenFlush(retryDelay);
+  }
 }
 const ONE_SIGNAL_PATH_PREFIX = (window.ONE_SIGNAL_PATH_PREFIX || '').replace(/^\/+|\/+$/g, '');
 const ONE_SIGNAL_SCOPE_OVERRIDE = window.ONE_SIGNAL_SCOPE_OVERRIDE || '/';
@@ -2950,10 +2992,7 @@ async function appendInitialMessages(snapshot, progressOptions = {}, orderedEntr
         return true;
       });
       if (keys.length) {
-        markPublicMessagesSeen(keys).catch(err => {
-          keys.forEach(key => seenMessagesMarked.delete(key));
-          console.warn('Batch mark seen failed', err);
-        });
+        queuePublicMessagesSeen(keys);
       }
     }
   } catch (e) {
@@ -11287,10 +11326,7 @@ async function populateRecentChatsList() {
       )).catch(error => console.warn('Unable to save private message receipt:', error));
       return;
     }
-    markPublicMessagesSeen([messageKey]).catch(err => {
-      seenMessagesMarked.delete(messageKey);
-      console.warn('Failed to mark message as seen:', err);
-    });
+    queuePublicMessagesSeen([messageKey]);
   }
 
   function formatSeenTime(timestamp) {

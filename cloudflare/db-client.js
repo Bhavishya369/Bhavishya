@@ -68,8 +68,8 @@
     orderByChild(field) { return this._query({ orderByChild: String(field) }); }
     orderByKey() { return this._query({ orderByChild: 'key' }); }
     equalTo(value) { return this._query({ equalTo: value }); }
-    startAt(value) { return this._query({ startAt: value }); }
-    endAt(value) { return this._query({ endAt: value }); }
+    startAt(value, key) { return this._query({ startAt: value, startAtKey: key }); }
+    endAt(value, key) { return this._query({ endAt: value, endAtKey: key }); }
     limitToLast(value) { return this._query({ limitToLast: Math.max(1, Math.min(Number(value) || 1, 1000)) }); }
     _query(update) { return new Reference(this.database, this.path.join('/'), { ...this.query, ...update }); }
     async once(event, callback, cancelCallback) {
@@ -134,7 +134,7 @@
         } finally { inFlight = false; }
       };
       poll();
-      const timer = setInterval(poll, 2000);
+      const timer = setInterval(poll, 5000);
       const listeners = this._listeners.get(event) || new Map();
       const existing = listeners.get(key);
       if (existing) clearInterval(existing);
@@ -230,7 +230,7 @@
     async readReactions(messageKeys) {
       const keys = [...new Set((messageKeys || []).map(key => String(key)))];
       if (!keys.length) return {};
-      if (keys.length > 100 || keys.some(key => !/^[A-Za-z0-9_-]{1,128}$/.test(key))) {
+      if (keys.length > 50 || keys.some(key => !/^[A-Za-z0-9_-]{1,128}$/.test(key))) {
         throw new Error('Invalid reaction message keys.');
       }
       const token = await this.tokenProvider();

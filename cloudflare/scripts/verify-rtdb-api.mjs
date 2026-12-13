@@ -9,6 +9,7 @@ moduleUrl.searchParams.set('verification', String(Date.now()));
 const { applyDisconnectAction, handleRtdbRequest, validateDisconnectAction } = await import(moduleUrl);
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'local-verification-key', alg: 'RS256', use: 'sig' };
+const chatQueryCaptures = [];
 
 globalThis.fetch = async url => {
   assert.equal(String(url), 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com');
@@ -31,7 +32,10 @@ const mockDb = {
             if (sql.includes('SELECT revision FROM rtdb_records')) return { revision: 3 };
             return null;
           },
-          async all() { return { results: [] }; }
+          async all() {
+            if (sql.includes('FROM chat_messages')) chatQueryCaptures.push({ sql, params });
+            return { results: [] };
+          }
         };
       }
     };
@@ -64,6 +68,13 @@ async function call(path, bearer = '') {
   return handleRtdbRequest(new Request(`https://worker.invalid/rtdb?path=${encodeURIComponent(path)}`, { headers }), { DB: mockDb });
 }
 
+async function callQuery(query, bearer = '') {
+  const headers = bearer ? { Authorization: `Bearer ${bearer}` } : {};
+  const url = new URL('https://worker.invalid/rtdb');
+  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+  return handleRtdbRequest(new Request(url, { headers }), { DB: mockDb });
+}
+
 const noAuth = await call('chat/test-message');
 assert.equal(noAuth.status, 401, 'reject requests without a Firebase ID token');
 
@@ -73,6 +84,27 @@ assert.equal((await allowed.json()).value.text, 'fixture');
 
 const wrongChannel = await call('chat/test-message', token({ channel: 'private' }));
 assert.equal(wrongChannel.status, 403, 'deny reads across Messenger channels');
+
+const olderHistory = await callQuery({
+  path: 'chat',
+  orderByChild: 'channel',
+  startAt: 'general',
+  endAt: 'general',
+  endAtKey: 'message_cursor',
+  limitToLast: '51'
+}, token());
+assert.equal(olderHistory.status, 200, 'allow channel-bounded older-history queries');
+assert.ok(chatQueryCaptures.at(-1).sql.includes('message_id <= ?'),
+  'apply the endAt child-key cursor when reading older history');
+assert.ok(chatQueryCaptures.at(-1).params.includes('message_cursor'),
+  'bind the history cursor in the D1 query');
+assert.equal((await callQuery({
+  path: 'chat',
+  orderByChild: 'channel',
+  startAt: 'private',
+  endAt: 'private',
+  limitToLast: '51'
+}, token())).status, 403, 'deny channel-bounded queries for another channel');
 
 const validToken = token();
 const tokenParts = validToken.split('.');
@@ -96,6 +128,22 @@ assert.equal(unavailable.status, 503, 'return a service-unavailable response for
 assert.equal(unavailable.headers.get('Access-Control-Allow-Origin'), 'https://bhavishya369.github.io',
   'keep the production site CORS header on database error responses');
 assert.equal((await unavailable.json()).error, 'Messenger database is temporarily unavailable.');
+
+const messengerUnavailable = await worker.fetch(new Request(
+  'https://worker.invalid/messenger/reactions?messageKeys=message_fixture_1',
+  {
+    headers: {
+      Origin: 'https://bhavishya369.github.io',
+      Authorization: `Bearer ${'session-token'.padEnd(43, 'x')}`
+    }
+  }
+), {
+  MIGRATION_API_ENABLED: 'true',
+  DB: { prepare() { throw new Error('D1 is unavailable.'); } }
+});
+assert.equal(messengerUnavailable.status, 503, 'return a service-unavailable response for Messenger API failures');
+assert.equal(messengerUnavailable.headers.get('Access-Control-Allow-Origin'), 'https://bhavishya369.github.io',
+  'keep the production site CORS header on Messenger API failures');
 
 assert.equal((await call('users/sample-user/settings', token())).status, 200,
   'allow a user to read their own settings');

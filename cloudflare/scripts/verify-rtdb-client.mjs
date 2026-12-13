@@ -104,6 +104,17 @@ assert.deepEqual(await database.readReactions(['a', 'b']), {
   b: {}
 }, 'read reactions in one authenticated batch');
 assert.equal(new URL(requests.at(-1).url).searchParams.get('messageKeys'), 'a,b');
+await assert.rejects(database.readReactions(Array.from({ length: 51 }, (_, index) => `message_${index}`)),
+  /Invalid reaction message keys/, 'bound reaction read batches below the D1 parameter limit');
+
+await database.ref('chat').orderByChild('channel').startAt('general')
+  .endAt('general', 'message_cursor').limitToLast(51).once('value');
+const historyQuery = new URL(requests.at(-1).url);
+assert.equal(historyQuery.searchParams.get('startAt'), 'general');
+assert.equal(historyQuery.searchParams.get('endAt'), 'general');
+assert.equal(historyQuery.searchParams.get('endAtKey'), 'message_cursor',
+  'preserve the child-key cursor for Firebase-compatible range queries');
+assert.equal(historyQuery.searchParams.get('limitToLast'), '51');
 
 delete state.b;
 state.a = { text: 'updated', timestamp: 3 };
