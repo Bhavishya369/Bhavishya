@@ -99,6 +99,10 @@ assert.equal((await database.ref('.info/connected').once('value')).val(), true,
 assert.equal((await database.ref('.info/serverTimeOffset').once('value')).val(), 0,
   'resolve Firebase server time offset locally');
 assert.equal(requests.length, requestsBeforeInfoReads, 'do not send Firebase .info paths to the Worker');
+const requestsBeforeConnectedPolling = requests.length;
+for (const poll of intervals) await poll();
+assert.equal(requests.length, requestsBeforeConnectedPolling,
+  'skip database fallback polls while realtime WebSocket is connected');
 assert.deepEqual(await database.readReactions(['a', 'b']), {
   a: { '✨': ['Alice:device'] },
   b: {}
@@ -119,6 +123,7 @@ assert.equal(historyQuery.searchParams.get('limitToLast'), '51');
 delete state.b;
 state.a = { text: 'updated', timestamp: 3 };
 state.c = { text: 'third', timestamp: 4 };
+sockets[0].close();
 for (const poll of intervals) await poll();
 
 assert.deepEqual(added.map(([key]) => key), ['a', 'b', 'c'], 'emit only newly added children after initialization');
@@ -131,12 +136,12 @@ assert.equal(removed[0][0], 'b', 'identify the removed child');
 assert.equal(removed[0][1].text, 'second', 'provide the removed child value');
 
 await database.ref('users/alice/online').onDisconnect().set(false);
-assert.deepEqual(sockets[0].sent.at(-1).action, { path: 'users/alice/online', op: 'set', value: false },
+assert.deepEqual(sockets.at(-1).sent.at(-1).action, { path: 'users/alice/online', op: 'set', value: false },
   'register a server-side set-on-disconnect operation');
 await database.ref('users/alice/online').onDisconnect().cancel();
-assert.equal(sockets[0].sent.at(-1).type, 'disconnect-cancel', 'cancel registered disconnect operations');
+assert.equal(sockets.at(-1).sent.at(-1).type, 'disconnect-cancel', 'cancel registered disconnect operations');
 await database.ref('typing/alice_general').set({ username: 'Alice', channel: 'general' });
-assert.equal(sockets[0].sent.at(-1).type, 'invalidate', 'notify room listeners after a successful database write');
+assert.equal(sockets.at(-1).sent.at(-1).type, 'invalidate', 'notify room listeners after a successful database write');
 database.close();
 
 console.log('Realtime adapter checks passed: WebSocket channel auth, child events, server-side disconnect registration/cancellation, and write invalidation.');
