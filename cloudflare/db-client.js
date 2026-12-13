@@ -134,7 +134,9 @@
         } finally { inFlight = false; }
       };
       poll();
-      const timer = setInterval(poll, 5000);
+      const timer = setInterval(() => {
+        if (!this.database._socket || this.database._socket.readyState !== 1) return poll();
+      }, 60000);
       const listeners = this._listeners.get(event) || new Map();
       const existing = listeners.get(key);
       if (existing) clearInterval(existing);
@@ -189,6 +191,7 @@
       this._pendingDisconnect = new Map();
       this._disconnectActions = new Map();
       this._reconnectTimer = null;
+      this._reconnectDelay = 1000;
     }
     ref(path = '') { return new Reference(this, String(path || '')); }
     async _request(method, path, query, body) {
@@ -294,15 +297,31 @@
           if (socket.readyState !== WebSocket.OPEN) this._handleSocketClose(socket);
         });
         await new Promise((resolve, reject) => {
-          const timeout = setTimeout(() => reject(new Error('Realtime connection timed out.')), 10_000);
+          const timeout = setTimeout(() => {
+            try { socket.close(); } catch (_) {}
+            reject(new Error('Realtime connection timed out.'));
+          }, 10_000);
           socket.addEventListener('open', () => { clearTimeout(timeout); resolve(); }, { once: true });
           socket.addEventListener('error', () => { clearTimeout(timeout); reject(new Error('Realtime connection failed.')); }, { once: true });
         });
+        if (this._reconnectTimer) clearTimeout(this._reconnectTimer);
+        this._reconnectTimer = null;
+        this._reconnectDelay = 1000;
         this._socketUserKey = userKey;
         for (const action of this._disconnectActions.values()) await this._sendDisconnectAction(action, false);
         return socket;
       })();
       try { return await this._socketPromise; }
+      catch (error) {
+        const failedSocket = this._socket;
+        if (failedSocket && failedSocket.readyState !== WebSocket.OPEN) {
+          this._socket = null;
+          this._socketToken = '';
+          try { failedSocket.close(); } catch (_) {}
+        }
+        this._scheduleReconnect();
+        throw error;
+      }
       finally { this._socketPromise = null; }
     }
     _handleSocketMessage(data) {
@@ -336,12 +355,16 @@
         pending.reject(new Error('Realtime connection closed before the disconnect action was confirmed.'));
         this._pendingDisconnect.delete(requestId);
       }
-      if ((this._listeners.size || this._disconnectActions.size) && !this._reconnectTimer) {
-        this._reconnectTimer = setTimeout(() => {
-          this._reconnectTimer = null;
-          this._connectRealtime().catch(error => console.error('Realtime reconnect failed:', error));
-        }, 1000);
-      }
+      this._scheduleReconnect();
+    }
+    _scheduleReconnect() {
+      if ((!this._listeners.size && !this._disconnectActions.size) || this._reconnectTimer) return;
+      const delay = this._reconnectDelay;
+      this._reconnectDelay = Math.min(delay * 2, 60000);
+      this._reconnectTimer = setTimeout(() => {
+        this._reconnectTimer = null;
+        this._connectRealtime().catch(error => console.error('Realtime reconnect failed:', error));
+      }, delay);
     }
     async refreshRealtime() {
       if (!this._listeners.size && !this._disconnectActions.size) return;
