@@ -1041,10 +1041,11 @@
     }
 
     let outputs = [];
+    let outputListError = '';
     try {
       outputs = (await navigator.mediaDevices?.enumerateDevices?.() || []).filter(device => device.kind === 'audiooutput');
     } catch (error) {
-      status.textContent = `Could not list audio outputs: ${error.message || 'device enumeration failed'}`;
+      outputListError = `Could not list audio outputs: ${error.message || 'device enumeration failed'}.`;
     }
     if (canSetSink) {
       outputs.forEach((device, index) => {
@@ -1062,13 +1063,14 @@
     defaultButton.hidden = !canSetSink && !hasAudioSession;
 
     if (!status.textContent || !status.textContent.startsWith('Could not list')) {
-      if (audioSessionRouteModes.size) status.textContent = 'Choose a phone route or one of the available audio devices.';
+      if (audioSessionRouteModes.size) status.textContent = 'Choose the phone earpiece, speaker, or one of the available audio devices.';
       else if (canSetSink) status.textContent = 'This browser does not expose the phone earpiece as a separate route. Choose a listed output device or use the system default.';
       else status.textContent = 'This browser does not support switching call audio to the phone earpiece. Calls use the system-selected output.';
       if (!outputs.length && !chooseButton.hidden && !audioSessionRouteModes.size) {
         status.textContent = 'No other output devices are listed, and this browser does not expose the phone earpiece. Use the system default or open the browser device picker.';
       }
     }
+    if (outputListError) status.textContent = `${outputListError} ${status.textContent}`;
   }
   async function setCallAudioSessionRoute(type, label) {
     const status = document.getElementById('callAudioOutputStatus');
