@@ -392,25 +392,34 @@ async function handleSeenUpdates(request, env) {
     return json({ error: 'Invalid message receipt request.' }, 400);
   }
   let updated = 0;
-  for (const messageKey of new Set(keys)) {
-    const row = await env.DB.prepare('SELECT channel,payload_json FROM chat_messages WHERE message_id = ?').bind(messageKey).first();
-    if (!row || (claims.admin !== true && String(row.channel || 'general') !== String(claims.channel || 'general'))) continue;
-    let message;
-    try { message = JSON.parse(row.payload_json); } catch (_) { continue; }
-    const receipt = { name: String(claims.username || '').slice(0, 100), seenAt: Date.now() };
-    message.seenBy = { ...(message.seenBy && typeof message.seenBy === 'object' ? message.seenBy : {}), [claims.userKey]: receipt };
-    const now = Math.floor(Date.now() / 1000);
-    await env.DB.batch([
-      env.DB.prepare('UPDATE chat_messages SET payload_json=?,updated_at=? WHERE message_id=?')
-        .bind(JSON.stringify(message), now, messageKey),
-      env.DB.prepare(`INSERT INTO message_receipts (message_id,user_key,seen_at,username) VALUES (?,?,?,?)
-        ON CONFLICT(message_id,user_key) DO UPDATE SET seen_at=excluded.seen_at,username=excluded.username`)
-        .bind(messageKey, claims.userKey, receipt.seenAt, receipt.name),
-      env.DB.prepare(`INSERT INTO rtdb_records (path,value_json,revision,updated_at) VALUES (?,?,1,?)
-        ON CONFLICT(path) DO UPDATE SET value_json=excluded.value_json,revision=rtdb_records.revision+1,updated_at=excluded.updated_at`)
-        .bind(`chat/${messageKey}`, JSON.stringify(message), now)
-    ]);
-    updated++;
+  const uniqueKeys = [...new Set(keys)];
+  const batchSize = 20;
+  for (let offset = 0; offset < uniqueKeys.length; offset += batchSize) {
+    const messageKeys = uniqueKeys.slice(offset, offset + batchSize);
+    const placeholders = messageKeys.map(() => '?').join(',');
+    const rows = await env.DB.prepare(`SELECT message_id,channel,payload_json FROM chat_messages
+      WHERE message_id IN (${placeholders})`).bind(...messageKeys).all();
+    const writes = [];
+    for (const row of rows.results) {
+      if (claims.admin !== true && String(row.channel || 'general') !== String(claims.channel || 'general')) continue;
+      let message;
+      try { message = JSON.parse(row.payload_json); } catch (_) { continue; }
+      const receipt = { name: String(claims.username || '').slice(0, 100), seenAt: Date.now() };
+      message.seenBy = { ...(message.seenBy && typeof message.seenBy === 'object' ? message.seenBy : {}), [claims.userKey]: receipt };
+      const now = Math.floor(Date.now() / 1000);
+      writes.push(
+        env.DB.prepare('UPDATE chat_messages SET payload_json=?,updated_at=? WHERE message_id=?')
+          .bind(JSON.stringify(message), now, row.message_id),
+        env.DB.prepare(`INSERT INTO message_receipts (message_id,user_key,seen_at,username) VALUES (?,?,?,?)
+          ON CONFLICT(message_id,user_key) DO UPDATE SET seen_at=excluded.seen_at,username=excluded.username`)
+          .bind(row.message_id, claims.userKey, receipt.seenAt, receipt.name),
+        env.DB.prepare(`INSERT INTO rtdb_records (path,value_json,revision,updated_at) VALUES (?,?,1,?)
+          ON CONFLICT(path) DO UPDATE SET value_json=excluded.value_json,revision=rtdb_records.revision+1,updated_at=excluded.updated_at`)
+          .bind(`chat/${row.message_id}`, JSON.stringify(message), now)
+      );
+      updated++;
+    }
+    if (writes.length) await env.DB.batch(writes);
   }
   return json({ ok: true, updated });
 }
@@ -428,7 +437,8 @@ async function handleReactionRead(request, env) {
   if (!claims) return json({ error: 'Sign in again to view reactions.' }, 401);
   const rawKeys = new URL(request.url).searchParams.get('messageKeys') || '';
   const messageKeys = [...new Set(rawKeys.split(',').filter(Boolean))];
-  if (!messageKeys.length || messageKeys.length > 100 ||
+  const maxKeys = claims.admin === true ? 100 : 99;
+  if (!messageKeys.length || messageKeys.length > maxKeys ||
       messageKeys.some(key => !/^[A-Za-z0-9_-]{1,128}$/.test(key))) {
     return json({ error: 'Invalid reaction message keys.' }, 400);
   }

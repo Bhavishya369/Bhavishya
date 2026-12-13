@@ -102,12 +102,14 @@ async function canRead(parts, query, claims, env) {
   if (root === 'register') return claims.admin === true || (parts.length >= 2 && claims.userKey === key);
   if (root === 'chat') {
     if (claims.admin === true) return true;
-    if (parts.length === 1) return query.orderByChild === 'channel' && query.equalTo === claims.channel;
+    if (parts.length === 1) return query.orderByChild === 'channel' &&
+      (query.equalTo === claims.channel || (query.startAt === claims.channel && query.endAt === claims.channel));
     return (await messageChannel(env, key)) === claims.channel;
   }
   if (root === 'status' || root === 'typing') {
     if (claims.admin === true) return true;
-    if (parts.length === 1) return query.orderByChild === 'channel' && query.equalTo === claims.channel;
+    if (parts.length === 1) return query.orderByChild === 'channel' &&
+      (query.equalTo === claims.channel || (query.startAt === claims.channel && query.endAt === claims.channel));
     const row = await env.DB.prepare('SELECT value_json FROM rtdb_records WHERE path = ?').bind(`${root}/${key}`).first();
     return row && JSON.parse(row.value_json)?.channel === claims.channel;
   }
@@ -193,6 +195,10 @@ async function readPath(env, parts, query, claims) {
       if (query.equalTo !== undefined && (orderBy ? child?.[orderBy] : key) !== query.equalTo) return false;
       if (query.startAt !== undefined && compareValues(orderBy ? child?.[orderBy] : key, query.startAt) < 0) return false;
       if (query.endAt !== undefined && compareValues(orderBy ? child?.[orderBy] : key, query.endAt) > 0) return false;
+      if (orderBy && orderBy !== 'key' && query.startAtKey !== undefined &&
+          compareValues(child?.[orderBy], query.startAt) === 0 && key < query.startAtKey) return false;
+      if (orderBy && orderBy !== 'key' && query.endAtKey !== undefined &&
+          compareValues(child?.[orderBy], query.endAt) === 0 && key > query.endAtKey) return false;
       if (parts.length === 1 && parts[0] === 'chat' && claims.admin !== true && child?.channel !== claims.channel) return false;
       if (parts.length === 1 && (parts[0] === 'status' || parts[0] === 'typing') && claims.admin !== true && child?.channel !== claims.channel) return false;
       return true;
@@ -231,6 +237,16 @@ async function readChatPath(env, parts, query, claims) {
   if (query.endAt !== undefined) {
     conditions.push(`${orderField} <= ?`);
     params.push(orderField === 'message_timestamp' ? Number(query.endAt) : String(query.endAt));
+  }
+  if (orderField !== 'message_id' && query.startAt !== undefined && query.startAtKey !== undefined) {
+    conditions.push(`(${orderField} > ? OR (${orderField} = ? AND message_id >= ?))`);
+    const startAt = orderField === 'message_timestamp' ? Number(query.startAt) : String(query.startAt);
+    params.push(startAt, startAt, String(query.startAtKey));
+  }
+  if (orderField !== 'message_id' && query.endAt !== undefined && query.endAtKey !== undefined) {
+    conditions.push(`(${orderField} < ? OR (${orderField} = ? AND message_id <= ?))`);
+    const endAt = orderField === 'message_timestamp' ? Number(query.endAt) : String(query.endAt);
+    params.push(endAt, endAt, String(query.endAtKey));
   }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const limit = Number.isInteger(query.limitToLast) && query.limitToLast > 0 ? Math.min(query.limitToLast, 1000) : 0;
@@ -465,7 +481,8 @@ export async function handleRtdbRequest(request, env, corsHeaders = {}) {
   try {
     if (request.method === 'GET') {
       const parts = parsePath(url.searchParams.get('path') || '');
-      const query = Object.fromEntries(['orderByChild', 'equalTo', 'startAt', 'endAt'].map(key => [key, url.searchParams.get(key)]).filter(([, value]) => value !== null));
+      const query = Object.fromEntries(['orderByChild', 'equalTo', 'startAt', 'endAt', 'startAtKey', 'endAtKey']
+        .map(key => [key, url.searchParams.get(key)]).filter(([, value]) => value !== null));
       const limit = Number(url.searchParams.get('limitToLast'));
       if (Number.isInteger(limit) && limit > 0) query.limitToLast = Math.min(limit, 1000);
       if (!(await canRead(parts, query, claims, env))) return json({ error: 'Permission denied.' }, 403, corsHeaders);

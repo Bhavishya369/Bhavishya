@@ -69,7 +69,13 @@ export default {
       }
     }
     if (url.pathname.startsWith('/messenger/')) {
-      const response = await handleMessengerAuth(request, env);
+      let response;
+      try {
+        response = await handleMessengerAuth(request, env);
+      } catch (error) {
+        console.error('Cloudflare Messenger API request failed:', error);
+        response = json({ error: 'Messenger service is temporarily unavailable.' }, 503);
+      }
       const headers = new Headers(response.headers);
       for (const [key, value] of Object.entries(cors)) headers.set(key, value);
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });

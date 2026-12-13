@@ -10,6 +10,8 @@ const sessions = new Map();
 const rateCounts = new Map();
 const batches = [];
 const reactionState = new Map();
+let receiptReadQueries = 0;
+let dbBatchCalls = 0;
 let userExists = true;
 let credentialExists = true;
 
@@ -76,6 +78,19 @@ const db = {
             return { meta: { changes: 1 } };
           },
           async all() {
+            if (sql.includes('SELECT message_id,channel,payload_json FROM chat_messages')) {
+              receiptReadQueries++;
+              const channelRestricted = sql.includes('AND channel = ?');
+              const messageKeys = params.slice(0, channelRestricted ? -1 : undefined);
+              const channel = channelRestricted ? params.at(-1) : 'general';
+              return {
+                results: messageKeys.map(message_id => ({
+                  message_id,
+                  channel,
+                  payload_json: JSON.stringify({ channel, text: 'fixture', seenBy: {} })
+                }))
+              };
+            }
             if (sql.includes('FROM message_reactions AS reaction')) {
               const channelRestricted = sql.includes('AND chat.channel = ?');
               const requestedKeys = new Set(params.slice(0, channelRestricted ? -1 : undefined));
@@ -101,7 +116,11 @@ const db = {
       }
     };
   },
-  async batch(statements) { batches.push(...statements); return statements.map(() => ({ success: true })); }
+  async batch(statements) {
+    dbBatchCalls++;
+    batches.push(...statements);
+    return statements.map(() => ({ success: true }));
+  }
 };
 
 const env = { DB: db, MESSENGER_SHARED_PASSWORD: 'shared-fixture-password', MESSENGER_ADMIN_PASSWORD: 'admin-fixture-password' };
@@ -199,6 +218,16 @@ assert.deepEqual((await deniedReactionRead.json()).reactions, {
   message_fixture_1: {},
   missing_message: {}
 }, 'do not reveal reactions for messages in another channel');
+const userBatch99 = new URL('https://worker.invalid/messenger/reactions');
+userBatch99.searchParams.set('messageKeys', Array.from({ length: 99 }, (_, index) => `message_${index}`).join(','));
+assert.equal((await handleMessengerAuth(new Request(userBatch99, {
+  headers: { Authorization: `Bearer ${sharedResult.sessionToken}` }
+}), env)).status, 200, 'allow a non-admin batch within D1 bind-variable limits');
+const userBatch100 = new URL('https://worker.invalid/messenger/reactions');
+userBatch100.searchParams.set('messageKeys', Array.from({ length: 100 }, (_, index) => `message_${index}`).join(','));
+assert.equal((await handleMessengerAuth(new Request(userBatch100, {
+  headers: { Authorization: `Bearer ${sharedResult.sessionToken}` }
+}), env)).status, 400, 'reject a non-admin batch that would exceed D1 bind-variable limits');
 const removedReaction = await toggleAdminReaction();
 assert.equal(removedReaction.status, 200, 'toggle an existing reaction off');
 assert.deepEqual((await removedReaction.json()).reactions, {});
@@ -228,6 +257,18 @@ const seen = await handleMessengerAuth(new Request('https://worker.invalid/messe
 }), env);
 assert.equal(seen.status, 200, 'allow an admin to update read receipts');
 assert.equal((await seen.json()).updated, 1);
+const readsBeforeBulkSeen = receiptReadQueries;
+const batchesBeforeBulkSeen = dbBatchCalls;
+const bulkSeen = await handleMessengerAuth(new Request('https://worker.invalid/messenger/messages/seen', {
+  method: 'POST', headers: { Authorization: `Bearer ${switchedData.sessionToken}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ messageKeys: Array.from({ length: 45 }, (_, index) => `message_${index}`) })
+}), env);
+assert.equal(bulkSeen.status, 200, 'allow batched read receipts for a page of messages');
+assert.equal((await bulkSeen.json()).updated, 45);
+assert.equal(receiptReadQueries - readsBeforeBulkSeen, 3,
+  'read receipt batches stay within bounded D1 queries');
+assert.equal(dbBatchCalls - batchesBeforeBulkSeen, 3,
+  'write receipts in one D1 batch per bounded page chunk');
 
 const passwordChange = await handleMessengerAuth(new Request('https://worker.invalid/messenger/password', {
   method: 'POST', headers: { Authorization: `Bearer ${sharedResult.sessionToken}`, 'Content-Type': 'application/json' },
