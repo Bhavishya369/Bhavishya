@@ -2,7 +2,7 @@
 
 This directory contains the Cloudflare backend for Firebase-backed app data and API behavior.
 
-**Production status (2026-12-13):** Cutover is complete. GitHub Pages defaults Messenger, Calling, and private-channel traffic to the enabled Worker; production D1 was reconciled to a fresh Firebase snapshot (3,261 source paths, 0 mismatches). Health, CORS, Google config, and unauthenticated 401 denial were verified, and main-branch CI passed. The Windows Calling plugin also builds for `win-x64`; its local package is under `windows-app/BhavishyaCallingPlugin/publish/`. It has not been runtime-tested or published as a public GitHub release. Firebase rules/data and Render remain intact for rollback; they have not been deleted. Historical notes below may describe pre-cutover defaults and gates.
+**Production status (2026-12-13):** Cutover is complete. GitHub Pages defaults Messenger, Calling, and private-channel traffic to the enabled Worker; production D1 was reconciled to a fresh Firebase snapshot (3,261 source paths, 0 mismatches). Health, CORS, Google config, and unauthenticated 401 denial were verified, and main-branch CI passed. The Windows Calling plugin builds for `win-x64` and is available as a dated [public pre-release](https://github.com/Bhavishya369/Bhavishya/releases/tag/windows-calling-plugin-cloudflare-2026-12-13). This build has not yet been runtime-tested in a Windows desktop session. Firebase rules/data and Render remain intact for rollback; they have not been deleted. Historical notes below may describe pre-cutover defaults and gates.
 
 ## Resources and implementation
 
