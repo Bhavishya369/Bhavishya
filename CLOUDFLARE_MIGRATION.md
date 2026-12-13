@@ -1,5 +1,13 @@
 # Firebase to Cloudflare migration
 
+## Production status — 2026-12-13
+
+The production cutover is complete. Pull request #16 was merged as `07c38d97ac38f0be6ff1e35b06a81f889afc02d0`; GitHub Pages and the Windows Calling plugin source now target Cloudflare. The production Worker reports `cutover=enabled`; live Pages defaults, Worker health, site-origin CORS, Google config, and unauthenticated 401 denials were verified. Main-branch Calling smoke, push-server tests, and Pages deployment succeeded.
+
+The final Firebase snapshot had 3,261 source paths and matched the production D1 import. Normalized counts were verified across 12 tables: 882 users, 1,674 messages, 19,079 receipts, 60 reactions, 1 encrypted private-channel message, 2 Calling credentials, 6 profiles, 9 devices, 45 calls, and 835 activity sessions. The owner reported successful staging Google sign-in, OTP/private-channel escrow, and OneSignal delivery, and accepted the preserved incomplete credential, orphan reaction group, and unusable timestamp.
+
+Firebase rules/data and Render remain intact for rollback; full Firebase removal is not part of this cutover. The Windows plugin source was updated, but a new binary was not built or distributed because the .NET SDK was unavailable in this environment. The detailed progress notes below describe work over time; earlier fail-closed and Firebase-default statements are historical and superseded by this status.
+
 ## Goal and constraints
 
 Move the Firebase-backed Messenger and caller-plugin backend to Cloudflare Workers, D1, and Durable Objects while preserving the existing user-facing login methods and features. GitHub Pages remains the static-site host. Keep Firebase available until the Cloudflare version has passed the acceptance checks below; do not cut over or delete the old project during preparation.
