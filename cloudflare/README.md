@@ -1,14 +1,16 @@
 # Cloudflare migration workspace
 
-This directory is the isolated target backend for moving Firebase-backed app data and API behavior to Cloudflare Workers, D1, and Durable Objects. The existing Firebase and Render paths remain active until feature parity and migration checks pass.
+This directory contains the Cloudflare backend for Firebase-backed app data and API behavior.
 
-## Current status
+**Production status (2026-12-13):** Cutover is complete. GitHub Pages defaults Messenger, Calling, and private-channel traffic to the enabled Worker; production D1 was reconciled to a fresh Firebase snapshot (3,261 source paths, 0 mismatches). Health, CORS, Google config, and unauthenticated 401 denial were verified, and main-branch CI passed. Firebase rules/data and Render remain intact for rollback; they have not been deleted. Historical notes below may describe pre-cutover defaults and gates.
+
+## Resources and implementation
 
 - `wrangler.jsonc`: Worker/D1/Durable Object binding. The `bhavishya-messenger` D1 database has been created in the owner's Cloudflare account and its ID is configured here.
-- `wrangler.staging.jsonc`: isolated staging Worker and D1 configuration. Staging routes are enabled there only; production remains fail-closed and the site remains on Firebase/Render.
+- `wrangler.staging.jsonc`: isolated staging Worker and D1 configuration; staging remains separate from production data.
 - `migrations/0001_initial_schema.sql`: initial normalized schema plus a staging table that preserves exported RTDB records before transformation.
-- `src/index.js` and `src/rtdb-api.js`: health route plus a Firebase-ID-token/Worker-session-protected compatibility API. The application API gate remains closed.
-- `db-client.js`: browser-side compatibility adapter for Messenger value and child listeners. `login.html` loads it, but the Messenger and Calling Cloudflare provider flags default to Firebase. It now supports authenticated Durable Object invalidations and server-side `onDisconnect` operations, with polling as a fallback; realtime parity still needs live acceptance.
+- `src/index.js` and `src/rtdb-api.js`: health route plus a Firebase-ID-token/Worker-session-protected compatibility API. The production API gate is enabled; authorization remains enforced.
+- `db-client.js`: browser-side compatibility adapter for Messenger value and child listeners. `login.html` uses it by default and supports authenticated Durable Object invalidations and server-side `onDisconnect` operations, with polling as a fallback.
 - `scripts/export-rtdb-to-staging-sql.js`: legacy offline SQL generator. Large records can exceed D1's SQL literal limits; use the parameterized importer below instead.
 - `scripts/import-rtdb-staging.js`: imports the local Firebase export into D1 using bound parameters and checks every staged source checksum. It requires `CLOUDFLARE_API_TOKEN` in the process environment.
 - `scripts/import-rtdb-normalized.js`: maps validated user, chat, read receipt, matching reaction, encrypted private-channel, activity, and caller data into normalized D1 tables; `--plan-only` prints counts without connecting to Cloudflare.
