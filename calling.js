@@ -1031,7 +1031,7 @@
     const chooseButton = document.getElementById('callChooseAudioOutput');
     const defaultButton = document.getElementById('callAudioOutputDefault');
     devicesContainer.replaceChildren();
-    status.textContent = '';
+    status.textContent = 'Phone earpiece availability could not be determined. Calls use the system-selected output.';
 
     earpieceButton.hidden = !audioSessionRouteModes.has('play-and-record');
     speakerButton.hidden = !audioSessionRouteModes.has('playback');
