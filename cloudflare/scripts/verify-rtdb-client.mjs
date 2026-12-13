@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const scriptPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'db-client.js');
+const source = fs.readFileSync(scriptPath, 'utf8');
+const intervals = [];
+const sockets = [];
+const state = {
+  a: { text: 'first', timestamp: 1 },
+  b: { text: 'second', timestamp: 2 }
+};
+const window = { addEventListener() {} };
+class FakeWebSocket {
+  constructor(url, protocols) {
+    this.url = String(url);
+    this.protocols = protocols;
+    this.readyState = 0;
+    this.listeners = new Map();
+    this.sent = [];
+    sockets.push(this);
+    queueMicrotask(() => {
+      this.readyState = FakeWebSocket.OPEN;
+      this.dispatch('open', {});
+    });
+  }
+  addEventListener(event, callback, options = {}) {
+    const listeners = this.listeners.get(event) || [];
+    listeners.push({ callback, once: options.once === true });
+    this.listeners.set(event, listeners);
+  }
+  dispatch(event, data) {
+    const listeners = this.listeners.get(event) || [];
+    this.listeners.set(event, listeners.filter(listener => !listener.once));
+    for (const listener of listeners) listener.callback(data);
+  }
+  send(text) {
+    const message = JSON.parse(text);
+    this.sent.push(message);
+    if (message.type === 'disconnect-register' || message.type === 'disconnect-cancel') {
+      queueMicrotask(() => this.dispatch('message', {
+        data: JSON.stringify({ type: 'disconnect-ack', requestId: message.requestId, ok: true })
+      }));
+    }
+  }
+  close() {
+    this.readyState = 3;
+    this.dispatch('close', {});
+  }
+}
+FakeWebSocket.OPEN = 1;
+const context = {
+  window,
+  URL,
+  JSON,
+  Math,
+  Date,
+  WebSocket: FakeWebSocket,
+  setTimeout,
+  clearTimeout,
+  queueMicrotask,
+  setInterval(callback) { intervals.push(callback); return intervals.length; },
+  clearInterval() {},
+  fetch: async (url, init) => {
+    if (String(url).endsWith('/messenger/session')) {
+      return { ok: true, json: async () => ({ claims: { messenger: true, channel: 'general' } }) };
+    }
+    if (init?.method === 'POST') return { ok: true, json: async () => ({ ok: true, revision: 2 }) };
+    return { ok: true, json: async () => ({ value: JSON.parse(JSON.stringify(state)), revision: 1 }) };
+  }
+};
+vm.runInNewContext(source, context);
+
+const database = new window.CloudflareRealtimeDatabase(async () => 'worker-session', 'https://worker.invalid');
+const added = [];
+const changed = [];
+const removed = [];
+database.ref('chat').on('child_added', (snapshot, previousKey) => added.push([snapshot.key, snapshot.val(), previousKey]));
+database.ref('chat').on('child_changed', (snapshot, previousKey) => changed.push([snapshot.key, snapshot.val(), previousKey]));
+database.ref('chat').on('child_removed', (snapshot, previousKey) => removed.push([snapshot.key, snapshot.val(), previousKey]));
+
+await new Promise(resolve => setTimeout(resolve, 10));
+assert.equal(sockets.length, 1, 'open a channel WebSocket for realtime updates');
+assert.equal(sockets[0].url, 'wss://worker.invalid/rooms/channel-general');
+assert.deepEqual(Array.from(sockets[0].protocols), ['bearer', 'worker-session'], 'pass the session via WebSocket subprotocols, not the URL');
+assert.deepEqual(added.map(([key]) => key), ['a', 'b'], 'emit initial child_added events in order');
+assert.equal(changed.length, 0, 'do not emit child_changed events for the initial snapshot');
+assert.equal(removed.length, 0, 'do not emit child_removed events for the initial snapshot');
+
+delete state.b;
+state.a = { text: 'updated', timestamp: 3 };
+state.c = { text: 'third', timestamp: 4 };
+for (const poll of intervals) await poll();
+
+assert.deepEqual(added.map(([key]) => key), ['a', 'b', 'c'], 'emit only newly added children after initialization');
+assert.equal(changed.length, 1, 'emit one child_changed event');
+assert.equal(changed[0][0], 'a', 'identify the changed child');
+assert.equal(changed[0][1].text, 'updated', 'provide the latest child value');
+assert.equal(changed[0][2], null, 'provide the prior sibling key for the changed child');
+assert.equal(removed.length, 1, 'emit one child_removed event');
+assert.equal(removed[0][0], 'b', 'identify the removed child');
+assert.equal(removed[0][1].text, 'second', 'provide the removed child value');
+
+await database.ref('users/alice/online').onDisconnect().set(false);
+assert.deepEqual(sockets[0].sent.at(-1).action, { path: 'users/alice/online', op: 'set', value: false },
+  'register a server-side set-on-disconnect operation');
+await database.ref('users/alice/online').onDisconnect().cancel();
+assert.equal(sockets[0].sent.at(-1).type, 'disconnect-cancel', 'cancel registered disconnect operations');
+await database.ref('typing/alice_general').set({ username: 'Alice', channel: 'general' });
+assert.equal(sockets[0].sent.at(-1).type, 'invalidate', 'notify room listeners after a successful database write');
+database.close();
+
+console.log('Realtime adapter checks passed: WebSocket channel auth, child events, server-side disconnect registration/cancellation, and write invalidation.');

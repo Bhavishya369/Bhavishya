@@ -23,6 +23,7 @@
   let roomToken = '';
   let roomKey = null;
   let latestCreatedAt = '';
+  let latestMessageId = '';
   let pollTimer = null;
   let pollInProgress = false;
 
@@ -356,15 +357,17 @@
     pollInProgress = true;
     try {
       const result = await api(
-        `/private-channels/messages?channelId=${encodeURIComponent(channelId)}&after=${encodeURIComponent(latestCreatedAt)}`,
+        `/private-channels/messages?channelId=${encodeURIComponent(channelId)}&after=${encodeURIComponent(latestCreatedAt)}&afterId=${encodeURIComponent(latestMessageId)}`,
         { token: roomToken }
       );
       for (const record of result.messages || []) {
         try {
           const message = await decryptMessage(record);
           renderMessage(message);
-          if (record.created_at && (!latestCreatedAt || record.created_at > latestCreatedAt)) {
+          if (record.created_at && (!latestCreatedAt || record.created_at > latestCreatedAt ||
+            (record.created_at === latestCreatedAt && record.message_id > latestMessageId))) {
             latestCreatedAt = record.created_at;
+            latestMessageId = record.message_id;
           }
         } catch (error) {
           console.error('Unable to decrypt private channel message:', error);
@@ -400,6 +403,7 @@
   async function startChat() {
     stopPolling();
     latestCreatedAt = '';
+    latestMessageId = '';
     seenMessageIds.clear();
     byId('messageList').replaceChildren();
     byId('currentUsername').textContent = username;

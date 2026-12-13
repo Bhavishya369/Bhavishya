@@ -1505,7 +1505,7 @@ body.menu-open .scroll-to-bottom-btn {
 }
 
 .message.has-reactions {
-  margin-bottom: 22px;
+  margin-bottom: 30px;
 }
 
 .message.active {
@@ -1579,11 +1579,11 @@ body.menu-open .scroll-to-bottom-btn {
   right: 8px;
   display: flex;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   max-width: 200px;
   z-index: 50;
   pointer-events: auto;
-  flex-direction: row-reverse;
+  flex-direction: row;
   justify-content: flex-end;
 }
 
@@ -1611,10 +1611,18 @@ body.menu-open .scroll-to-bottom-btn {
   cursor: pointer;
   transition: all 0.2s ease;
   font-size: 14px;
+  font-family: inherit;
+  color: inherit;
+  text-align: center;
   user-select: none;
   min-width: 32px;
   justify-content: center;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.reaction-badge:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
 }
 
 .reaction-badge:hover {
@@ -2600,6 +2608,12 @@ body.menu-open .scroll-to-bottom-btn {
 .reaction-user-emoji {
   font-size: 18px;
   flex-shrink: 0;
+}
+
+.reaction-user-details {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .reaction-remove-btn {

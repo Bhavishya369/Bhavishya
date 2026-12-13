@@ -1,8 +1,11 @@
 (() => {
   'use strict';
   const API = String(window.PUSH_SERVER_URL || '').replace(/\/+$/, '');
+  const CLOUDFLARE_API = String(window.BHAVISHYA_CLOUDFLARE_API_URL || 'https://bhavishya-messenger-api.bhavishya-frontend.workers.dev').replace(/\/+$/, '');
+  const USE_CLOUDFLARE_AUTH = window.BHAVISHYA_CALLING_AUTH_PROVIDER === 'cloudflare';
   const PREF_KEY = 'bhavishya_calling_preferences_v1';
   const DEVICE_KEY = 'bhavishya_calling_device_id';
+  const WORKER_SESSION_KEY = 'bhavishya_calling_worker_session_v1';
   const RINGTONE_DB = 'bhavishya_calling_ringtones_v1';
   const CUSTOM_RINGTONE_KEY = 'custom';
   const MAX_RINGTONE_SIZE = 5 * 1024 * 1024;
@@ -13,6 +16,7 @@
       : null;
   let prefs = readPrefs();
   let auth = null;
+  let workerSessionToken = '';
   let profile = null;
   let activeCall = null;
   let selectedCallType = 'audio';
@@ -156,6 +160,11 @@
     $('callingClose').onclick = closeHub;
     backdrop.addEventListener('click', event => { if (event.target === backdrop) closeHub(); });
     $('callingGoogle').onclick = async () => {
+      if (USE_CLOUDFLARE_AUTH) {
+        try { await signInWithGoogleOnCloudflare(); }
+        catch (error) { notify(error.message || 'Google sign-in failed. Please try again.', true); }
+        return;
+      }
       const provider = new firebase.auth.GoogleAuthProvider();
       try {
         await auth.signInWithPopup(provider);
@@ -179,19 +188,21 @@
       const mode = $('callingUsernameForm').dataset.mode;
       if (mode === 'create' && password.length < 12) return notify('Choose a password with at least 12 characters.', true);
       try {
-        const result = await fetch(`${API}/calling/auth/username/${mode}`, {
+        const authApi = USE_CLOUDFLARE_AUTH ? CLOUDFLARE_API : API;
+        const result = await fetch(`${authApi}/calling/auth/username/${mode}`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId, password })
         });
         const data = await result.json().catch(() => ({}));
         if (!result.ok) {
-          if (result.status === 404) throw new Error('The Render calling service needs the latest update. Deploy the current push-server code, then try again.');
-          if (result.status === 503) throw new Error(data.error || 'The Render calling service is not configured yet. Check its Firebase Admin settings.');
+          if (result.status === 404 && !USE_CLOUDFLARE_AUTH) throw new Error('The Render calling service needs the latest update. Deploy the current push-server code, then try again.');
+          if (result.status === 503 && !USE_CLOUDFLARE_AUTH) throw new Error(data.error || 'The Render calling service is not configured yet. Check its Firebase Admin settings.');
           throw new Error(data.error || `Calling sign-in failed (HTTP ${result.status}).`);
         }
-        await auth.signInWithCustomToken(data.token);
+        if (USE_CLOUDFLARE_AUTH) await auth.signInWithWorkerSession(data.token);
+        else await auth.signInWithCustomToken(data.token);
       } catch (error) {
         const message = error instanceof TypeError
-          ? 'Cannot reach the Render calling service. Check that secret-messenger-push is deployed and running.'
+          ? (USE_CLOUDFLARE_AUTH ? 'Cannot reach the Cloudflare Calling service.' : 'Cannot reach the Render calling service. Check that secret-messenger-push is deployed and running.')
           : authError(error);
         notify(message, true);
       }
@@ -199,7 +210,8 @@
     $('callingSignOut').onclick = async () => {
       if (activeCall) await endCall();
       await api('/calling/profile/device', { method: 'DELETE', body: { deviceId: deviceId() } }).catch(error => console.warn('Calling device unregister failed:', error.message));
-      await auth.signOut();
+      try { await auth.signOut(); }
+      catch (error) { notify(error.message || 'Calling sign-out could not be completed.', true); }
     };
     document.querySelectorAll('[data-call-tab]').forEach(button => button.onclick = () => showTab(button.dataset.callTab));
     $('callNotifyToggle').onchange = async event => {
@@ -407,11 +419,12 @@
   }
 
   async function api(path, options = {}) {
-    if (!API) throw new Error('Calling backend URL is not configured.');
+    const apiBase = USE_CLOUDFLARE_AUTH ? CLOUDFLARE_API : API;
+    if (!apiBase) throw new Error('Calling backend URL is not configured.');
     const user = auth?.currentUser;
     if (!user) throw new Error('Sign in to your calling account first.');
-    const token = await user.getIdToken();
-    const response = await fetch(`${API}${path}`, {
+    const token = USE_CLOUDFLARE_AUTH ? workerSessionToken : await user.getIdToken();
+    const response = await fetch(`${apiBase}${path}`, {
       method: options.method || 'GET',
       headers: { Authorization: `Bearer ${token}`, ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
       body: options.body ? JSON.stringify(options.body) : undefined
@@ -419,6 +432,110 @@
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || `Calling request failed (${response.status})`);
     return result;
+  }
+  async function cloudflareRequest(path, options = {}) {
+    const response = await fetch(`${CLOUDFLARE_API}${path}`, {
+      method: options.method || 'GET',
+      headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}) },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      cache: 'no-store'
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || `Cloudflare request failed (${response.status}).`);
+    return result;
+  }
+  let googleIdentityScriptPromise = null;
+  function loadGoogleIdentityServices() {
+    if (window.google?.accounts?.id) return Promise.resolve();
+    if (googleIdentityScriptPromise) return googleIdentityScriptPromise;
+    googleIdentityScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.onload = () => window.google?.accounts?.id ? resolve() : reject(new Error('Google sign-in could not be loaded.'));
+      script.onerror = () => reject(new Error('Google sign-in could not be loaded.'));
+      document.head.appendChild(script);
+    });
+    return googleIdentityScriptPromise;
+  }
+  async function signInWithGoogleOnCloudflare() {
+    const { clientId } = await cloudflareRequest('/calling/auth/google/config');
+    const { nonce } = await cloudflareRequest('/calling/auth/google/nonce', { method: 'POST', body: {} });
+    await loadGoogleIdentityServices();
+    const credential = await new Promise((resolve, reject) => {
+      let completed = false;
+      const finish = (callback, value) => {
+        if (completed) return;
+        completed = true;
+        clearTimeout(timeout);
+        callback(value);
+      };
+      const timeout = setTimeout(() => finish(reject, new Error('Google sign-in timed out. Please try again.')), 120000);
+      window.google.accounts.id.initialize({
+        client_id: clientId,
+        nonce,
+        callback: response => response.credential
+          ? finish(resolve, response.credential)
+          : finish(reject, new Error('Google did not return a sign-in credential.'))
+      });
+      window.google.accounts.id.prompt(notification => {
+        if (notification.isNotDisplayed?.() || notification.isSkippedMoment?.() || notification.isDismissedMoment?.()) {
+          finish(reject, new Error('Google sign-in was not completed. Check your browser’s Google sign-in settings and try again.'));
+        }
+      });
+    });
+    const result = await cloudflareRequest('/calling/auth/google/signin', {
+      method: 'POST',
+      body: { credential, nonce }
+    });
+    await auth.signInWithWorkerSession(result.token);
+  }
+  function createCloudflareAuth() {
+    const listeners = new Set();
+    const adapter = {
+      currentUser: null,
+      onAuthStateChanged(callback) {
+        listeners.add(callback);
+        queueMicrotask(() => callback(adapter.currentUser));
+        return () => listeners.delete(callback);
+      },
+      async signInWithWorkerSession(token) {
+        if (typeof token !== 'string' || token.length < 40 || token.length > 256) throw new Error('Cloudflare returned an invalid Calling session.');
+        const result = await cloudflareRequest('/calling/session', { token });
+        workerSessionToken = token;
+        localStorage.setItem(WORKER_SESSION_KEY, token);
+        const user = result.user || {};
+        adapter.currentUser = {
+          uid: String(user.uid || ''),
+          displayName: String(user.name || ''),
+          email: String(user.email || ''),
+          photoURL: String(user.picture || ''),
+          callingUsername: String(user.userId || '')
+        };
+        listeners.forEach(callback => callback(adapter.currentUser));
+      },
+      async restore() {
+        const savedToken = localStorage.getItem(WORKER_SESSION_KEY) || '';
+        if (!savedToken) return;
+        try { await adapter.signInWithWorkerSession(savedToken); }
+        catch (error) {
+          workerSessionToken = '';
+          localStorage.removeItem(WORKER_SESSION_KEY);
+          console.warn('Saved Cloudflare Calling session could not be restored:', error.message);
+        }
+      },
+      async signOut() {
+        const token = workerSessionToken;
+        try { if (token) await cloudflareRequest('/calling/logout', { method: 'POST', token, body: {} }); }
+        finally {
+          workerSessionToken = '';
+          localStorage.removeItem(WORKER_SESSION_KEY);
+          adapter.currentUser = null;
+          listeners.forEach(callback => callback(null));
+        }
+      }
+    };
+    return adapter;
   }
   async function syncProfile() {
     if (!auth?.currentUser) return;
@@ -946,10 +1063,10 @@
 
     if (!status.textContent || !status.textContent.startsWith('Could not list')) {
       if (audioSessionRouteModes.size) status.textContent = 'Choose a phone route or one of the available audio devices.';
-      else if (canSetSink) status.textContent = 'This browser does not expose a separate earpiece/speaker switch. Choose an available output device below.';
-      else status.textContent = 'This browser does not support selecting call audio outputs.';
+      else if (canSetSink) status.textContent = 'This browser does not expose the phone earpiece as a separate route. Choose a listed output device or use the system default.';
+      else status.textContent = 'This browser does not support switching call audio to the phone earpiece. Calls use the system-selected output.';
       if (!outputs.length && !chooseButton.hidden && !audioSessionRouteModes.size) {
-        status.textContent = 'No output devices are currently listed. Choose another device to open the browser’s device picker.';
+        status.textContent = 'No other output devices are listed, and this browser does not expose the phone earpiece. Use the system default or open the browser device picker.';
       }
     }
   }
@@ -1145,6 +1262,12 @@
       document.getElementById('callName').textContent = 'Opening call…';
       document.getElementById('callStatusText').textContent = 'Connecting to your Calling account…';
     }
+    if (USE_CLOUDFLARE_AUTH) {
+      auth = createCloudflareAuth();
+      auth.onAuthStateChanged(handleCallingAuthState);
+      auth.restore().then(() => setInterval(pollIncoming, 1200));
+      return;
+    }
     if (!window.firebase?.apps?.length || typeof firebase.auth !== 'function') {
       document.getElementById('menuCalling').hidden = true;
       document.getElementById('callVoiceBtn').hidden = true; document.getElementById('callVideoBtn').hidden = true;
@@ -1154,30 +1277,33 @@
       console.error('Firebase Auth SDK is unavailable; calling UI disabled.'); return;
     }
     auth = firebase.auth();
-    auth.onAuthStateChanged(async user => {
-      renderIdentity();
-      const tokenClaims = user ? (await user.getIdTokenResult().catch(() => null))?.claims || {} : {};
+    auth.onAuthStateChanged(handleCallingAuthState);
+    setInterval(pollIncoming, 1200);
+  });
+  async function handleCallingAuthState(user) {
+    renderIdentity();
+    if (user && !USE_CLOUDFLARE_AUTH) {
+      const tokenClaims = (await user.getIdTokenResult().catch(() => null))?.claims || {};
       const usernameAccount = typeof tokenClaims.callingUsername === 'string';
-      if (user && !user.emailVerified && !usernameAccount) {
+      if (!user.emailVerified && !usernameAccount) {
         await auth.signOut();
         if (!document.getElementById('callingBackdrop').hidden) showAuthSetup();
         notify('The Google calling account must have a verified email.', true);
         return;
       }
-      if (user) { await syncProfile(); showCallingMainIfOpen(); if (!window.__callingProfileRefresh) window.__callingProfileRefresh = setInterval(syncProfile, 60000); }
-      else {
-        profile = null;
-        if (initialCallParams.has('incomingCall')) {
-          closeCall();
-          openHub();
-          document.getElementById('callingSubtitle').textContent = 'Sign in to Calling in this browser to answer.';
-        } else {
-          if (!document.getElementById('callingBackdrop').hidden) showAuthSetup();
-          closeCall();
-        }
+    }
+    if (user) { await syncProfile(); showCallingMainIfOpen(); if (!window.__callingProfileRefresh) window.__callingProfileRefresh = setInterval(syncProfile, 60000); }
+    else {
+      profile = null;
+      if (initialCallParams.has('incomingCall')) {
+        closeCall();
+        openHub();
+        document.getElementById('callingSubtitle').textContent = 'Sign in to Calling in this browser to answer.';
+      } else {
+        if (!document.getElementById('callingBackdrop').hidden) showAuthSetup();
+        closeCall();
       }
-    });
-    setInterval(pollIncoming, 1200);
-  });
+    }
+  }
   function showCallingMainIfOpen() { if (!document.getElementById('callingBackdrop').hidden) showCallingMain(); }
 })();

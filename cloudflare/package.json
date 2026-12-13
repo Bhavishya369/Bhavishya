@@ -1,0 +1,16 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check ../login.js && node --check db-client.js && node --check src/index.js && node --check src/messenger-auth.js && node --check src/rtdb-api.js && node --check src/sessions.js && node --check src/calling-api.js && node --check src/google-oidc.js && node --check src/native-link-codes.js && node --check src/private-channel-api.js && node --check src/notification-api.js && node --check scripts/export-firebase-rtdb.js && node --check scripts/export-rtdb-to-staging-sql.js && node --check scripts/import-rtdb-staging.js && node --check scripts/import-rtdb-normalized.js && node --check scripts/export-firebase-auth-mapping.js && node --check scripts/verify-google-oidc.mjs && node --check scripts/verify-calling-auth.mjs && node --check scripts/verify-native-link-codes.mjs && node --check scripts/verify-rtdb-client.mjs && node --check scripts/verify-private-channel-api.mjs && node --check scripts/verify-notification-api.mjs && node --check scripts/verify-rtdb-api.mjs && node --check scripts/verify-staging-realtime.mjs",
+    "verify:messenger": "node scripts/verify-messenger-auth.mjs",
+    "verify:google-oidc": "node scripts/verify-google-oidc.mjs",
+    "verify:calling-auth": "node scripts/verify-calling-auth.mjs",
+    "verify:native-link-codes": "node scripts/verify-native-link-codes.mjs",
+    "verify:rtdb-client": "node scripts/verify-rtdb-client.mjs",
+    "verify:private-channel": "node scripts/verify-private-channel-api.mjs",
+    "verify:notifications": "node scripts/verify-notification-api.mjs",
+    "verify:rtdb-api": "node scripts/verify-rtdb-api.mjs",
+    "verify:staging-realtime": "node scripts/verify-staging-realtime.mjs"
+  }
+}

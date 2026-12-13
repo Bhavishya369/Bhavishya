@@ -1,0 +1,235 @@
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign, webcrypto } from 'node:crypto';
+import { MessengerRoom } from '../src/index.js';
+
+globalThis.crypto ||= webcrypto;
+
+const moduleUrl = new URL('../src/rtdb-api.js', import.meta.url);
+moduleUrl.searchParams.set('verification', String(Date.now()));
+const { applyDisconnectAction, handleRtdbRequest, validateDisconnectAction } = await import(moduleUrl);
+const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'local-verification-key', alg: 'RS256', use: 'sig' };
+
+globalThis.fetch = async url => {
+  assert.equal(String(url), 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com');
+  return Response.json({ keys: [jwk] }, { headers: { 'Cache-Control': 'public, max-age=3600' } });
+};
+
+const message = { channel: 'general', userId: 'device-1', name: 'Sample', text: 'fixture', timestamp: 1000 };
+const mockDb = {
+  prepare(sql) {
+    return {
+      bind(...params) {
+        return {
+          async first() {
+            if (sql.includes('SELECT value_json FROM rtdb_records')) {
+              return params[0] === 'chat/test-message' ? { value_json: JSON.stringify(message) } : null;
+            }
+            if (sql.includes('SELECT payload_json FROM chat_messages')) {
+              return params[0] === 'test-message' ? { payload_json: JSON.stringify(message) } : null;
+            }
+            if (sql.includes('SELECT revision FROM rtdb_records')) return { revision: 3 };
+            return null;
+          },
+          async all() { return { results: [] }; }
+        };
+      }
+    };
+  }
+};
+
+function token(overrides = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', kid: jwk.kid })).toString('base64url');
+  const claims = {
+    aud: 'secret-notes-6c2ca',
+    iss: 'https://securetoken.google.com/secret-notes-6c2ca',
+    sub: 'fixture-uid',
+    iat: now,
+    exp: now + 3600,
+    messenger: true,
+    userKey: 'sample-user',
+    username: 'Sample',
+    channel: 'general',
+    deviceUserId: 'device-1',
+    ...overrides
+  };
+  const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
+  const input = `${header}.${payload}`;
+  return `${input}.${sign('RSA-SHA256', Buffer.from(input), privateKey).toString('base64url')}`;
+}
+
+async function call(path, bearer = '') {
+  const headers = bearer ? { Authorization: `Bearer ${bearer}` } : {};
+  return handleRtdbRequest(new Request(`https://worker.invalid/rtdb?path=${encodeURIComponent(path)}`, { headers }), { DB: mockDb });
+}
+
+const noAuth = await call('chat/test-message');
+assert.equal(noAuth.status, 401, 'reject requests without a Firebase ID token');
+
+const allowed = await call('chat/test-message', token());
+assert.equal(allowed.status, 200, 'allow an authenticated user to read a message in their channel');
+assert.equal((await allowed.json()).value.text, 'fixture');
+
+const wrongChannel = await call('chat/test-message', token({ channel: 'private' }));
+assert.equal(wrongChannel.status, 403, 'deny reads across Messenger channels');
+
+const validToken = token();
+const tokenParts = validToken.split('.');
+tokenParts[2] = (tokenParts[2][0] === 'A' ? 'B' : 'A') + tokenParts[2].slice(1);
+const tampered = tokenParts.join('.');
+assert.equal((await call('chat/test-message', tampered)).status, 401, 'reject an invalid JWT signature');
+
+const rootAdmin = await call('', token({ admin: true }));
+assert.equal(rootAdmin.status, 403, 'deny reading the database root even to an admin');
+
+assert.equal((await call('users/sample-user/settings', token())).status, 200,
+  'allow a user to read their own settings');
+assert.equal((await call('users/sample-user/loginCredential', token())).status, 403,
+  'deny reads of private login credential fields');
+assert.equal((await call('users/sample-user/unlistedPrivateField', token())).status, 403,
+  'deny reads of unlisted fields in the user record');
+assert.equal((await call('users/another-user/username', token())).status, 200,
+  'allow Messenger users to read another profile username');
+assert.equal((await call('users/another-user/settings/profileImage', token())).status, 200,
+  'allow Messenger users to read another profile image');
+assert.equal((await call('users/another-user/settings/theme', token())).status, 403,
+  'deny reads of another user’s private settings');
+
+const disconnectClaims = {
+  messenger: true,
+  userKey: 'sample-user',
+  username: 'Sample',
+  channel: 'general',
+  deviceUserId: 'device-1'
+};
+assert.equal(await validateDisconnectAction({ DB: mockDb }, disconnectClaims, {
+  path: 'users/sample-user/online', op: 'set', value: false
+}), true, 'allow a user to queue a set against their own presence');
+assert.equal(await validateDisconnectAction({ DB: mockDb }, disconnectClaims, {
+  path: 'users/another-user/online', op: 'set', value: false
+}), false, 'deny disconnect writes against another user');
+assert.equal(await validateDisconnectAction({ DB: mockDb }, disconnectClaims, {
+  path: 'status/presence_session', op: 'remove'
+}), true, 'allow registering cleanup before the transient status record exists');
+await applyDisconnectAction({ DB: mockDb }, disconnectClaims, {
+  path: 'status/presence_session', op: 'remove'
+});
+
+const disconnectRecords = new Map();
+disconnectRecords.set('register/sample-user/session_1', {
+  value: { username: 'Sample', status: 'active', leftTime: null },
+  revision: 1
+});
+const disconnectDb = {
+  prepare(sql) {
+    return {
+      bind(...values) {
+        return {
+          async first() {
+            if (!sql.includes('FROM rtdb_records') || typeof values[0] !== 'string') return null;
+            const record = disconnectRecords.get(values[0]);
+            return record ? {
+              path: values[0],
+              value_json: JSON.stringify(record.value),
+              revision: record.revision
+            } : null;
+          },
+          async all() {
+            if (!sql.includes('FROM rtdb_records') || !sql.includes('substr(path,1,?)')) return { results: [] };
+            const prefix = values[1];
+            return {
+              results: [...disconnectRecords.entries()]
+                .filter(([path]) => path.startsWith(prefix))
+                .map(([path, record]) => ({
+                  path, value_json: JSON.stringify(record.value), revision: record.revision
+                }))
+            };
+          },
+          async run() {
+            if (sql.startsWith('INSERT INTO rtdb_records')) {
+              disconnectRecords.set(values[0], {
+                value: JSON.parse(values[1]),
+                revision: 1
+              });
+              return { meta: { changes: 1 } };
+            }
+            if (sql.startsWith('UPDATE rtdb_records SET value_json')) {
+              const record = disconnectRecords.get(values[2]);
+              if (!record || record.revision !== values[3]) return { meta: { changes: 0 } };
+              record.value = JSON.parse(values[0]);
+              record.revision += 1;
+              return { meta: { changes: 1 } };
+            }
+            return { meta: { changes: 0 } };
+          }
+        };
+      }
+    };
+  }
+};
+const socketMessages = [];
+let socketAttachment = {
+  claims: disconnectClaims,
+  sessionTokenHash: 'a'.repeat(64),
+  sessionVerifiedAt: Date.now(),
+  disconnectActions: [],
+  windowStartedAt: Date.now(),
+  messageCount: 0
+};
+const mockSocket = {
+  serializeAttachment(value) { socketAttachment = structuredClone(value); },
+  deserializeAttachment() { return structuredClone(socketAttachment); },
+  send(value) { socketMessages.push(JSON.parse(value)); }
+};
+const room = new MessengerRoom({ getWebSockets: () => [] }, { DB: disconnectDb });
+await room.webSocketMessage(mockSocket, JSON.stringify({
+  type: 'disconnect-register',
+  requestId: 'register-online',
+  action: { path: 'users/sample-user/online', op: 'set', value: false }
+}));
+assert.deepEqual(socketMessages.at(-1), {
+  type: 'disconnect-ack', requestId: 'register-online', ok: true
+}, 'acknowledge a validated server-side disconnect registration');
+await room.webSocketMessage(mockSocket, JSON.stringify({
+  type: 'disconnect-register',
+  requestId: 'register-activity',
+  action: {
+    path: 'register/sample-user/session_1',
+    op: 'update',
+    value: { leftTime: { '.sv': 'timestamp' }, leftTimeClient: 123, status: 'left' }
+  }
+}));
+assert.deepEqual(socketMessages.at(-1), {
+  type: 'disconnect-ack', requestId: 'register-activity', ok: true
+}, 'acknowledge a validated server-side update-on-disconnect operation');
+await room.webSocketClose(mockSocket);
+assert.equal(disconnectRecords.get('users/sample-user/online')?.value, false,
+  'apply the registered presence action when its WebSocket disconnects');
+const activity = disconnectRecords.get('register/sample-user/session_1')?.value;
+assert.equal(activity.status, 'left', 'apply the activity status update after disconnect');
+assert.equal(activity.leftTimeClient, 123, 'preserve explicit disconnect update fields');
+assert.ok(Number.isFinite(activity.leftTime) && activity.leftTime > 0, 'resolve server timestamp sentinels when disconnect occurs');
+
+let revokedSocketClosedWith;
+socketAttachment = {
+  claims: disconnectClaims,
+  sessionTokenHash: 'b'.repeat(64),
+  sessionVerifiedAt: 0,
+  disconnectActions: [],
+  windowStartedAt: Date.now(),
+  messageCount: 0
+};
+const revokedSocket = {
+  serializeAttachment(value) { socketAttachment = structuredClone(value); },
+  deserializeAttachment() { return structuredClone(socketAttachment); },
+  close(code, reason) { revokedSocketClosedWith = { code, reason }; },
+  send(value) { socketMessages.push(JSON.parse(value)); }
+};
+const revokedRoom = new MessengerRoom({ getWebSockets: () => [] }, {
+  DB: { prepare() { return { bind() { return { async first() { return null; } }; } }; } }
+});
+await revokedRoom.webSocketMessage(revokedSocket, JSON.stringify({ type: 'invalidate', path: 'chat' }));
+assert.equal(revokedSocketClosedWith?.code, 1008, 'close realtime sockets when their Worker session expires or is revoked');
+
+console.log('Worker checks passed: token validation, channel isolation, profile privacy, and server-side disconnect/session revocation.');

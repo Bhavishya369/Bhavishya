@@ -72,3 +72,33 @@
 .call-audio-output-panel button:focus-visible{outline:3px solid #a99cff;outline-offset:2px}
 .call-audio-output-panel>button+button{margin-top:8px}
 .call-audio-output-panel button[hidden]{display:none!important}
+
+@keyframes calling-backdrop-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes calling-panel-rise-in {
+  from { opacity: 0; transform: translate3d(0, 48px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes calling-panel-rise-in-mobile {
+  from { opacity: 0; transform: translate3d(0, 100%, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.calling-backdrop:not([hidden]) {
+  animation: calling-backdrop-fade-in 180ms ease-out both;
+}
+.calling-backdrop:not([hidden]) .calling-panel {
+  animation: calling-panel-rise-in 300ms cubic-bezier(.22, 1, .36, 1) both;
+}
+@media (max-width: 600px) {
+  .calling-backdrop:not([hidden]) .calling-panel {
+    animation-name: calling-panel-rise-in-mobile;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .calling-backdrop:not([hidden]),
+  .calling-backdrop:not([hidden]) .calling-panel {
+    animation: none;
+  }
+}

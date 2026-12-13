@@ -519,7 +519,11 @@ function registerPrivateChannelRoutes(app, config) {
     const channelId = String(req.query.channelId || '');
     if (!requireRoomToken(req, res, channelId)) return;
     const after = String(req.query.after || '');
+    const afterId = String(req.query.afterId || '');
     if (after && !Number.isFinite(Date.parse(after))) {
+      return res.status(400).json({ error: 'Invalid message cursor.' });
+    }
+    if (afterId && !/^[A-Za-z0-9_-]{1,120}$/.test(afterId)) {
       return res.status(400).json({ error: 'Invalid message cursor.' });
     }
     const requestedLimit = req.query.limit === undefined ? MESSAGE_LIMIT : Number(req.query.limit);
@@ -530,15 +534,22 @@ function registerPrivateChannelRoutes(app, config) {
     try {
       const hasCursor = Boolean(after);
       const afterTimestamp = hasCursor ? Date.parse(after) : 0;
-      const snapshot = await getPrivateMessagesRef(channelId)
-        .orderByChild('createdAt')
-        .limitToLast(requestedLimit)
-        .once('value');
+      let query = getPrivateMessagesRef(channelId).orderByChild('createdAt');
+      if (hasCursor) {
+        query = afterId
+          ? query.startAt(afterTimestamp, afterId).limitToFirst(requestedLimit)
+          : query.startAt(afterTimestamp).limitToFirst(requestedLimit);
+      } else {
+        query = query.limitToLast(requestedLimit);
+      }
+      const snapshot = await query.once('value');
       const messages = [];
       snapshot.forEach(child => {
         const message = child.val();
         const createdAt = Number(message?.createdAt);
-        if (!message || !Number.isFinite(createdAt) || createdAt < afterTimestamp ||
+        const isAfterCursor = !hasCursor || createdAt > afterTimestamp ||
+          (createdAt === afterTimestamp && (!afterId || String(child.key) > afterId));
+        if (!message || !Number.isFinite(createdAt) || !isAfterCursor ||
           !isBase64Url(message.iv, 16, 32) ||
           !isBase64Url(message.ciphertext, 1, 90000)) {
           return;
