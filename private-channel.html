@@ -7,9 +7,13 @@
   <title>Private Channel · Bhavishya</title>
   <link rel="stylesheet" href="private-channel.css?v=9">
   <script>
-    window.PUSH_SERVER_URL = window.PUSH_SERVER_URL || 'https://secret-messenger-push.onrender.com';
+    window.BHAVISHYA_CLOUDFLARE_API_URL = window.BHAVISHYA_CLOUDFLARE_API_URL || 'https://bhavishya-messenger-api.bhavishya-frontend.workers.dev';
+    window.BHAVISHYA_PRIVATE_CHANNEL_API_PROVIDER = window.BHAVISHYA_PRIVATE_CHANNEL_API_PROVIDER || 'cloudflare';
+    window.PUSH_SERVER_URL = window.BHAVISHYA_PRIVATE_CHANNEL_API_PROVIDER === 'cloudflare'
+      ? window.BHAVISHYA_CLOUDFLARE_API_URL
+      : window.PUSH_SERVER_URL || 'https://secret-messenger-push.onrender.com';
   </script>
-  <script src="private-channel.js?v=17" defer></script>
+  <script src="private-channel.js?v=18" defer></script>
 </head>
 <body>
   <main class="shell">

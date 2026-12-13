@@ -325,6 +325,9 @@ async function assertAudioOutputSelector(page, label) {
   if (!hasSelection && !support.status.includes('does not support')) {
     throw new Error(`${label}: unsupported audio output selection was not explained to the user`);
   }
+  if (!support.audioSession && !support.status.toLowerCase().includes('phone earpiece')) {
+    throw new Error(`${label}: the unavailable phone earpiece route was not explained to the user (status=${JSON.stringify(support.status)}, support=${JSON.stringify(support)})`);
+  }
 
   const listedOutput = page.locator('#callAudioOutputDevices button').first();
   if (await listedOutput.count()) {

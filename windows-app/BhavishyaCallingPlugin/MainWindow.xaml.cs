@@ -15,7 +15,7 @@ namespace BhavishyaCallingPlugin;
 
 public partial class MainWindow : Window
 {
-    private const string PushServerUrl = "https://secret-messenger-push.onrender.com";
+    private const string PushServerUrl = "https://bhavishya-messenger-api.bhavishya-frontend.workers.dev";
     private const string CallingSiteUrl = "https://bhavishya369.github.io/Bhavishya/login.html";
     private const string StartupRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string StartupValueName = "BhavishyaCallingPlugin";

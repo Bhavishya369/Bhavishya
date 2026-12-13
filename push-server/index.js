@@ -353,6 +353,70 @@ async function cleanupDeletedChatAsset(snapshot) {
 // Listen for new chat messages and send notifications
 const pendingOfflineNotifications = new Set();
 
+const notificationUserCache = new Map();
+const notificationUserWatchers = new Map();
+
+function projectNotificationUser(value = {}) {
+  return {
+    notifyWhenOffline: value.notifyWhenOffline === true,
+    notificationsEnabled: value.settings?.notificationsEnabled !== false,
+    devices: value.devices && typeof value.devices === 'object' ? value.devices : {},
+    oneSignalPlayerId: value.oneSignalPlayerId || '',
+    chatNotificationSentSinceLastVisit: value.chatNotificationSentSinceLastVisit === true
+  };
+}
+
+function updateNotificationUserField(userKey, field, value) {
+  const current = notificationUserCache.get(userKey) || projectNotificationUser();
+  if (field === 'notifyWhenOffline') current.notifyWhenOffline = value === true;
+  if (field === 'settings') current.notificationsEnabled = value?.notificationsEnabled !== false;
+  if (field === 'devices') current.devices = value && typeof value === 'object' ? value : {};
+  if (field === 'oneSignalPlayerId') current.oneSignalPlayerId = value || '';
+  if (field === 'chatNotificationSentSinceLastVisit') current.chatNotificationSentSinceLastVisit = value === true;
+  notificationUserCache.set(userKey, current);
+}
+
+function watchNotificationUser(userSnapshot) {
+  const userKey = userSnapshot.key;
+  if (!userKey || notificationUserWatchers.has(userKey)) return;
+  notificationUserCache.set(userKey, projectNotificationUser(userSnapshot.val() || {}));
+  const fields = [
+    ['notifyWhenOffline', `users/${userKey}/notifyWhenOffline`],
+    ['settings', `users/${userKey}/settings/notificationsEnabled`],
+    ['devices', `users/${userKey}/devices`],
+    ['oneSignalPlayerId', `users/${userKey}/oneSignalPlayerId`],
+    ['chatNotificationSentSinceLastVisit', `users/${userKey}/chatNotificationSentSinceLastVisit`]
+  ];
+  const listeners = fields.map(([field, path]) => {
+    const ref = db.ref(path);
+    const handler = snapshot => updateNotificationUserField(userKey, field,
+      field === 'settings' ? { notificationsEnabled: snapshot.val() } : snapshot.val());
+    ref.on('value', handler);
+    return { ref, handler };
+  });
+  notificationUserWatchers.set(userKey, listeners);
+}
+
+function unwatchNotificationUser(userKey) {
+  const listeners = notificationUserWatchers.get(userKey) || [];
+  listeners.forEach(({ ref, handler }) => ref.off('value', handler));
+  notificationUserWatchers.delete(userKey);
+  notificationUserCache.delete(userKey);
+}
+
+let notificationUsersReady = Promise.resolve();
+
+if (db) {
+  const usersRef = db.ref('users');
+  usersRef.on('child_added', watchNotificationUser);
+  usersRef.on('child_removed', userSnapshot => unwatchNotificationUser(userSnapshot.key));
+  notificationUsersReady = usersRef.once('value').then(snapshot => {
+    snapshot.forEach(userSnapshot => watchNotificationUser(userSnapshot));
+  }).catch(error => {
+    console.error('Unable to initialize notification recipient cache:', error.message);
+  });
+}
+
 if (db) {
   if (!(CLOUDINARY_CLOUD_NAME && CLOUDINARY_API_KEY && CLOUDINARY_API_SECRET)) {
     console.warn('Cloudinary deletion is disabled until CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET are configured.');
@@ -390,17 +454,15 @@ if (db) {
     };
     console.log(`📨 New chat message detected - evaluating offline notifications. Message from ${msg.name} in channel ${msg.channel || 'general'}`);
 
-    const usersSnap = await db.ref('users').once('value');
+    await notificationUsersReady;
     const oneSignalRecipients = [];
     const offlineUserUpdates = [];
     const pendingUsers = [];
 
-    usersSnap.forEach(u => {
-      const userId = u.key;
-      const notifyWhenOffline = u.child('notifyWhenOffline').val() === true;
-      const settings = u.child('settings').val() || {};
-      const notificationsEnabled = settings.notificationsEnabled !== false;
-      const devices = u.child('devices').val() || {};
+    for (const [userId, user] of notificationUserCache) {
+      const notifyWhenOffline = user.notifyWhenOffline;
+      const notificationsEnabled = user.notificationsEnabled;
+      const devices = user.devices || {};
       const enabledDeviceIds = [];
 
       Object.keys(devices).forEach((deviceKey) => {
@@ -410,12 +472,12 @@ if (db) {
         }
       });
 
-      const fallbackPid = u.child('oneSignalPlayerId').val();
+      const fallbackPid = user.oneSignalPlayerId;
       if (!enabledDeviceIds.length && fallbackPid) {
         enabledDeviceIds.push(fallbackPid);
       }
 
-      const hasChatNotificationSent = u.child('chatNotificationSentSinceLastVisit').val() === true;
+      const hasChatNotificationSent = user.chatNotificationSentSinceLastVisit;
       const shouldNotify = enabledDeviceIds.length > 0 && notifyWhenOffline && notificationsEnabled && !hasChatNotificationSent;
 
       if (shouldNotify) {
@@ -436,7 +498,7 @@ if (db) {
         if (!enabledDeviceIds.length) console.log(`  ⚠️ Skip ${userId}: no enabled devices for notification`);
         if (!notifyWhenOffline || !notificationsEnabled) console.log(`  ⚠️ Skip ${userId}: offline=${notifyWhenOffline}, enabled=${notificationsEnabled}`);
       }
-    });
+    }
 
     if (ONESIGNAL_REST_API_KEY && oneSignalRecipients.length > 0) {
       try {

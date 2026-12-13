@@ -1,0 +1,35 @@
+{
+  "name": "bhavishya-messenger-api",
+  "account_id": "c4443d35d58bb531693bc11ff24df77e",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "vars": {
+    "ALLOWED_ORIGINS": "https://bhavishya369.github.io",
+    "MIGRATION_API_ENABLED": "true",
+    "GOOGLE_IDENTITY_MIGRATION_READY": "true",
+    "GOOGLE_NEW_CALLING_ACCOUNTS_ENABLED": "true",
+    "GOOGLE_OAUTH_CLIENT_ID": "10438001798-5t69hsameasrtm2c04n231qipjk8dl9u.apps.googleusercontent.com",
+    "HATCHABLE_OTP_URL": "https://messenger-otp.hatchable.site",
+    "SUPABASE_URL": "https://aouzfetjvfmvqrnswseq.supabase.co",
+    "ONE_SIGNAL_APP_ID": "453e37ab-e655-4aee-a716-1234072cf2a8",
+    "TURN_SERVER_URL": "turn:eu-central.turnix.io:3478?transport=udp,turns:eu-central.turnix.io:5349?transport=tcp,turn:us-west.turnix.io:3478?transport=udp,turns:us-west.turnix.io:5349?transport=tcp"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "bhavishya-messenger",
+      "database_id": "ff028b3a-f26a-4196-9f0f-4e84a8174565",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "MessengerRoom" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["MessengerRoom"] }
+  ]
+}

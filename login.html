@@ -95,17 +95,21 @@ window.ChatLoader.cacheReady=window.ChatLoader.prepare().catch(error=>{
   <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js" defer></script>
+  <script src="cloudflare/db-client.js?v=1" defer></script>
   <!-- Optional SDKs are loaded only when their features are used. -->
   <script>
     window.OneSignalDeferred = window.OneSignalDeferred || [];
-    window.PUSH_SERVER_URL = window.PUSH_SERVER_URL || 'https://secret-messenger-push.onrender.com';
+    window.BHAVISHYA_CLOUDFLARE_API_URL = window.BHAVISHYA_CLOUDFLARE_API_URL || 'https://bhavishya-messenger-api.bhavishya-frontend.workers.dev';
+    window.PUSH_SERVER_URL = window.PUSH_SERVER_URL || window.BHAVISHYA_CLOUDFLARE_API_URL;
+    window.BHAVISHYA_MESSENGER_DATA_PROVIDER = window.BHAVISHYA_MESSENGER_DATA_PROVIDER || 'cloudflare';
+    window.BHAVISHYA_CALLING_AUTH_PROVIDER = window.BHAVISHYA_CALLING_AUTH_PROVIDER || 'cloudflare';
     window.ONE_SIGNAL_PATH_PREFIX = 'Bhavishya/';
     window.ONE_SIGNAL_SCOPE_OVERRIDE = '/Bhavishya/';
   </script>
 
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="login.css?v=47">
-  <link rel="stylesheet" href="calling.css?v=14">
+  <link rel="stylesheet" href="login.css?v=49">
+  <link rel="stylesheet" href="calling.css?v=15">
   
   <style>
 :root{--ink:#8d99f0;--T:13s}
@@ -721,8 +725,8 @@ html[data-cbl-theme="dark"] #loader .moon{display:block;position:absolute;left:1
 </style>
   <!-- Custom JavaScript -->
   <script src="site-cache.js?v=7" defer></script>
-  <script src="login.js?v=70" defer></script>
-  <script src="calling.js?v=14" defer></script>
+  <script src="login.js?v=72" defer></script>
+  <script src="calling.js?v=16" defer></script>
 </head>
 
 <body>

@@ -1,1 +1,4 @@
 node_modules/
+cloudflare/imports/
+cloudflare/.wrangler/
+cloudflare/.dev.vars*
