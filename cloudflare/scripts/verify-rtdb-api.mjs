@@ -11,6 +11,12 @@ const { applyDisconnectAction, handleRtdbRequest, validateDisconnectAction } = a
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'local-verification-key', alg: 'RS256', use: 'sig' };
 const chatQueryCaptures = [];
+const recordQueryCaptures = [];
+const recordFixtures = new Map([
+  ['users/sample-user/settings/theme', { value: 'light', revision: 2 }],
+  ['users/sample-user/settings/notificationsEnabled', { value: true, revision: 3 }],
+  ['users/sample-user/settings-archive/theme', { value: 'dark', revision: 4 }]
+]);
 
 globalThis.fetch = async url => {
   assert.equal(String(url), 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com');
@@ -55,6 +61,19 @@ const mockDb = {
           },
           async all() {
             if (sql.includes('FROM chat_messages')) chatQueryCaptures.push({ sql, params });
+            if (sql.includes('FROM rtdb_records') && sql.includes('path >= ?')) {
+              recordQueryCaptures.push({ sql, params });
+              return {
+                results: [...recordFixtures.entries()]
+                  .filter(([path]) => path >= params[0] && path < params[1])
+                  .sort(([pathA], [pathB]) => pathA.localeCompare(pathB))
+                  .map(([path, record]) => ({
+                    path,
+                    value_json: JSON.stringify(record.value),
+                    revision: record.revision
+                  }))
+              };
+            }
             return { results: [] };
           }
         };
@@ -119,6 +138,25 @@ assert.ok(chatQueryCaptures.at(-1).sql.includes('message_id <= ?'),
   'apply the endAt child-key cursor when reading older history');
 assert.ok(chatQueryCaptures.at(-1).params.includes('message_cursor'),
   'bind the history cursor in the D1 query');
+const generalLiveQuery = await callQuery({
+  path: 'chat',
+  orderByChild: 'channel',
+  equalTo: 'general',
+  limitToLast: '200'
+}, token());
+assert.equal(generalLiveQuery.status, 200, 'read the bounded general-chat live query');
+assert.ok(chatQueryCaptures.at(-1).sql.includes('ORDER BY sort_value DESC, message_id DESC LIMIT ?'),
+  'keep general chat ordered by channel and Firebase message key');
+const adminLiveQuery = await callQuery({
+  path: 'chat',
+  orderByChild: 'timestamp',
+  limitToLast: '200'
+}, token({ admin: true }));
+assert.equal(adminLiveQuery.status, 200, 'read the bounded admin live query');
+assert.ok(chatQueryCaptures.at(-1).sql.includes('ORDER BY sort_value DESC, message_id DESC LIMIT ?'),
+  'keep the admin live query ordered by timestamp and key');
+assert.ok(!chatQueryCaptures.at(-1).sql.includes('WHERE channel = ?'),
+  'keep the admin live query across all channels');
 assert.equal((await callQuery({
   path: 'chat',
   orderByChild: 'channel',
@@ -178,6 +216,18 @@ assert.equal((await call('users/another-user/settings/profileImage', token())).s
   'allow Messenger users to read another profile image');
 assert.equal((await call('users/another-user/settings/theme', token())).status, 403,
   'deny reads of another user’s private settings');
+const settingsRead = await call('users/sample-user/settings', token());
+assert.equal(settingsRead.status, 200, 'read settings assembled from child records');
+assert.deepEqual((await settingsRead.json()).value, {
+  notificationsEnabled: true,
+  theme: 'light'
+});
+assert.ok(recordQueryCaptures.at(-1).sql.includes('path >= ? AND path < ?'),
+  'use an indexed path range when reading descendant records');
+assert.deepEqual(recordQueryCaptures.at(-1).params, [
+  'users/sample-user/settings/',
+  'users/sample-user/settings0'
+]);
 
 const disconnectClaims = {
   messenger: true,
@@ -219,11 +269,11 @@ const disconnectDb = {
             } : null;
           },
           async all() {
-            if (!sql.includes('FROM rtdb_records') || !sql.includes('substr(path,1,?)')) return { results: [] };
-            const prefix = values[1];
+            if (!sql.includes('FROM rtdb_records') || !sql.includes('path >= ? AND path < ?')) return { results: [] };
+            const [prefix, prefixEnd] = values;
             return {
               results: [...disconnectRecords.entries()]
-                .filter(([path]) => path.startsWith(prefix))
+                .filter(([path]) => path >= prefix && path < prefixEnd)
                 .map(([path, record]) => ({
                   path, value_json: JSON.stringify(record.value), revision: record.revision
                 }))

@@ -165,7 +165,12 @@
     },
     "privateChannelMessages": {
       ".read": false,
-      ".write": false
+      ".write": false,
+      "$storageKey": {
+        ".read": false,
+        ".write": false,
+        ".indexOn": ["createdAt"]
+      }
     },
     "calling": {
       ".read": false,

@@ -9,9 +9,13 @@ const source = fs.readFileSync(scriptPath, 'utf8');
 const intervals = [];
 const sockets = [];
 const requests = [];
+const countReadsAt = path => requests.filter(({ url }) =>
+  new URL(url).pathname === '/rtdb' && new URL(url).searchParams.get('path') === path
+).length;
+const countChatReads = () => countReadsAt('chat');
 const state = {
-  a: { text: 'first', timestamp: 1 },
-  b: { text: 'second', timestamp: 2 }
+  a: { channel: 'general', text: 'first', timestamp: 1 },
+  b: { channel: 'general', text: 'second', timestamp: 2 }
 };
 const window = { addEventListener() {} };
 class FakeWebSocket {
@@ -73,7 +77,21 @@ const context = {
       return { ok: true, json: async () => ({ reactions: { a: { '✨': ['Alice:device'] }, b: {} } }) };
     }
     if (init?.method === 'POST') return { ok: true, json: async () => ({ ok: true, revision: 2 }) };
-    return { ok: true, json: async () => ({ value: JSON.parse(JSON.stringify(state)), revision: 1 }) };
+    const requestUrl = new URL(String(url));
+    const path = requestUrl.searchParams.get('path') || '';
+    let value;
+    if (path.startsWith('chat/')) {
+      value = state[path.slice('chat/'.length)] || null;
+    } else if (path === 'chat' && requestUrl.searchParams.get('orderBy') === 'channel') {
+      const entries = Object.entries(state)
+        .filter(([, message]) => message.channel === requestUrl.searchParams.get('equalTo'))
+        .sort((a, b) => a[1].channel.localeCompare(b[1].channel) || a[0].localeCompare(b[0]));
+      const limit = Number(requestUrl.searchParams.get('limitToLast')) || entries.length;
+      value = Object.fromEntries(entries.slice(-limit));
+    } else {
+      value = state;
+    }
+    return { ok: true, json: async () => ({ value: JSON.parse(JSON.stringify(value)), revision: 1 }) };
   }
 };
 vm.runInNewContext(source, context);
@@ -86,9 +104,10 @@ connectionRef.on('value', connectionHandler);
 const added = [];
 const changed = [];
 const removed = [];
-database.ref('chat').on('child_added', (snapshot, previousKey) => added.push([snapshot.key, snapshot.val(), previousKey]));
-database.ref('chat').on('child_changed', (snapshot, previousKey) => changed.push([snapshot.key, snapshot.val(), previousKey]));
-database.ref('chat').on('child_removed', (snapshot, previousKey) => removed.push([snapshot.key, snapshot.val(), previousKey]));
+const chatQuery = database.ref('chat').orderByChild('channel').equalTo('general').limitToLast(3);
+chatQuery.on('child_added', (snapshot, previousKey) => added.push([snapshot.key, snapshot.val(), previousKey]));
+chatQuery.on('child_changed', (snapshot, previousKey) => changed.push([snapshot.key, snapshot.val(), previousKey]));
+chatQuery.on('child_removed', (snapshot, previousKey) => removed.push([snapshot.key, snapshot.val(), previousKey]));
 
 await new Promise(resolve => setTimeout(resolve, 10));
 assert.equal(sockets.length, 1, 'open a channel WebSocket for realtime updates');
@@ -99,6 +118,7 @@ assert.deepEqual(connectionStates, [false, true],
 assert.deepEqual(added.map(([key]) => key), ['a', 'b'], 'emit initial child_added events in order');
 assert.equal(changed.length, 0, 'do not emit child_changed events for the initial snapshot');
 assert.equal(removed.length, 0, 'do not emit child_removed events for the initial snapshot');
+assert.equal(countChatReads(), 1, 'share an in-flight snapshot read across event types on the same query');
 const requestsBeforeInfoReads = requests.length;
 assert.equal((await database.ref('.info/connected').once('value')).val(), true,
   'resolve Firebase connection info from the local WebSocket state');
@@ -126,9 +146,23 @@ assert.equal(historyQuery.searchParams.get('endAtKey'), 'message_cursor',
   'preserve the child-key cursor for Firebase-compatible range queries');
 assert.equal(historyQuery.searchParams.get('limitToLast'), '51');
 
+state.a = { channel: 'general', text: 'updated', timestamp: 3 };
 delete state.b;
-state.a = { text: 'updated', timestamp: 3 };
-state.c = { text: 'third', timestamp: 4 };
+state.c = { channel: 'general', text: 'third', timestamp: 4 };
+const chatReadsBeforeInvalidation = countChatReads();
+for (const childKey of ['b', 'a', 'c']) {
+  const childReadsBeforeInvalidation = countReadsAt(`chat/${childKey}`);
+  sockets[0].dispatch('message', {
+    data: JSON.stringify({ type: 'invalidate', path: `chat/${childKey}` })
+  });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(countReadsAt(`chat/${childKey}`), childReadsBeforeInvalidation + 1,
+    `read changed chat/${childKey} once for all matching listeners`);
+}
+assert.equal(countChatReads(), chatReadsBeforeInvalidation,
+  'avoid re-reading the full chat snapshot for a message invalidation');
+assert.deepEqual(added.map(([key]) => key), ['a', 'b', 'c'],
+  'emit only the newly added child during incremental refresh');
 sockets[0].close();
 await new Promise(resolve => setTimeout(resolve, 0));
 assert.equal(connectionStates.at(-1), false,
@@ -154,5 +188,42 @@ await database.ref('typing/alice_general').set({ username: 'Alice', channel: 'ge
 assert.equal(sockets.at(-1).sent.at(-1).type, 'invalidate', 'notify room listeners after a successful database write');
 database.close();
 assert.equal(database._listeners.size, 0, 'stop polling listeners when the Messenger session closes');
+
+const fallbackDatabase = new window.CloudflareRealtimeDatabase(async () => 'worker-session', 'https://worker.invalid');
+const fallbackQuery = fallbackDatabase.ref('chat').orderByChild('channel').equalTo('general').limitToLast(2);
+const fallbackAdded = [];
+const fallbackRemoved = [];
+fallbackQuery.on('child_added', snapshot => fallbackAdded.push(snapshot.key));
+fallbackQuery.on('child_removed', snapshot => fallbackRemoved.push(snapshot.key));
+await new Promise(resolve => setTimeout(resolve, 10));
+const fallbackSocket = sockets.at(-1);
+assert.deepEqual(fallbackAdded, ['a', 'c'], 'initialize a full limited query window');
+
+state.d = { channel: 'general', text: 'fourth', timestamp: 5 };
+let fullReadsBeforeUpdate = countChatReads();
+fallbackSocket.dispatch('message', {
+  data: JSON.stringify({ type: 'invalidate', path: 'chat/d' })
+});
+await new Promise(resolve => setTimeout(resolve, 10));
+assert.deepEqual(fallbackAdded, ['a', 'c', 'd'], 'add the new child and evict the oldest limited child');
+assert.deepEqual(fallbackRemoved, ['a'], 'remove the child evicted from the limited query window');
+assert.equal(countChatReads(), fullReadsBeforeUpdate, 'update the full query window incrementally');
+
+delete state.c;
+fullReadsBeforeUpdate = countChatReads();
+const childReadsBeforeDelete = countReadsAt('chat/c');
+fallbackSocket.dispatch('message', {
+  data: JSON.stringify({ type: 'invalidate', path: 'chat/c' })
+});
+await new Promise(resolve => setTimeout(resolve, 10));
+assert.deepEqual(fallbackAdded, ['a', 'c', 'd', 'a'],
+  'fetch a full limited snapshot when deleting a window child requires backfilling');
+assert.deepEqual(fallbackRemoved, ['a', 'c'],
+  'remove deleted and evicted children while backfilling');
+assert.equal(countReadsAt('chat/c'), childReadsBeforeDelete + 1,
+  'read the deleted child once for all matching listeners');
+assert.equal(countChatReads(), fullReadsBeforeUpdate + 1,
+  'share the backfill snapshot across listeners');
+fallbackDatabase.close();
 
 console.log('Realtime adapter checks passed: WebSocket channel auth, child events, server-side disconnect registration/cancellation, and write invalidation.');
