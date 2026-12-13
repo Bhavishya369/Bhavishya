@@ -60,7 +60,14 @@ export default {
       return json({ error: 'Cloudflare migration routes are not enabled until parity checks are complete.' }, 503, cors);
     }
 
-    if (url.pathname === '/rtdb') return handleRtdbRequest(request, env, cors);
+    if (url.pathname === '/rtdb') {
+      try {
+        return await handleRtdbRequest(request, env, cors);
+      } catch (error) {
+        console.error('Cloudflare RTDB request failed:', error);
+        return json({ error: 'Messenger database is temporarily unavailable.' }, 503, cors);
+      }
+    }
     if (url.pathname.startsWith('/messenger/')) {
       const response = await handleMessengerAuth(request, env);
       const headers = new Headers(response.headers);

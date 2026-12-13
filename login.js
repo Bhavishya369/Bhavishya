@@ -414,6 +414,11 @@ const seenMessagesMarked = new Set();
 let currentMessages = {};
 let allMessageReactions = {};
 const messageReactionListeners = new Map();
+const MESSAGE_REACTION_REFRESH_INTERVAL_MS = 15000;
+const MESSAGE_REACTION_REFRESH_BATCH_SIZE = 100;
+let messageReactionRefreshTimer = null;
+let messageReactionRefreshScheduled = false;
+let messageReactionRefreshInFlight = false;
 let isAdmin = false;
 let activitySessionRef = null;
 let activitySessionId = '';
@@ -5232,6 +5237,13 @@ function displayMessageReactions(messageKey) {
   const messageDiv = currentMessages[messageKey] || document.querySelector(`[data-key="${messageKey}"]`);
   if (!messageDiv) return;
 
+  if (USE_CLOUDFLARE_MESSENGER) {
+    messageReactionListeners.set(messageKey, { ref: null, handler: null });
+    renderMessageReactions(messageKey, allMessageReactions[messageKey] || {}, messageDiv);
+    scheduleCloudflareMessageReactionRefresh();
+    return;
+  }
+
   const reactionsRef = db.ref(`reactions/${messageKey}`);
   const handler = snapshot => {
     const reactions = snapshot.val() || {};
@@ -5245,12 +5257,60 @@ function displayMessageReactions(messageKey) {
   messageReactionListeners.set(messageKey, { ref: reactionsRef, handler });
 }
 
+function scheduleCloudflareMessageReactionRefresh() {
+  if (!messageReactionListeners.size) return;
+  if (!messageReactionRefreshTimer) {
+    messageReactionRefreshTimer = window.setInterval(() => {
+      refreshCloudflareMessageReactions().catch(error => {
+        console.warn('Unable to refresh chat reactions:', error);
+      });
+    }, MESSAGE_REACTION_REFRESH_INTERVAL_MS);
+  }
+  if (messageReactionRefreshScheduled) return;
+  messageReactionRefreshScheduled = true;
+  window.setTimeout(() => {
+    messageReactionRefreshScheduled = false;
+    refreshCloudflareMessageReactions().catch(error => {
+      console.warn('Unable to refresh chat reactions:', error);
+    });
+  }, 150);
+}
+
+async function refreshCloudflareMessageReactions() {
+  if (!USE_CLOUDFLARE_MESSENGER || messageReactionRefreshInFlight ||
+      document.hidden || !messengerAuth.currentUser) return;
+  const messageKeys = Array.from(messageReactionListeners.keys());
+  if (!messageKeys.length) return;
+
+  messageReactionRefreshInFlight = true;
+  try {
+    for (let offset = 0; offset < messageKeys.length; offset += MESSAGE_REACTION_REFRESH_BATCH_SIZE) {
+      const batch = messageKeys.slice(offset, offset + MESSAGE_REACTION_REFRESH_BATCH_SIZE);
+      const reactionsByMessage = await db.readReactions(batch);
+      for (const messageKey of batch) {
+        if (!messageReactionListeners.has(messageKey)) continue;
+        const reactions = reactionsByMessage[messageKey] || {};
+        if (JSON.stringify(reactions) === JSON.stringify(allMessageReactions[messageKey] || {})) continue;
+        allMessageReactions[messageKey] = reactions;
+        const target = currentMessages[messageKey] || document.querySelector(`[data-key="${messageKey}"]`);
+        renderMessageReactions(messageKey, reactions, target);
+      }
+    }
+  } finally {
+    messageReactionRefreshInFlight = false;
+  }
+}
+
 function stopMessageReactionListener(messageKey) {
   const listener = messageReactionListeners.get(messageKey);
   if (!listener) return;
-  listener.ref.off('value', listener.handler);
+  listener.ref?.off('value', listener.handler);
   messageReactionListeners.delete(messageKey);
   delete allMessageReactions[messageKey];
+  if (!messageReactionListeners.size && messageReactionRefreshTimer) {
+    clearInterval(messageReactionRefreshTimer);
+    messageReactionRefreshTimer = null;
+  }
 }
 
 function clearMessageReactionListeners() {

@@ -423,6 +423,34 @@ async function readReactionState(env, messageKey) {
   return reactions;
 }
 
+async function handleReactionRead(request, env) {
+  const claims = await sessionClaims(request, env);
+  if (!claims) return json({ error: 'Sign in again to view reactions.' }, 401);
+  const rawKeys = new URL(request.url).searchParams.get('messageKeys') || '';
+  const messageKeys = [...new Set(rawKeys.split(',').filter(Boolean))];
+  if (!messageKeys.length || messageKeys.length > 100 ||
+      messageKeys.some(key => !/^[A-Za-z0-9_-]{1,128}$/.test(key))) {
+    return json({ error: 'Invalid reaction message keys.' }, 400);
+  }
+
+  const reactions = Object.fromEntries(messageKeys.map(key => [key, {}]));
+  const placeholders = messageKeys.map(() => '?').join(',');
+  const channelFilter = claims.admin === true ? '' : ' AND chat.channel = ?';
+  const params = claims.admin === true
+    ? messageKeys
+    : [...messageKeys, String(claims.channel || 'general')];
+  const rows = await env.DB.prepare(`SELECT reaction.message_id,reaction.emoji,reaction.reactor_key
+      FROM message_reactions AS reaction
+      JOIN chat_messages AS chat ON chat.message_id = reaction.message_id
+      WHERE reaction.is_active = 1 AND reaction.message_id IN (${placeholders})${channelFilter}
+      ORDER BY reaction.message_id,reaction.emoji,reaction.reactor_key`)
+    .bind(...params).all();
+  for (const row of rows.results) {
+    (reactions[row.message_id][row.emoji] ||= []).push(row.reactor_key);
+  }
+  return json({ ok: true, reactions });
+}
+
 async function handleReaction(request, env) {
   const claims = await sessionClaims(request, env);
   if (!claims) return json({ error: 'Sign in again to react.' }, 401);
@@ -542,6 +570,7 @@ export async function handleMessengerAuth(request, env) {
   if (url.pathname === '/messenger/password' && request.method === 'POST') return handlePasswordChange(request, env);
   if (url.pathname === '/messenger/messages/seen' && request.method === 'POST') return handleSeenUpdates(request, env);
   if (url.pathname === '/messenger/public-settings' && request.method === 'GET') return handlePublicSettings(request, env);
+  if (url.pathname === '/messenger/reactions' && request.method === 'GET') return handleReactionRead(request, env);
   if (url.pathname === '/messenger/reactions' && request.method === 'POST') return handleReaction(request, env);
   if (url.pathname === '/messenger/logout' && request.method === 'POST') {
     if (!await revokeSession(getBearer(request), env)) return json({ error: 'Session is already signed out.' }, 401);

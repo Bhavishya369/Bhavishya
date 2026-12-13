@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, webcrypto } from 'node:crypto';
-import { MessengerRoom } from '../src/index.js';
+import worker, { MessengerRoom } from '../src/index.js';
 
 globalThis.crypto ||= webcrypto;
 
@@ -82,6 +82,20 @@ assert.equal((await call('chat/test-message', tampered)).status, 401, 'reject an
 
 const rootAdmin = await call('', token({ admin: true }));
 assert.equal(rootAdmin.status, 403, 'deny reading the database root even to an admin');
+
+const unavailable = await worker.fetch(new Request('https://worker.invalid/rtdb?path=chat/test-message', {
+  headers: {
+    Origin: 'https://bhavishya369.github.io',
+    Authorization: `Bearer ${'session-token'.padEnd(43, 'x')}`
+  }
+}), {
+  MIGRATION_API_ENABLED: 'true',
+  DB: { prepare() { throw new Error('D1 is overloaded.'); } }
+});
+assert.equal(unavailable.status, 503, 'return a service-unavailable response for D1 failures');
+assert.equal(unavailable.headers.get('Access-Control-Allow-Origin'), 'https://bhavishya369.github.io',
+  'keep the production site CORS header on database error responses');
+assert.equal((await unavailable.json()).error, 'Messenger database is temporarily unavailable.');
 
 assert.equal((await call('users/sample-user/settings', token())).status, 200,
   'allow a user to read their own settings');
