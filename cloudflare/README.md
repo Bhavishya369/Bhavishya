@@ -111,6 +111,19 @@ The owner has authorized Wrangler. D1 database `bhavishya-messenger` is in APAC;
 
 Wrangler remains signed in for later migrations and deployments. Local code/schema work does not require further user setup.
 
+## Cloudflare Monitor
+
+The website's admin menu includes a Cloudflare Monitor. It checks the public Worker health endpoint and requests today's Worker and D1 analytics from Cloudflare's GraphQL API. The monitor endpoint requires a valid admin Messenger session; the Cloudflare API token is only used server-side and must never be placed in website code.
+
+To enable live analytics, create a Cloudflare API token with **Account Analytics Read** permission and add it as a Worker secret in each environment:
+
+```powershell
+npx wrangler secret put CLOUDFLARE_ANALYTICS_TOKEN --config cloudflare/wrangler.jsonc
+npx wrangler secret put CLOUDFLARE_ANALYTICS_TOKEN --config cloudflare/wrangler.staging.jsonc
+```
+
+The Worker account, D1 database, and script identifiers are configured as public Wrangler variables. The monitor reports D1 rows/queries read and written, Worker requests/errors/subrequests, Worker CPU p99, D1 query time, and response bytes for the current UTC day. Cloudflare GraphQL analytics are aggregated operational metrics, can lag, and are not the billing source of truth. The circular meters compare against published Workers Free daily allowances (100,000 Worker requests, 5 million D1 rows read, and 100,000 D1 rows written); the account's actual plan may have different limits. Additional published platform limits are linked from the monitor.
+
 ## Cloudflare configuration checklist
 
 Do not copy the Firebase Web config (`apiKey`, `authDomain`, `databaseURL`, or `projectId`) or Firebase service-account credentials into Worker variables. The web config is only for the existing Firebase client path; service-account credentials are privileged migration tooling credentials and must remain private/off-Worker. Firebase rules, Auth settings, and FCM tokens are not Worker environment variables.

@@ -108,7 +108,7 @@ window.ChatLoader.cacheReady=window.ChatLoader.prepare().catch(error=>{
   </script>
 
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="login.css?v=50">
+  <link rel="stylesheet" href="login.css?v=51">
   <link rel="stylesheet" href="calling.css?v=15">
   
   <style>
@@ -725,7 +725,7 @@ html[data-cbl-theme="dark"] #loader .moon{display:block;position:absolute;left:1
 </style>
   <!-- Custom JavaScript -->
   <script src="site-cache.js?v=7" defer></script>
-  <script src="login.js?v=76" defer></script>
+  <script src="login.js?v=77" defer></script>
   <script src="calling.js?v=16" defer></script>
 </head>
 
@@ -1135,6 +1135,81 @@ function begin(){
 
       <input type="submit" value="Login">
     </form>
+  </div>
+  <div class="modal-overlay cloudflare-monitor-overlay" id="cloudflareMonitorModal" role="dialog" aria-modal="true" aria-labelledby="cloudflareMonitorTitle">
+    <div class="modal cloudflare-monitor-modal">
+      <div class="cloudflare-monitor-header">
+        <div>
+          <div class="cloudflare-monitor-eyebrow"><span class="cloudflare-monitor-pulse"></span> EDGE CONTROL CENTER</div>
+          <h2 id="cloudflareMonitorTitle">Cloudflare Monitor</h2>
+          <p id="cloudflareMonitorStatus" aria-live="polite">Ready to check your Cloudflare services.</p>
+        </div>
+        <button class="cloudflare-monitor-close" id="cloudflareMonitorClose" type="button" aria-label="Close Cloudflare Monitor">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      <div class="cloudflare-monitor-body">
+        <div class="cloudflare-monitor-health" id="cloudflareMonitorHealth" aria-live="polite">
+          <span class="cloudflare-health-indicator pending"></span>
+          <span>Checking Worker and D1 status…</span>
+        </div>
+        <div class="cloudflare-monitor-error" id="cloudflareMonitorError" role="status" hidden></div>
+        <div class="cloudflare-monitor-section-heading">
+          <div><strong>Today’s consumption</strong><span>Resets at 00:00 UTC · Free-plan reference</span></div>
+          <button id="cloudflareMonitorRefresh" type="button" aria-label="Refresh Cloudflare usage"><i class="fas fa-sync-alt"></i></button>
+        </div>
+        <div class="cloudflare-monitor-rings">
+          <div class="cloudflare-ring-card">
+            <div class="cloudflare-ring" id="cloudflareRequestsRing" role="progressbar" aria-label="Worker requests against the Free-plan daily reference" aria-valuemin="0" aria-valuemax="100000" aria-valuenow="0" style="--ring-progress: 0%; --ring-color: #f48120;">
+              <div><strong id="cloudflareRequestsValue">—</strong><span>requests</span></div>
+            </div>
+            <strong>Worker requests</strong><span>100,000 / day reference</span>
+          </div>
+          <div class="cloudflare-ring-card">
+            <div class="cloudflare-ring" id="cloudflareReadsRing" role="progressbar" aria-label="D1 rows read against the Free-plan daily reference" aria-valuemin="0" aria-valuemax="5000000" aria-valuenow="0" style="--ring-progress: 0%; --ring-color: #45d6bd;">
+              <div><strong id="cloudflareReadsValue">—</strong><span>rows read</span></div>
+            </div>
+            <strong>D1 rows read</strong><span>5,000,000 / day reference</span>
+          </div>
+          <div class="cloudflare-ring-card">
+            <div class="cloudflare-ring" id="cloudflareWritesRing" role="progressbar" aria-label="D1 rows written against the Free-plan daily reference" aria-valuemin="0" aria-valuemax="100000" aria-valuenow="0" style="--ring-progress: 0%; --ring-color: #9c8cff;">
+              <div><strong id="cloudflareWritesValue">—</strong><span>rows written</span></div>
+            </div>
+            <strong>D1 rows written</strong><span>100,000 / day reference</span>
+          </div>
+        </div>
+        <p class="cloudflare-monitor-note">Rings compare live usage with published Workers Free allowances. Your account plan and billing limits may differ.</p>
+        <div class="cloudflare-monitor-section-heading"><div><strong>Service details</strong><span>Cloudflare Analytics · today, UTC</span></div></div>
+        <div class="cloudflare-monitor-stats">
+          <div><span>D1 read queries</span><strong id="cloudflareReadQueries">—</strong></div>
+          <div><span>D1 write queries</span><strong id="cloudflareWriteQueries">—</strong></div>
+          <div><span>Worker errors</span><strong id="cloudflareWorkerErrors">—</strong></div>
+          <div><span>Worker subrequests</span><strong id="cloudflareWorkerSubrequests">—</strong></div>
+          <div><span>Peak Worker CPU · p99</span><strong id="cloudflareWorkerCpu">—</strong></div>
+          <div><span>D1 query time</span><strong id="cloudflareD1Latency">—</strong></div>
+          <div><span>D1 response data</span><strong id="cloudflareD1Response">—</strong></div>
+          <div><span>Last updated</span><strong id="cloudflareMonitorUpdated">—</strong></div>
+        </div>
+        <details class="cloudflare-limits" open>
+          <summary><i class="fas fa-sliders-h"></i><span>More Cloudflare limits</span><i class="fas fa-chevron-down"></i></summary>
+          <div class="cloudflare-limit-grid">
+            <div><span>Worker CPU / request</span><strong>10 ms Free · 5 min Paid</strong></div>
+            <div><span>Worker memory</span><strong>128 MB</strong></div>
+            <div><span>Subrequests / request</span><strong>50 Free · 10,000 Paid</strong></div>
+            <div><span>D1 storage</span><strong>5 GB included</strong></div>
+            <div><span>D1 databases</span><strong>10 Free · 100,000 Paid included</strong></div>
+            <div><span>Concurrent connections</span><strong>6 per request</strong></div>
+            <div><span>Worker variables</span><strong>64 Free · 128 Paid</strong></div>
+            <div><span>Worker size</span><strong>64 MiB</strong></div>
+            <div><span>URL length</span><strong>16 KiB</strong></div>
+            <div><span>Request / response headers</span><strong>128 KiB</strong></div>
+            <div><span>Request body · Free / Pro</span><strong>100 MB</strong></div>
+          </div>
+          <a href="https://developers.cloudflare.com/workers/platform/limits/" target="_blank" rel="noopener noreferrer">Workers limits documentation <i class="fas fa-external-link-alt"></i></a>
+          <a href="https://developers.cloudflare.com/d1/platform/pricing/" target="_blank" rel="noopener noreferrer">D1 pricing and allowances <i class="fas fa-external-link-alt"></i></a>
+        </details>
+      </div>
+    </div>
   </div>
 
   <div class="verification-box" id="verification-box">
@@ -1618,6 +1693,11 @@ function begin(){
       <div class="menu-item" id="menuAdminPanel" style="display: none;">
         <i class="fas fa-shield-alt"></i>
         <span>Admin Panel</span>
+      </div>
+      <div class="menu-item cloudflare-monitor-menu-item" id="menuCloudflareMonitor" style="display: none;">
+        <i class="fas fa-chart-pie"></i>
+        <span>Cloudflare Monitor</span>
+        <span class="cloudflare-menu-live-dot" aria-hidden="true"></span>
       </div>
       <div class="menu-item" id="menuExportChat">
         <i class="fas fa-download"></i>

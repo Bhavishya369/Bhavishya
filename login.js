@@ -800,7 +800,8 @@ async function readEncryptedChatCache() {
 }
 
 const CHAT_CACHE_MESSAGE_LIMIT = 200;
-const INITIAL_CHAT_MESSAGE_LIMIT = 50;
+const INITIAL_CHAT_MESSAGE_LIMIT = 100;
+const INITIAL_CHAT_RENDER_BATCH_SIZE = 40;
 
 function getLatestChatCacheMessages(messages) {
   const entries = Object.entries(messages || {})
@@ -5631,6 +5632,8 @@ async function initializeChatApp() {
   let presenceConnected = false;
   let onlineUsersStatusRef = null;
   let onlineUsersStatusHandler = null;
+  let onlineUsersRefreshTimer = null;
+  let onlineUsersRefreshInFlight = false;
   let adminChannelStatusRef = null;
   let adminChannelStatusHandler = null;
   let onlineUsersStartupResolved = false;
@@ -5879,9 +5882,9 @@ async function initializeChatApp() {
   if (cachedMenuBetterUiToggle) cachedMenuBetterUiToggle.checked = betterUiEnabled;
   applyBetterUi(betterUiEnabled);
   
-  // Load cross-device settings from Firebase and setup sync listener
-  // after local appearance is ready; the initial chat read waits for this phase.
-  afterChatLoader(() => {
+  // Load cross-device settings after restoring local appearance so chat can start
+  // loading while the startup screen is still visible.
+  {
     const startupTask = backgroundLoadProgress.begin('Settings and profile');
     void (async () => {
       try {
@@ -5910,7 +5913,7 @@ async function initializeChatApp() {
         resolveInitialAppearanceReady();
       }
     })();
-  });
+  }
   const sidebarToggle = document.getElementById('sidebarToggle');
   const chatSidebar = document.getElementById('chatSidebar');
   const welcomeDateSpan = document.getElementById('welcomeDate');
@@ -6010,6 +6013,13 @@ async function initializeChatApp() {
   const menuClearSiteCache = document.getElementById('menuClearSiteCache');
   const menuChangeUsername = document.getElementById('menuChangeUsername');
   const menuAdminPanel = document.getElementById('menuAdminPanel');
+  const menuCloudflareMonitor = document.getElementById('menuCloudflareMonitor');
+  const cloudflareMonitorModal = document.getElementById('cloudflareMonitorModal');
+  const cloudflareMonitorStatus = document.getElementById('cloudflareMonitorStatus');
+  const cloudflareMonitorHealth = document.getElementById('cloudflareMonitorHealth');
+  const cloudflareMonitorError = document.getElementById('cloudflareMonitorError');
+  const cloudflareMonitorRefresh = document.getElementById('cloudflareMonitorRefresh');
+  const cloudflareMonitorUpdated = document.getElementById('cloudflareMonitorUpdated');
   const menuExportChat = document.getElementById('menuExportChat');
   let menuDownloadApk = document.getElementById('menuDownloadApk');
   if (!menuDownloadApk && menuContainer) {
@@ -7261,6 +7271,10 @@ async function initializeChatApp() {
     if (onlineUsersStatusRef && onlineUsersStatusHandler) {
       onlineUsersStatusRef.off('value', onlineUsersStatusHandler);
     }
+    if (onlineUsersRefreshTimer) {
+      clearInterval(onlineUsersRefreshTimer);
+      onlineUsersRefreshTimer = null;
+    }
     if (adminChannelStatusRef && adminChannelStatusHandler) {
       adminChannelStatusRef.off('value', adminChannelStatusHandler);
     }
@@ -7380,7 +7394,7 @@ async function initializeChatApp() {
   // Listen for online users in the same channel
   onlineUsersStatusRef = isAdmin ? db.ref('status') : db.ref('status').orderByChild('channel').equalTo(userChannel);
   const onlineUsersStartupTask = backgroundLoadProgress.begin('Online users', 2);
-  onlineUsersStatusHandler = (snapshot) => {
+  onlineUsersStatusHandler = (snapshot, skipRecentChats = false) => {
     const isInitialOnlineSnapshot = !onlineUsersInitialSnapshotReceived;
     if (isInitialOnlineSnapshot) {
       onlineUsersInitialSnapshotReceived = true;
@@ -7562,7 +7576,7 @@ async function initializeChatApp() {
       onlineCount.textContent = `${usersInChannel} online`;
     }
 
-    const populateRecentChats = isAdmin
+    const populateRecentChats = isAdmin && !skipRecentChats
       ? populateRecentChatsList()
       : Promise.resolve();
     if (isInitialOnlineSnapshot) {
@@ -7587,12 +7601,28 @@ async function initializeChatApp() {
     onlineUsersStatusRef.on('value', onlineUsersStatusHandler, (error) => {
       onlineUsersStartupTask.fail();
       console.error('Unable to load online users:', error);
-      showNotification('Unable to load online users.', true);
+      showNotification(error?.message
+        ? `Unable to load online users: ${error.message}`
+        : 'Unable to load online users. Check your connection and try again.', true);
       if (!onlineUsersStartupResolved) {
         onlineUsersStartupResolved = true;
         markStartupCheckpoint('online', 'Online users unavailable');
       }
     });
+    if (isAdmin && userChannel === 'admin') {
+      onlineUsersRefreshTimer = window.setInterval(async () => {
+        if (onlineUsersRefreshInFlight) return;
+        onlineUsersRefreshInFlight = true;
+        try {
+          const snapshot = await onlineUsersStatusRef.once('value');
+          onlineUsersStatusHandler(snapshot, true);
+        } catch (error) {
+          console.warn('Unable to refresh admin online-user status:', error);
+        } finally {
+          onlineUsersRefreshInFlight = false;
+        }
+      }, 15000);
+    }
   });
 
   function shouldIncludeRecentChatUser(userData) {
@@ -10370,7 +10400,7 @@ async function populateRecentChatsList() {
   }
 
   const query = isPrivateChannel ? null : userChannel === 'admin'
-    ? db.ref('chat')
+    ? db.ref('chat').orderByChild('timestamp')
     : db.ref('chat').orderByChild('channel').equalTo(userChannel);
 
   async function loadInitialChatMessages() {
@@ -10639,6 +10669,7 @@ async function populateRecentChatsList() {
 
   function scheduleBackgroundHistoryLoad() {
     if (!loaderAnimationDone || !initialLoadComplete || isPrivateChannel) return;
+    if (messagesDiv && messagesDiv.scrollTop > 80) return;
     if (deferredHistoryEntries.length && !backgroundHistoryRendered) {
       scheduleDeferredHistoryRender();
       return;
@@ -10718,7 +10749,7 @@ async function populateRecentChatsList() {
 
   window.addEventListener('chatloader:done', () => {
     loaderAnimationDone = true;
-    scheduleBackgroundHistoryLoad();
+    if (messagesDiv && messagesDiv.scrollTop <= 80) scheduleBackgroundHistoryLoad();
   }, { once: true });
 
   if (!isPrivateChannel && cachedMessageValues) {
@@ -10744,6 +10775,7 @@ async function populateRecentChatsList() {
         startPercent: 25,
         endPercent: 60,
         label: 'Loading latest cached messages',
+        batchSize: INITIAL_CHAT_RENDER_BATCH_SIZE,
         deferProfileImages: true
       }, visibleMessageEntries);
       renderedFromCache = true;
@@ -10929,6 +10961,7 @@ async function populateRecentChatsList() {
           startPercent: 75,
           endPercent: 90,
           label: 'Applying Firebase updates',
+          batchSize: INITIAL_CHAT_RENDER_BATCH_SIZE,
           deferProfileImages: true
         },
         firebaseVisibleEntries
@@ -10942,6 +10975,7 @@ async function populateRecentChatsList() {
           startPercent: 30,
           endPercent: 75,
           label: isPrivateChannel ? 'Decrypting private messages' : 'Loading latest messages from Firebase',
+          batchSize: INITIAL_CHAT_RENDER_BATCH_SIZE,
           markSeen: !isPrivateChannel,
           deferProfileImages: true
         },
@@ -10986,10 +11020,7 @@ async function populateRecentChatsList() {
       lastLoadedTimestamp = Number(lastMsg.timestamp || 0);
       lastLoadedKey = lastKey;
     }
-    historyCursorKey = getOldestMessageKey([
-      ...initialPage.entries,
-      ...deferredHistoryEntries
-    ]) || null;
+    historyCursorKey = getOldestMessageKey(initialPage.entries) || null;
 
     initialLoadComplete = true;
     finishInitialChatLoading();
@@ -11009,7 +11040,7 @@ async function populateRecentChatsList() {
       });
     }
     lastDateSeparator = '';
-    if (!renderedFromCache) scrollMessagesToBottom();
+    scrollMessagesToBottom();
     afterChatLoader(() => setTimeout(() => {
       backgroundLoadProgress.track('Emoji data', loadEmojiData()).then(() => {
         renderEmojiCategories();
@@ -11060,11 +11091,11 @@ async function populateRecentChatsList() {
 
     let realtimeQuery = query;
     if (userChannel === 'admin') {
-      realtimeQuery = db.ref('chat').orderByChild('timestamp').limitToLast(200);
+      realtimeQuery = db.ref('chat').orderByChild('timestamp').limitToLast(INITIAL_CHAT_MESSAGE_LIMIT);
     } else if (userChannel === 'general') {
-      realtimeQuery = db.ref('chat').orderByChild('channel').equalTo('general').limitToLast(200);
+      realtimeQuery = db.ref('chat').orderByChild('channel').equalTo('general').limitToLast(INITIAL_CHAT_MESSAGE_LIMIT);
     } else {
-      realtimeQuery = query.limitToLast(200);
+      realtimeQuery = query.limitToLast(INITIAL_CHAT_MESSAGE_LIMIT);
     }
 
     messageListener = realtimeQuery;
@@ -12769,6 +12800,138 @@ async function populateRecentChatsList() {
     return true;
   }
 
+  let cloudflareMonitorLoadInProgress = false;
+  const cloudflareNumber = value => new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(Number(value) || 0);
+  const cloudflareCompactNumber = value => new Intl.NumberFormat(undefined, {
+    notation: 'compact',
+    maximumFractionDigits: 1
+  }).format(Number(value) || 0);
+
+  function setCloudflareRing(ringId, valueId, usage, allowance, unit) {
+    const ring = document.getElementById(ringId);
+    const value = document.getElementById(valueId);
+    if (!ring || !value) return;
+    const amount = Math.max(0, Number(usage) || 0);
+    const percentage = Math.min(100, amount / allowance * 100);
+    ring.style.setProperty('--ring-progress', `${percentage}%`);
+    ring.setAttribute('aria-valuenow', String(Math.min(amount, allowance)));
+    value.textContent = cloudflareCompactNumber(amount);
+    value.parentElement?.querySelector('span')?.replaceChildren(document.createTextNode(unit));
+  }
+
+  async function loadCloudflareMonitor() {
+    if (cloudflareMonitorLoadInProgress) return;
+    cloudflareMonitorLoadInProgress = true;
+    if (cloudflareMonitorRefresh) {
+      cloudflareMonitorRefresh.disabled = true;
+      cloudflareMonitorRefresh.classList.add('is-loading');
+    }
+    if (cloudflareMonitorError) {
+      cloudflareMonitorError.hidden = true;
+      cloudflareMonitorError.textContent = '';
+    }
+    document.querySelectorAll('.cloudflare-ring').forEach(ring => {
+      ring.classList.add('is-loading');
+      ring.style.setProperty('--ring-progress', '0%');
+      ring.setAttribute('aria-valuenow', '0');
+    });
+    [
+      'cloudflareRequestsValue',
+      'cloudflareReadsValue',
+      'cloudflareWritesValue',
+      'cloudflareReadQueries',
+      'cloudflareWriteQueries',
+      'cloudflareWorkerErrors',
+      'cloudflareWorkerSubrequests',
+      'cloudflareWorkerCpu',
+      'cloudflareD1Latency',
+      'cloudflareD1Response',
+      'cloudflareMonitorUpdated'
+    ].forEach(id => {
+      const element = document.getElementById(id);
+      if (element) element.textContent = '—';
+    });
+    if (cloudflareMonitorStatus) cloudflareMonitorStatus.textContent = 'Checking live Cloudflare usage…';
+
+    const healthRequest = fetch(`${CLOUDFLARE_API_BASE}/health`, { cache: 'no-store' })
+      .then(async response => {
+        const health = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(health.error || `Worker health check failed (${response.status}).`);
+        return health;
+      });
+    const usageRequest = (async () => {
+      const currentUser = messengerAuth.currentUser;
+      const token = currentUser && typeof currentUser.getIdToken === 'function'
+        ? await currentUser.getIdToken()
+        : '';
+      if (!token) throw new Error('Your Messenger admin session is unavailable. Sign in again.');
+      const response = await fetch(`${CLOUDFLARE_API_BASE}/admin/cloudflare-monitor`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store'
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || `Cloudflare analytics failed (${response.status}).`);
+      return result;
+    })();
+
+    try {
+      const [healthResult, usageResult] = await Promise.allSettled([healthRequest, usageRequest]);
+      if (healthResult.status === 'fulfilled') {
+        const health = healthResult.value;
+        const databaseReady = health.database === 'ready';
+        const healthy = health.ok === true && databaseReady;
+        const indicatorClass = healthy ? 'online' : 'offline';
+        const migrationText = health.cutover === 'enabled' ? ' · routes enabled' : '';
+        const indicator = document.createElement('span');
+        indicator.className = `cloudflare-health-indicator ${indicatorClass}`;
+        const summary = document.createElement('span');
+        summary.textContent = `Worker API ${healthy ? 'online' : 'attention needed'} · D1 ${databaseReady ? 'connected' : 'unavailable'}${migrationText}`;
+        cloudflareMonitorHealth.replaceChildren(indicator, summary);
+      } else {
+        const indicator = document.createElement('span');
+        indicator.className = 'cloudflare-health-indicator offline';
+        const summary = document.createElement('span');
+        summary.textContent = 'Worker health check failed';
+        cloudflareMonitorHealth.replaceChildren(indicator, summary);
+        console.error('Cloudflare Worker health check failed:', healthResult.reason);
+      }
+
+      if (usageResult.status === 'fulfilled') {
+        const { worker = {}, d1 = {}, fetchedAt } = usageResult.value;
+        setCloudflareRing('cloudflareRequestsRing', 'cloudflareRequestsValue', worker.requests, 100000, 'requests');
+        setCloudflareRing('cloudflareReadsRing', 'cloudflareReadsValue', d1.rowsRead, 5000000, 'rows read');
+        setCloudflareRing('cloudflareWritesRing', 'cloudflareWritesValue', d1.rowsWritten, 100000, 'rows written');
+        document.getElementById('cloudflareReadQueries').textContent = cloudflareNumber(d1.readQueries);
+        document.getElementById('cloudflareWriteQueries').textContent = cloudflareNumber(d1.writeQueries);
+        document.getElementById('cloudflareWorkerErrors').textContent = cloudflareNumber(worker.errors);
+        document.getElementById('cloudflareWorkerSubrequests').textContent = cloudflareNumber(worker.subrequests);
+        document.getElementById('cloudflareWorkerCpu').textContent = `${cloudflareNumber(worker.cpuTimeP99Ms)} ms`;
+        document.getElementById('cloudflareD1Latency').textContent = `${cloudflareNumber(d1.queryBatchTimeMs)} ms total`;
+        document.getElementById('cloudflareD1Response').textContent = `${cloudflareCompactNumber(d1.queryBatchResponseBytes)} B`;
+        const updatedAt = fetchedAt ? new Date(fetchedAt) : new Date();
+        const formattedTime = updatedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short' });
+        cloudflareMonitorUpdated.textContent = formattedTime;
+        cloudflareMonitorStatus.textContent = `Live usage updated at ${formattedTime}.`;
+      } else {
+        cloudflareMonitorStatus.textContent = 'Worker health is live; usage analytics are unavailable.';
+        cloudflareMonitorError.hidden = false;
+        cloudflareMonitorError.textContent = usageResult.reason?.message || 'Usage analytics could not be loaded.';
+        console.error('Cloudflare usage analytics failed:', usageResult.reason);
+      }
+    } finally {
+      cloudflareMonitorLoadInProgress = false;
+      document.querySelectorAll('.cloudflare-ring.is-loading').forEach(ring => ring.classList.remove('is-loading'));
+      if (cloudflareMonitorRefresh) {
+        cloudflareMonitorRefresh.disabled = false;
+        cloudflareMonitorRefresh.classList.remove('is-loading');
+      }
+    }
+  }
+
+  function closeCloudflareMonitor() {
+    if (cloudflareMonitorModal) cloudflareMonitorModal.style.display = 'none';
+  }
+
   // Menu button functionality (WhatsApp-style)
   menuBtn.addEventListener('click', () => {
     // Show admin options if user is admin
@@ -12780,6 +12943,8 @@ async function populateRecentChatsList() {
       menuSwitchChannel.style.display = 'none';
     }
     if (menuUsers) menuUsers.style.display = isAdmin ? 'flex' : 'none';
+    const showCloudflareMonitor = isAdmin && userChannel === 'admin';
+    if (menuCloudflareMonitor) menuCloudflareMonitor.style.display = showCloudflareMonitor ? 'flex' : 'none';
     
     hideScrollToBottomButton();
     setMenuOpenState(true);
@@ -12800,6 +12965,23 @@ async function populateRecentChatsList() {
   menuOverlay.addEventListener('click', () => {
     closeOpenMenus();
   });
+
+  if (menuCloudflareMonitor && cloudflareMonitorModal) {
+    menuCloudflareMonitor.addEventListener('click', () => {
+      if (!isAdmin || userChannel !== 'admin') return;
+      closeOpenMenus();
+      cloudflareMonitorModal.style.display = 'flex';
+      loadCloudflareMonitor();
+    });
+    document.getElementById('cloudflareMonitorClose')?.addEventListener('click', closeCloudflareMonitor);
+    cloudflareMonitorModal.addEventListener('click', event => {
+      if (event.target === cloudflareMonitorModal) closeCloudflareMonitor();
+    });
+    cloudflareMonitorRefresh?.addEventListener('click', loadCloudflareMonitor);
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && cloudflareMonitorModal.style.display === 'flex') closeCloudflareMonitor();
+    });
+  }
 
   // Export close button
   exportCloseBtn.addEventListener('click', () => {

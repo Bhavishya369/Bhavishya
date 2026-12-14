@@ -5411,6 +5411,343 @@ html.bug-mode .bug-random-disturbance {
   font-weight: 600;
 }
 
+@property --ring-progress {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+.cloudflare-monitor-menu-item {
+  position: relative;
+}
+
+.cloudflare-menu-live-dot,
+.cloudflare-monitor-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f48120;
+  box-shadow: 0 0 12px rgba(244, 129, 32, 0.6);
+  margin-left: auto;
+}
+
+.cloudflare-monitor-overlay {
+  z-index: 3100;
+  padding: 18px;
+}
+
+.cloudflare-monitor-modal {
+  width: min(94vw, 720px);
+  max-width: 720px;
+  max-height: min(88vh, 860px);
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid rgba(244, 129, 32, 0.2);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.48), 0 0 48px rgba(244, 129, 32, 0.09);
+}
+
+.cloudflare-monitor-modal,
+:root.better-ui .cloudflare-monitor-modal {
+  padding: 0 !important;
+}
+
+.cloudflare-monitor-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 24px 26px 18px;
+  border-bottom: 1px solid var(--border-color);
+  background:
+    radial-gradient(ellipse at 0% 0%, rgba(244, 129, 32, 0.15), transparent 56%),
+    var(--secondary-bg);
+}
+
+.cloudflare-monitor-header h2 {
+  color: var(--text-primary);
+  font-size: 23px;
+  margin: 8px 0 4px;
+}
+
+.cloudflare-monitor-header p {
+  color: var(--text-secondary);
+  font-size: 12px;
+  margin: 0;
+}
+
+.cloudflare-monitor-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #f4a261;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+.cloudflare-monitor-pulse {
+  width: 7px;
+  height: 7px;
+  margin: 0;
+  animation: cloudflarePulse 1.8s ease-in-out infinite;
+}
+
+.cloudflare-monitor-close {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border-color);
+  border-radius: 50%;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+}
+
+.cloudflare-monitor-body {
+  max-height: calc(min(88vh, 860px) - 92px);
+  overflow-y: auto;
+  padding: 18px 26px 24px;
+}
+
+.cloudflare-monitor-health {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 13px;
+  margin-bottom: 20px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.035);
+  font-size: 12px;
+}
+
+.cloudflare-health-indicator {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  border-radius: 50%;
+  background: #f4a261;
+}
+
+.cloudflare-health-indicator.online { background: #4ade80; box-shadow: 0 0 10px rgba(74, 222, 128, 0.5); }
+.cloudflare-health-indicator.offline { background: #f87171; box-shadow: 0 0 10px rgba(248, 113, 113, 0.45); }
+
+.cloudflare-monitor-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 18px 0 12px;
+}
+
+.cloudflare-monitor-section-heading > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cloudflare-monitor-section-heading strong {
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.cloudflare-monitor-section-heading span {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+#cloudflareMonitorRefresh {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  color: #f4a261;
+  background: rgba(244, 129, 32, 0.08);
+  cursor: pointer;
+}
+
+#cloudflareMonitorRefresh:disabled { opacity: 0.55; cursor: wait; }
+#cloudflareMonitorRefresh.is-loading i { animation: cloudflareSpin 0.9s linear infinite; }
+
+.cloudflare-monitor-rings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.cloudflare-ring-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 16px 8px 13px;
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.015));
+  text-align: center;
+}
+
+.cloudflare-ring-card > strong {
+  margin-top: 5px;
+  color: var(--text-primary);
+  font-size: 11px;
+}
+
+.cloudflare-ring-card > span {
+  color: var(--text-secondary);
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.cloudflare-ring {
+  width: 96px;
+  height: 96px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: conic-gradient(var(--ring-color) 0 var(--ring-progress), rgba(255, 255, 255, 0.09) var(--ring-progress) 100%);
+  transition: --ring-progress 900ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.cloudflare-ring.is-loading {
+  background: conic-gradient(var(--ring-color) 0deg 75deg, rgba(255, 255, 255, 0.09) 75deg 360deg);
+}
+
+.cloudflare-ring::before {
+  content: "";
+  grid-area: 1 / 1;
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: var(--secondary-bg);
+}
+
+.cloudflare-ring > div {
+  z-index: 1;
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cloudflare-ring strong {
+  color: var(--text-primary);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cloudflare-ring span {
+  color: var(--text-secondary);
+  font-size: 9px;
+}
+
+.cloudflare-monitor-note {
+  margin: 10px 0 18px;
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.cloudflare-monitor-stats,
+.cloudflare-limit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cloudflare-monitor-stats > div,
+.cloudflare-limit-grid > div {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 11px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.cloudflare-monitor-stats span,
+.cloudflare-limit-grid span {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.cloudflare-monitor-stats strong,
+.cloudflare-limit-grid strong {
+  color: var(--text-primary);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.cloudflare-limits {
+  margin-top: 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.cloudflare-limits summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 13px;
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 12px;
+  list-style: none;
+}
+
+.cloudflare-limits summary::-webkit-details-marker { display: none; }
+.cloudflare-limits summary > i:first-child { color: #f4a261; }
+.cloudflare-limits summary > i:last-child { margin-left: auto; color: var(--text-secondary); font-size: 10px; transition: transform 180ms ease; }
+.cloudflare-limits[open] summary > i:last-child { transform: rotate(180deg); }
+.cloudflare-limit-grid { padding: 0 10px 10px; }
+.cloudflare-limit-grid > div { align-items: flex-start; flex-direction: column; gap: 5px; }
+.cloudflare-limits > a {
+  display: block;
+  padding: 0 13px 13px;
+  color: #f4a261;
+  font-size: 10px;
+  text-decoration: none;
+}
+
+.cloudflare-limits > a + a { padding-top: 0; }
+
+.cloudflare-monitor-error {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 10px;
+  color: #fecaca;
+  background: rgba(248, 113, 113, 0.08);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+@keyframes cloudflarePulse { 50% { opacity: 0.45; transform: scale(0.78); } }
+@keyframes cloudflareSpin { to { transform: rotate(360deg); } }
+
+@media (max-width: 520px) {
+  .cloudflare-monitor-overlay { padding: 8px; }
+  .cloudflare-monitor-modal { width: 100%; max-height: 92vh; }
+  .cloudflare-monitor-header { padding: 20px 17px 15px; }
+  .cloudflare-monitor-body { max-height: calc(92vh - 82px); padding: 14px 14px 18px; }
+  .cloudflare-ring { width: 78px; height: 78px; }
+  .cloudflare-ring::before { width: 64px; height: 64px; }
+  .cloudflare-ring strong { font-size: 13px; }
+  .cloudflare-ring-card { padding: 12px 4px; }
+  .cloudflare-ring-card > strong { font-size: 10px; }
+  .cloudflare-ring-card > span { font-size: 8px; }
+  .cloudflare-monitor-stats, .cloudflare-limit-grid { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cloudflare-monitor-pulse, #cloudflareMonitorRefresh.is-loading i { animation: none; }
+}
+
 .admin-user-search {
   width: 100%;
   box-sizing: border-box;

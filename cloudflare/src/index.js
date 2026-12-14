@@ -4,6 +4,7 @@ import { handleMessengerAuth } from './messenger-auth.js';
 import { handleCallingApi } from './calling-api.js';
 import { handlePrivateChannelApi } from './private-channel-api.js';
 import { handleNotificationApi } from './notification-api.js';
+import { handleCloudflareMonitor } from './cloudflare-monitor.js';
 import { verifyWorkerSession, verifyWorkerSessionHash } from './sessions.js';
 
 const DEFAULT_ALLOWED_ORIGINS = ['https://bhavishya369.github.io'];
@@ -76,6 +77,12 @@ export default {
         console.error('Cloudflare Messenger API request failed:', error);
         response = json({ error: 'Messenger service is temporarily unavailable.' }, 503);
       }
+      const headers = new Headers(response.headers);
+      for (const [key, value] of Object.entries(cors)) headers.set(key, value);
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
+    if (url.pathname === '/admin/cloudflare-monitor') {
+      const response = await handleCloudflareMonitor(request, env);
       const headers = new Headers(response.headers);
       for (const [key, value] of Object.entries(cors)) headers.set(key, value);
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
