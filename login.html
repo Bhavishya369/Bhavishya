@@ -95,7 +95,7 @@ window.ChatLoader.cacheReady=window.ChatLoader.prepare().catch(error=>{
   <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js" defer></script>
-  <script src="cloudflare/db-client.js?v=7" defer></script>
+  <script src="cloudflare/db-client.js?v=8" defer></script>
   <!-- Optional SDKs are loaded only when their features are used. -->
   <script>
     window.OneSignalDeferred = window.OneSignalDeferred || [];
@@ -108,7 +108,7 @@ window.ChatLoader.cacheReady=window.ChatLoader.prepare().catch(error=>{
   </script>
 
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="login.css?v=51">
+  <link rel="stylesheet" href="login.css?v=52">
   <link rel="stylesheet" href="calling.css?v=15">
   
   <style>
@@ -725,7 +725,7 @@ html[data-cbl-theme="dark"] #loader .moon{display:block;position:absolute;left:1
 </style>
   <!-- Custom JavaScript -->
   <script src="site-cache.js?v=7" defer></script>
-  <script src="login.js?v=82" defer></script>
+  <script src="login.js?v=83" defer></script>
   <script src="calling.js?v=16" defer></script>
 </head>
 
@@ -1117,6 +1117,7 @@ function begin(){
 
   <div class="login-container">
     <h2>Login</h2>
+    <p class="login-session-notice" id="loginSessionNotice" role="status" aria-live="polite" hidden></p>
     <form id="login-form">
       <label for="username">Username</label>
       <input type="text" id="username" name="username" autocomplete="username" required>
@@ -1186,7 +1187,7 @@ function begin(){
           <div><span>Worker errors</span><strong id="cloudflareWorkerErrors">—</strong></div>
           <div><span>Worker subrequests</span><strong id="cloudflareWorkerSubrequests">—</strong></div>
           <div><span>Peak Worker CPU · p99</span><strong id="cloudflareWorkerCpu">—</strong></div>
-          <div><span>D1 query time</span><strong id="cloudflareD1Latency">—</strong></div>
+          <div><span>Peak D1 query latency · p90</span><strong id="cloudflareD1Latency">—</strong></div>
           <div><span>D1 response data</span><strong id="cloudflareD1Response">—</strong></div>
           <div><span>Last updated</span><strong id="cloudflareMonitorUpdated">—</strong></div>
         </div>

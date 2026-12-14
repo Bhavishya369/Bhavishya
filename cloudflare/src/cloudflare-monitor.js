@@ -65,7 +65,8 @@ export async function handleCloudflareMonitor(request, env) {
           limit: 10000
           filter: { databaseId: $databaseId, date_geq: $date, date_leq: $date }
         ) {
-          sum { readQueries writeQueries rowsRead rowsWritten queryBatchTimeMs queryBatchResponseBytes }
+          sum { readQueries writeQueries rowsRead rowsWritten queryBatchResponseBytes }
+          quantiles { queryBatchTimeMsP90 }
         }
         workersInvocationsAdaptive(
           limit: 10000
@@ -157,7 +158,8 @@ export async function handleCloudflareMonitor(request, env) {
       writeQueries: sumMetric(d1, 'writeQueries'),
       rowsRead: sumMetric(d1, 'rowsRead'),
       rowsWritten: sumMetric(d1, 'rowsWritten'),
-      queryBatchTimeMs: sumMetric(d1, 'queryBatchTimeMs'),
+      queryBatchTimeP90Ms: d1.reduce((maximum, group) =>
+        Math.max(maximum, Number(group?.quantiles?.queryBatchTimeMsP90 || 0)), 0),
       queryBatchResponseBytes: sumMetric(d1, 'queryBatchResponseBytes')
     }
   });

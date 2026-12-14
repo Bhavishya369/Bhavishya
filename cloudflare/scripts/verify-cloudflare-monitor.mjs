@@ -11,8 +11,8 @@ const analyticsFixture = {
     viewer: {
       accounts: [{
         d1AnalyticsAdaptiveGroups: [
-          { sum: { readQueries: 7, writeQueries: 3, rowsRead: 100, rowsWritten: 20, queryBatchTimeMs: 15, queryBatchResponseBytes: 2048 } },
-          { sum: { readQueries: 2, writeQueries: 1, rowsRead: 50, rowsWritten: 5, queryBatchTimeMs: 8, queryBatchResponseBytes: 512 } }
+          { sum: { readQueries: 7, writeQueries: 3, rowsRead: 100, rowsWritten: 20, queryBatchResponseBytes: 2048 }, quantiles: { queryBatchTimeMsP90: 15 } },
+          { sum: { readQueries: 2, writeQueries: 1, rowsRead: 50, rowsWritten: 5, queryBatchResponseBytes: 512 }, quantiles: { queryBatchTimeMsP90: 8 } }
         ],
         workersInvocationsAdaptive: [
           { sum: { requests: 6, errors: 1, subrequests: 4 }, quantiles: { cpuTimeP99: 8 } },
@@ -87,7 +87,7 @@ assert.deepEqual(result.d1, {
   writeQueries: 4,
   rowsRead: 150,
   rowsWritten: 25,
-  queryBatchTimeMs: 23,
+  queryBatchTimeP90Ms: 15,
   queryBatchResponseBytes: 2560
 });
 assert.deepEqual(result.worker, {
@@ -97,6 +97,8 @@ assert.deepEqual(result.worker, {
   cpuTimeP99Ms: 12
 });
 assert.equal(analyticsCalls.length, 1);
+assert.match(analyticsCalls[0].query, /quantiles\s*\{\s*queryBatchTimeMsP90\s*\}/);
+assert.doesNotMatch(analyticsCalls[0].query, /sum\s*\{[^}]*queryBatchTimeMs/);
 assert.equal(analyticsCalls[0].variables.databaseId, 'test-database');
 assert.equal(analyticsCalls[0].variables.scriptName, 'bhavishya-messenger-api');
 

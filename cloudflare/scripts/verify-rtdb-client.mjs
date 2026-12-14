@@ -11,6 +11,7 @@ const sockets = [];
 const requests = [];
 let transientWriteConflicts = 0;
 let transientTransactionConflicts = 0;
+let forceUnauthorized = false;
 const countReadsAt = path => requests.filter(({ url }) =>
   new URL(url).pathname === '/rtdb' && new URL(url).searchParams.get('path') === path
 ).length;
@@ -73,6 +74,9 @@ const context = {
   clearInterval() {},
   fetch: async (url, init) => {
     requests.push({ url: String(url), method: init?.method || 'GET' });
+    if (forceUnauthorized && ['/rtdb', '/messenger/session'].includes(new URL(String(url)).pathname)) {
+      return { ok: false, status: 401, json: async () => ({ error: 'Sign in again to continue.' }) };
+    }
     if (String(url).endsWith('/messenger/session')) {
       return { ok: true, json: async () => ({ claims: { messenger: true, channel: 'general' } }) };
     }
@@ -274,4 +278,33 @@ assert.equal(countChatReads(), fullReadsBeforeUpdate + 1,
   'share the backfill snapshot across listeners');
 fallbackDatabase.close();
 
-console.log('Realtime adapter checks passed: WebSocket channel auth, child events, server-side disconnect registration/cancellation, and write invalidation.');
+const expiredDatabase = new window.CloudflareRealtimeDatabase(async () => 'worker-session', 'https://worker.invalid');
+let authExpiredNotifications = 0;
+expiredDatabase.onAuthExpired(() => { authExpiredNotifications++; });
+forceUnauthorized = true;
+await assert.rejects(expiredDatabase.ref('chat').once('value'), /Sign in again/,
+  'surface a revoked Messenger session to the auth handler');
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(authExpiredNotifications, 1, 'notify the auth handler only once for repeated 401s');
+const requestsAfterUnauthorized = requests.length;
+await assert.rejects(expiredDatabase.ref('chat').once('value'), /session expired/i,
+  'stop issuing requests with a known-expired session');
+assert.equal(requests.length, requestsAfterUnauthorized, 'avoid repeated unauthorized network requests');
+forceUnauthorized = false;
+expiredDatabase.close();
+
+const expiredRealtimeDatabase = new window.CloudflareRealtimeDatabase(async () => 'worker-session', 'https://worker.invalid');
+let realtimeAuthExpiredNotifications = 0;
+expiredRealtimeDatabase.onAuthExpired(() => { realtimeAuthExpiredNotifications++; });
+forceUnauthorized = true;
+const sessionChecksBeforeExpiry = requests.filter(({ url }) => url.endsWith('/messenger/session')).length;
+expiredRealtimeDatabase.onInvalidate('chat', () => {});
+await new Promise(resolve => setTimeout(resolve, 0));
+await new Promise(resolve => setTimeout(resolve, 10));
+assert.equal(realtimeAuthExpiredNotifications, 1, 'handle realtime-session 401s once');
+assert.equal(requests.filter(({ url }) => url.endsWith('/messenger/session')).length, sessionChecksBeforeExpiry + 1,
+  'do not reconnect repeatedly after realtime authentication expires');
+forceUnauthorized = false;
+expiredRealtimeDatabase.close();
+
+console.log('Realtime adapter checks passed: WebSocket channel auth, invalidations, bounded recovery, and expired-session handling.');
