@@ -196,6 +196,7 @@ class MainActivity : Activity() {
                     .put("code", code)
                     .put("deviceId", deviceId)
                     .put("playerId", playerId)
+                    .put("platform", "android")
                 val response = postJson("${CallAlertsApplication.PUSH_SERVER_URL}/calling/native-link/claim", body)
                 runOnUiThread {
                     pairingCode.text.clear()
