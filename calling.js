@@ -1304,7 +1304,10 @@
       }
       console.error('Firebase Auth SDK is unavailable; calling UI disabled.'); return;
     }
-    auth = firebase.auth();
+    // Keep Calling's Firebase Auth session isolated from the site's default and Messenger auth sessions.
+    const callingFirebaseApp = firebase.apps.find(app => app.name === 'calling-auth')
+      || firebase.initializeApp(firebase.app().options, 'calling-auth');
+    auth = callingFirebaseApp.auth();
     auth.onAuthStateChanged(handleCallingAuthState);
     setInterval(pollIncoming, 1200);
   });
