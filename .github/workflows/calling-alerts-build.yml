@@ -1,0 +1,57 @@
+name: Build and publish Calling Android plugin
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android-app/calling-alerts/**"
+      - ".github/workflows/calling-alerts-build.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: calling-alerts-build-main
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Calling plugin APK
+        working-directory: android-app
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :calling-alerts:assembleDebug
+
+      - name: Publish APK at the website root
+        run: |
+          cp android-app/calling-alerts/build/outputs/apk/debug/calling-alerts-debug.apk Bhavishya-Call-Alerts.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Bhavishya-Call-Alerts.apk
+          if git diff --cached --quiet; then
+            echo "Calling plugin APK is already up to date."
+          else
+            git commit -m "Publish updated Android Calling plugin"
+            git push
+          fi
