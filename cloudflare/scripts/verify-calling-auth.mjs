@@ -67,6 +67,7 @@ assert.equal(result.uid, credential.uid, 'preserve the existing Calling UID');
 assert.equal(result.userId, userId, 'return the stored display User ID');
 assert.equal(typeof result.token, 'string', 'issue a Worker session');
 assert.equal(sessions.length, 1, 'persist the issued session');
+assert.equal(sessions[0][1], 'caller', 'use the identity type accepted by the D1 worker_sessions constraint');
 
 const iceResponse = await handleCallingApi(new Request('https://worker.invalid/calling/ice', {
   headers: { Authorization: `Bearer ${result.token}` }
