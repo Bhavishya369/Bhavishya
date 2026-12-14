@@ -3388,10 +3388,9 @@ function markChatVisited() {
     if (now - lastChatVisitWriteAt < 1000) return;
     lastChatVisitWriteAt = now;
     const safeKey = getFirebaseSafeUserKey(username);
-    const userRef = db.ref(`users/${safeKey}`);
-    userRef.update({
-      chatNotificationSentSinceLastVisit: false,
-      lastChatVisitAt
+    db.ref().update({
+      [`users/${safeKey}/chatNotificationSentSinceLastVisit`]: false,
+      [`users/${safeKey}/lastChatVisitAt`]: lastChatVisitAt
     }).catch(error => console.error('Unable to record chat visit:', error));
   }
 }

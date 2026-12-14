@@ -271,6 +271,60 @@ assert.equal(batchedPresenceUpdate.status, 200,
 assert.equal(profileRecord.online, true);
 assert.equal(profileRecord.notifyWhenOffline, false);
 
+const visitRecords = new Map();
+const visitDb = {
+  prepare(sql) {
+    return {
+      bind(...values) {
+        return {
+          async first() {
+            if (!sql.includes('FROM rtdb_records WHERE path = ?')) return null;
+            const record = visitRecords.get(values[0]);
+            return record ? {
+              path: values[0],
+              value_json: JSON.stringify(record.value),
+              revision: record.revision
+            } : null;
+          },
+          async all() {
+            if (!sql.includes('FROM rtdb_records') || values.length < 2) return { results: [] };
+            return { results: [...visitRecords.entries()]
+              .filter(([path]) => path >= values[0] && path < values[1])
+              .map(([path, record]) => ({
+                path,
+                value_json: JSON.stringify(record.value),
+                revision: record.revision
+              })) };
+          },
+          async run() {
+            if (!sql.startsWith('INSERT INTO rtdb_records')) return { meta: { changes: 0 } };
+            const path = values[0];
+            if (visitRecords.has(path)) return { meta: { changes: 0 } };
+            visitRecords.set(path, { value: JSON.parse(values[1]), revision: 1 });
+            return { meta: { changes: 1 } };
+          }
+        };
+      }
+    };
+  }
+};
+const visitUpdate = await handleRtdbRequest(new Request('https://worker.invalid/rtdb', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${token()}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    path: '',
+    op: 'update',
+    value: {
+      'users/sample-user/chatNotificationSentSinceLastVisit': false,
+      'users/sample-user/lastChatVisitAt': 12345
+    }
+  })
+}), { DB: visitDb });
+assert.equal(visitUpdate.status, 200,
+  `allow a user to update whitelisted visit metadata when their profile record is absent: ${await visitUpdate.clone().text()}`);
+assert.equal(visitRecords.get('users/sample-user/chatNotificationSentSinceLastVisit')?.value, false);
+assert.equal(visitRecords.get('users/sample-user/lastChatVisitAt')?.value, 12345);
+
 const settingsRead = await call('users/sample-user/settings', token());
 assert.equal(settingsRead.status, 200, 'read settings assembled from child records');
 assert.deepEqual((await settingsRead.json()).value, {
