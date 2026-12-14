@@ -29,6 +29,7 @@
   let ringbackOscillators = [];
   let ringbackActive = false;
   let vibrationTimer = 0;
+  let userHasInteracted = navigator.userActivation?.hasBeenActive === true;
   let callStartedAt = 0;
   let mediaAccessMessage = '';
   let peer = null;
@@ -1258,16 +1259,28 @@
     if (customRingtoneUrl) { URL.revokeObjectURL(customRingtoneUrl); customRingtoneUrl = ''; }
     ringtoneOscillators.forEach(oscillator => { try { oscillator.stop(); } catch (_) {} }); ringtoneOscillators = [];
   }
-  function startVibration() { if (prefs.vibration && navigator.vibrate) { navigator.vibrate([250, 350, 250]); vibrationTimer = setInterval(() => navigator.vibrate([250, 350, 250]), 1800); } }
-  function stopVibration() { clearInterval(vibrationTimer); vibrationTimer = 0; navigator.vibrate?.(0); }
+  function startVibration() {
+    if (!prefs.vibration || !navigator.vibrate || !userHasInteracted) return;
+    if (navigator.vibrate([250, 350, 250]) === false) return;
+    clearInterval(vibrationTimer);
+    vibrationTimer = setInterval(() => navigator.vibrate([250, 350, 250]), 1800);
+  }
+  function stopVibration() {
+    if (!vibrationTimer) return;
+    clearInterval(vibrationTimer);
+    vibrationTimer = 0;
+    navigator.vibrate?.(0);
+  }
 
   document.addEventListener('visibilitychange', () => { pageVisible = !document.hidden; if (pageVisible) pollIncoming(); });
   document.addEventListener('pointerdown', () => {
+    userHasInteracted = true;
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     if (AudioContextClass) {
       try { ringtoneContext ||= new AudioContextClass(); ringtoneContext.resume(); } catch (_) {}
     }
   }, { once: true });
+  document.addEventListener('keydown', () => { userHasInteracted = true; }, { once: true });
   document.addEventListener('DOMContentLoaded', () => {
     ensureUi();
     if (initialCallParams.has('incomingCall')) {

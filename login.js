@@ -3388,10 +3388,9 @@ function markChatVisited() {
     if (now - lastChatVisitWriteAt < 1000) return;
     lastChatVisitWriteAt = now;
     const safeKey = getFirebaseSafeUserKey(username);
-    const userRef = db.ref(`users/${safeKey}`);
-    userRef.update({
-      chatNotificationSentSinceLastVisit: false,
-      lastChatVisitAt
+    db.ref().update({
+      [`users/${safeKey}/chatNotificationSentSinceLastVisit`]: false,
+      [`users/${safeKey}/lastChatVisitAt`]: lastChatVisitAt
     }).catch(error => console.error('Unable to record chat visit:', error));
   }
 }
@@ -4018,7 +4017,7 @@ async function sendOfflineBeacon() {
   try {
     const idToken = await messengerAuth.currentUser.getIdToken();
     const payload = JSON.stringify({ idToken, offline: true });
-    const blob = new Blob([payload], { type: 'application/json' });
+    const blob = new Blob([payload], { type: 'text/plain' });
     const sent = navigator.sendBeacon(`${PUSH_SERVER_URL}/mark-user-offline`, blob);
     console.log('📡 Authenticated offline beacon sent:', sent);
   } catch (error) {
