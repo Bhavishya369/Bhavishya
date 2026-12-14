@@ -427,7 +427,7 @@ let activityFlushTimer = null;
 let activitySessionFinalized = false;
 
 const PRESENCE_HEARTBEAT_INTERVAL_MS = 30000;
-const PRESENCE_STALE_AFTER_MS = 300000;
+const PRESENCE_STALE_AFTER_MS = 120000;
 const profileImageCache = new Map();
 const profileImageRequests = new Map();
 const profileImageSettingsListeners = new Map();
@@ -7155,7 +7155,6 @@ async function initializeChatApp() {
         ]);
 
         const userPresenceUpdates = {
-          username: username,
           lastSeen: null,
           online: true,
           channel: userChannel,
@@ -7289,12 +7288,10 @@ async function initializeChatApp() {
   }
 
   function isPresenceFresh(user) {
-    const lastActiveValue = user?.lastActive;
-    if (lastActiveValue === null || lastActiveValue === undefined || lastActiveValue === '') return true;
-
-    const lastActive = Number(lastActiveValue);
-    return !Number.isFinite(lastActive) || !Number.isFinite(serverTimeOffsetMs) ||
-      Date.now() + serverTimeOffsetMs - lastActive <= PRESENCE_STALE_AFTER_MS;
+    const lastActive = Number(user?.lastActive);
+    if (!Number.isFinite(lastActive) || lastActive <= 0) return false;
+    const serverOffset = Number.isFinite(serverTimeOffsetMs) ? serverTimeOffsetMs : 0;
+    return Date.now() + serverOffset - lastActive <= PRESENCE_STALE_AFTER_MS;
   }
 
   function removeStalePresence(id) {
@@ -7609,7 +7606,7 @@ async function initializeChatApp() {
         markStartupCheckpoint('online', 'Online users unavailable');
       }
     });
-    if (isAdmin && userChannel === 'admin') {
+    if (USE_CLOUDFLARE_MESSENGER || (isAdmin && userChannel === 'admin')) {
       onlineUsersRefreshTimer = window.setInterval(async () => {
         if (onlineUsersRefreshInFlight) return;
         onlineUsersRefreshInFlight = true;
