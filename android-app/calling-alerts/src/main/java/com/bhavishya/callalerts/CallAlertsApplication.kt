@@ -46,7 +46,7 @@ class CallAlertsApplication : Application() {
 
     companion object {
         const val ONESIGNAL_APP_ID = "453e37ab-e655-4aee-a716-1234072cf2a8"
-        const val PUSH_SERVER_URL = "https://secret-messenger-push.onrender.com"
+        const val PUSH_SERVER_URL = "https://bhavishya-messenger-api.bhavishya-frontend.workers.dev"
         const val CALLING_SITE_URL = "https://bhavishya369.github.io/Bhavishya/login.html"
         private const val TAG = "CallAlerts"
     }
