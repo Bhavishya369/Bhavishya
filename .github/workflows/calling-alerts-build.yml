@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: calling-alerts-build-main
+  group: calling-plugin-binaries-main
   cancel-in-progress: false
 
 jobs:
@@ -53,5 +53,7 @@ jobs:
             echo "Calling plugin APK is already up to date."
           else
             git commit -m "Publish updated Android Calling plugin"
+            git pull --rebase origin main
+            git pull --rebase origin main
             git push
           fi
