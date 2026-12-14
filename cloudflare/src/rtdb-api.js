@@ -87,6 +87,8 @@ function safeUserRead(parts, claims) {
 }
 
 async function messageChannel(env, messageKey) {
+  const chatRow = await env.DB.prepare('SELECT channel FROM chat_messages WHERE message_id = ?').bind(messageKey).first();
+  if (chatRow) return chatRow.channel || 'general';
   const row = await env.DB.prepare('SELECT value_json FROM rtdb_records WHERE path = ?').bind(`chat/${messageKey}`).first();
   if (row) return JSON.parse(row.value_json)?.channel || 'general';
   const collection = await env.DB.prepare('SELECT value_json FROM rtdb_records WHERE path = ?').bind('chat').first();

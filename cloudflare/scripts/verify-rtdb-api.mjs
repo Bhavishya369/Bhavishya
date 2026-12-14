@@ -50,11 +50,16 @@ const mockDb = {
       bind(...params) {
         return {
           async first() {
+            if (sql.includes('SELECT channel FROM chat_messages')) {
+              return ['test-message', 'normalized-message'].includes(params[0]) ? { channel: 'general' } : null;
+            }
             if (sql.includes('SELECT value_json FROM rtdb_records')) {
               return params[0] === 'chat/test-message' ? { value_json: JSON.stringify(message) } : null;
             }
             if (sql.includes('SELECT payload_json FROM chat_messages')) {
-              return params[0] === 'test-message' ? { payload_json: JSON.stringify(message) } : null;
+              return ['test-message', 'normalized-message'].includes(params[0])
+                ? { payload_json: JSON.stringify(message) }
+                : null;
             }
             if (sql.includes('SELECT revision FROM rtdb_records')) return { revision: 3 };
             return null;
@@ -121,6 +126,13 @@ assert.equal(noAuth.status, 401, 'reject requests without a Firebase ID token');
 const allowed = await call('chat/test-message', token());
 assert.equal(allowed.status, 200, 'allow an authenticated user to read a message in their channel');
 assert.equal((await allowed.json()).value.text, 'fixture');
+
+const normalizedMessage = await call('chat/normalized-message', token());
+assert.equal(normalizedMessage.status, 200,
+  'authorize normalized chat rows even when their legacy RTDB record is absent');
+assert.equal((await normalizedMessage.json()).value.text, 'fixture');
+assert.equal((await call('chat/normalized-message', token({ channel: 'private' }))).status, 403,
+  'continue denying normalized messages from another channel');
 
 const wrongChannel = await call('chat/test-message', token({ channel: 'private' }));
 assert.equal(wrongChannel.status, 403, 'deny reads across Messenger channels');
