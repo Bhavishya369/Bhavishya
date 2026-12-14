@@ -64,7 +64,7 @@ function fixtureHtml(role, origin) {
         apps: [defaultApp],
         app(name) {
           const app = name ? this.apps.find(item => item.name === name) : defaultApp;
-          if (!app) throw new Error(`Firebase app not initialized: ${name}`);
+          if (!app) throw new Error('Firebase app not initialized: ' + name);
           return app;
         },
         initializeApp(options, name) {
