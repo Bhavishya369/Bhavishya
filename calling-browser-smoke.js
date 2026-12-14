@@ -59,7 +59,23 @@ function fixtureHtml(role, origin) {
         signOut: async () => {}
       };
       window.PUSH_SERVER_URL = ${JSON.stringify(origin)};
-      window.firebase = { apps: [{}], auth: () => auth };
+      const defaultApp = { name: '[DEFAULT]', options: {}, auth: () => auth };
+      window.firebase = {
+        apps: [defaultApp],
+        app(name) {
+          const app = name ? this.apps.find(item => item.name === name) : defaultApp;
+          if (!app) throw new Error(`Firebase app not initialized: ${name}`);
+          return app;
+        },
+        initializeApp(options, name) {
+          const existing = this.apps.find(item => item.name === name);
+          if (existing) return existing;
+          const app = { name, options, auth: () => auth };
+          this.apps.push(app);
+          return app;
+        },
+        auth: () => auth
+      };
     })();`;
   return `<!doctype html>
 <html lang="en">
