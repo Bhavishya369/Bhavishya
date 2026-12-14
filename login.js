@@ -123,6 +123,18 @@ function createCloudflareMessengerAuth(apiBase) {
         catch (error) { console.warn('Could not clear the stored Messenger session:', error.message); }
         listeners.forEach(callback => callback(null));
       }
+    },
+    async expireSession() {
+      await ready;
+      token = '';
+      claims = null;
+      adapter.currentUser = null;
+      try { sessionStorage.removeItem('session_valid'); }
+      catch (error) { console.warn('Could not clear the expired tab session:', error.message); }
+      if (typeof db?.close === 'function') db.close();
+      try { localStorage.removeItem(sessionKey); }
+      catch (error) { console.warn('Could not clear the expired Messenger session:', error.message); }
+      listeners.forEach(callback => callback(null));
     }
   };
   adapter.restore();
@@ -135,6 +147,15 @@ const messengerAuth = USE_CLOUDFLARE_MESSENGER
 let db = USE_CLOUDFLARE_MESSENGER
   ? new window.CloudflareRealtimeDatabase(() => messengerAuth.currentUser?.getIdToken(), CLOUDFLARE_API_BASE)
   : firebase.database(messengerFirebaseApp);
+
+if (USE_CLOUDFLARE_MESSENGER && typeof db.onAuthExpired === 'function') {
+  db.onAuthExpired(async () => {
+    await messengerAuth.expireSession();
+    try { sessionStorage.setItem('messenger_reauth_notice', 'true'); }
+    catch (error) { console.warn('Could not save the reauthentication notice:', error.message); }
+    window.location.reload();
+  });
+}
 
 async function signInWithBackendSession(result) {
   const token = USE_CLOUDFLARE_MESSENGER ? result.sessionToken : result.customToken;
@@ -12945,7 +12966,7 @@ async function populateRecentChatsList() {
         document.getElementById('cloudflareWorkerErrors').textContent = cloudflareNumber(worker.errors);
         document.getElementById('cloudflareWorkerSubrequests').textContent = cloudflareNumber(worker.subrequests);
         document.getElementById('cloudflareWorkerCpu').textContent = `${cloudflareNumber(worker.cpuTimeP99Ms)} ms`;
-        document.getElementById('cloudflareD1Latency').textContent = `${cloudflareNumber(d1.queryBatchTimeMs)} ms total`;
+        document.getElementById('cloudflareD1Latency').textContent = `${cloudflareNumber(d1.queryBatchTimeP90Ms)} ms p90`;
         document.getElementById('cloudflareD1Response').textContent = `${cloudflareCompactNumber(d1.queryBatchResponseBytes)} B`;
         const updatedAt = fetchedAt ? new Date(fetchedAt) : new Date();
         const formattedTime = updatedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short' });
@@ -14778,6 +14799,10 @@ window.addEventListener("DOMContentLoaded", async () => {
       isMessengerSessionValid = false;
     }
   }
+  if (storedUsername && isSessionValid && !isMessengerSessionValid) {
+    sessionStorage.setItem('messenger_reauth_notice', 'true');
+    sessionStorage.removeItem('session_valid');
+  }
   if (messengerAuthUser && !isMessengerSessionValid) {
     await messengerAuth.signOut().catch(() => {});
   }
@@ -14845,14 +14870,6 @@ window.addEventListener("DOMContentLoaded", async () => {
     return; // Exit early, don't show login form
   }
   
-  // Clear invalid session data if session is not valid
-  if (storedUsername && !isSessionValid) {
-    localStorage.removeItem('chat_username');
-    localStorage.removeItem('user_channel');
-    localStorage.removeItem('user_is_admin');
-    localStorage.removeItem('from_admin');
-  }
-  
   // Normal login flow - only reached if not already logged in
   const form = document.getElementById("login-form");
   
@@ -14861,6 +14878,9 @@ window.addEventListener("DOMContentLoaded", async () => {
     console.error('Login form not found!');
     return;
   }
+
+  const usernameInput = document.getElementById('username');
+  if (storedUsername && usernameInput) usernameInput.value = storedUsername;
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -14895,6 +14915,13 @@ window.addEventListener("DOMContentLoaded", async () => {
       form.dataset.submitting = 'false';
     }
   });
+
+  const loginSessionNotice = document.getElementById('loginSessionNotice');
+  if (sessionStorage.getItem('messenger_reauth_notice') === 'true' && loginSessionNotice) {
+    sessionStorage.removeItem('messenger_reauth_notice');
+    loginSessionNotice.textContent = 'Your Messenger session expired. Sign in again; your saved messages and settings are kept.';
+    loginSessionNotice.hidden = false;
+  }
   
   // Clear the page reload flag now that page has loaded
   localStorage.removeItem('page_reload_in_progress');

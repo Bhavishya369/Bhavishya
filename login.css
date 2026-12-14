@@ -130,6 +130,18 @@ body {
   font-size: 24px;
 }
 
+.login-session-notice {
+  margin: 0 0 16px;
+  padding: 11px 13px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 12px;
+  background: rgba(127, 29, 29, 0.22);
+  color: #fecaca;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+}
+
 label {
   color: white;
   display: block;

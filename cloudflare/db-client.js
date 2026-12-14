@@ -307,8 +307,33 @@
       this._disconnectActions = new Map();
       this._reconnectTimer = null;
       this._reconnectDelay = 1000;
+      this._authExpired = false;
+      this._authExpiredHandler = null;
     }
     ref(path = '') { return new Reference(this, String(path || '')); }
+    onAuthExpired(callback) {
+      if (typeof callback !== 'function') throw new Error('An authentication-expired callback is required.');
+      this._authExpiredHandler = callback;
+      if (this._authExpired) {
+        Promise.resolve().then(() => callback(this._authExpiredError()))
+          .catch(error => console.error('Unable to handle an expired Messenger session:', error));
+      }
+      return () => {
+        if (this._authExpiredHandler === callback) this._authExpiredHandler = null;
+      };
+    }
+    _authExpiredError() {
+      const error = new Error('The Messenger session expired. Sign in again.');
+      error.status = 401;
+      return error;
+    }
+    _notifyAuthExpired(error) {
+      if (this._authExpired) return;
+      this._authExpired = true;
+      if (!this._authExpiredHandler) return;
+      Promise.resolve().then(() => this._authExpiredHandler(error))
+        .catch(handlerError => console.error('Unable to handle an expired Messenger session:', handlerError));
+    }
     onInvalidate(path, callback) {
       const normalizedPath = String(path || '').split('/').filter(Boolean).join('/');
       if (!normalizedPath || typeof callback !== 'function') throw new Error('A realtime invalidation path and callback are required.');
@@ -322,6 +347,7 @@
       };
     }
     async _request(method, path, query, body, tokenOverride) {
+      if (this._authExpired) throw this._authExpiredError();
       const token = tokenOverride || await this.tokenProvider();
       if (!token) throw new Error('Sign in before accessing Messenger data.');
       const url = new URL(`${this.apiBase}/rtdb`);
@@ -339,6 +365,7 @@
       if (!response.ok) {
         const error = new Error(result.error || `Cloudflare request failed (${response.status}).`);
         error.status = response.status;
+        if (response.status === 401) this._notifyAuthExpired(error);
         throw error;
       }
       if (method === 'POST') this._signalChange(path.join('/'));
@@ -370,6 +397,7 @@
       }
     }
     async readReactions(messageKeys) {
+      if (this._authExpired) throw this._authExpiredError();
       const keys = [...new Set((messageKeys || []).map(key => String(key)))];
       if (!keys.length) return {};
       if (keys.length > 50 || keys.some(key => !/^[A-Za-z0-9_-]{1,128}$/.test(key))) {
@@ -387,6 +415,7 @@
       if (!response.ok) {
         const error = new Error(result.error || `Cloudflare request failed (${response.status}).`);
         error.status = response.status;
+        if (response.status === 401) this._notifyAuthExpired(error);
         throw error;
       }
       return result.reactions || {};
@@ -414,6 +443,7 @@
       }
     }
     async _connectRealtime() {
+      if (this._authExpired) throw this._authExpiredError();
       if (typeof WebSocket !== 'function') throw new Error('This browser does not support realtime WebSocket connections.');
       const token = await this.tokenProvider();
       if (!token) throw new Error('Sign in before connecting to realtime updates.');
@@ -427,8 +457,12 @@
         });
         const session = await sessionResponse.json().catch(() => ({}));
         if (!sessionResponse.ok || !session.claims?.messenger) {
-          throw new Error(session.error || 'The Messenger session is not valid for realtime updates.');
+          const error = new Error(session.error || 'The Messenger session is not valid for realtime updates.');
+          error.status = sessionResponse.status;
+          if (sessionResponse.status === 401) this._notifyAuthExpired(error);
+          throw error;
         }
+        this._authExpired = false;
         const userKey = String(session.claims.userKey || '');
         if (this._socketUserKey && this._socketUserKey !== userKey) this._disconnectActions.clear();
         const room = `channel-${String(session.claims.channel || 'general')}`;
@@ -522,7 +556,7 @@
       this._scheduleReconnect();
     }
     _scheduleReconnect() {
-      if ((!this._listeners.size && !this._invalidationListeners.size && !this._disconnectActions.size) || this._reconnectTimer) return;
+      if (this._authExpired || (!this._listeners.size && !this._invalidationListeners.size && !this._disconnectActions.size) || this._reconnectTimer) return;
       const delay = this._reconnectDelay;
       this._reconnectDelay = Math.min(delay * 2, 60000);
       this._reconnectTimer = setTimeout(() => {
@@ -531,7 +565,8 @@
       }, delay);
     }
     async refreshRealtime() {
-      if (!this._listeners.size && !this._disconnectActions.size) return;
+      this._authExpired = false;
+      if (!this._listeners.size && !this._invalidationListeners.size && !this._disconnectActions.size) return;
       const previous = this._socket;
       this._socket = null;
       this._socketToken = '';
