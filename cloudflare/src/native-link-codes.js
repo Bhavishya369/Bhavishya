@@ -8,7 +8,7 @@ const hashCode = code => createHash('sha256').update(code).digest('hex');
 export async function issueNativeLinkCode(env, uid, now = Date.now()) {
   const active = await env.DB.prepare(`SELECT code,expires_at FROM calling_native_link_codes
     WHERE uid=? AND expires_at>?`).bind(uid, now).first();
-  if (active) return { code: active.code, expiresAt: Number(active.expires_at) };
+  if (active) return { code: active.code, expiresAt: Number(active.expires_at), serverNow: now };
 
   const code = randomBytes(32).toString('base64url');
   const expiresAt = now + CODE_TTL_MS;
@@ -23,7 +23,7 @@ export async function issueNativeLinkCode(env, uid, now = Date.now()) {
   if (!issued || !CODE_PATTERN.test(issued.code) || Number(issued.expires_at) <= now) {
     throw new Error('Could not create a plugin pairing code.');
   }
-  return { code: issued.code, expiresAt: Number(issued.expires_at) };
+  return { code: issued.code, expiresAt: Number(issued.expires_at), serverNow: now };
 }
 
 export async function resolveNativeLinkCode(env, code, now = Date.now()) {
