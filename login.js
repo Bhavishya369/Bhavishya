@@ -4018,7 +4018,7 @@ async function sendOfflineBeacon() {
   try {
     const idToken = await messengerAuth.currentUser.getIdToken();
     const payload = JSON.stringify({ idToken, offline: true });
-    const blob = new Blob([payload], { type: 'application/json' });
+    const blob = new Blob([payload], { type: 'text/plain' });
     const sent = navigator.sendBeacon(`${PUSH_SERVER_URL}/mark-user-offline`, blob);
     console.log('📡 Authenticated offline beacon sent:', sent);
   } catch (error) {
