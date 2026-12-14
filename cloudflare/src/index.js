@@ -88,7 +88,13 @@ export default {
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
     }
     if (url.pathname.startsWith('/calling/')) {
-      const response = await handleCallingApi(request, env);
+      let response;
+      try {
+        response = await handleCallingApi(request, env);
+      } catch (error) {
+        console.error('Cloudflare Calling API request failed:', error);
+        response = json({ error: 'Calling service is temporarily unavailable.' }, 503);
+      }
       const headers = new Headers(response.headers);
       for (const [key, value] of Object.entries(cors)) headers.set(key, value);
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });

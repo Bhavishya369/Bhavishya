@@ -297,6 +297,7 @@
       this.tokenProvider = tokenProvider;
       this.apiBase = apiBase.replace(/\/+$/, '');
       this._listeners = new Set();
+      this._invalidationListeners = new Map();
       this._inFlightReads = new Map();
       this._socket = null;
       this._socketToken = '';
@@ -308,6 +309,18 @@
       this._reconnectDelay = 1000;
     }
     ref(path = '') { return new Reference(this, String(path || '')); }
+    onInvalidate(path, callback) {
+      const normalizedPath = String(path || '').split('/').filter(Boolean).join('/');
+      if (!normalizedPath || typeof callback !== 'function') throw new Error('A realtime invalidation path and callback are required.');
+      const callbacks = this._invalidationListeners.get(normalizedPath) || new Set();
+      callbacks.add(callback);
+      this._invalidationListeners.set(normalizedPath, callbacks);
+      this._connectRealtime().catch(error => console.error('Realtime invalidation subscription failed:', error));
+      return () => {
+        callbacks.delete(callback);
+        if (!callbacks.size) this._invalidationListeners.delete(normalizedPath);
+      };
+    }
     async _request(method, path, query, body, tokenOverride) {
       const token = tokenOverride || await this.tokenProvider();
       if (!token) throw new Error('Sign in before accessing Messenger data.');
@@ -481,6 +494,14 @@
             if (!listener.refreshChangedChild?.(changedPath)) listener.poll();
           }
         }
+        for (const [path, callbacks] of this._invalidationListeners) {
+          if (changedPath === path || changedPath.startsWith(`${path}/`) || path.startsWith(`${changedPath}/`)) {
+            for (const callback of callbacks) {
+              try { callback(changedPath); }
+              catch (error) { console.error('Realtime invalidation callback failed:', error); }
+            }
+          }
+        }
       }
     }
     _notifyConnectionInfo() {
@@ -501,7 +522,7 @@
       this._scheduleReconnect();
     }
     _scheduleReconnect() {
-      if ((!this._listeners.size && !this._disconnectActions.size) || this._reconnectTimer) return;
+      if ((!this._listeners.size && !this._invalidationListeners.size && !this._disconnectActions.size) || this._reconnectTimer) return;
       const delay = this._reconnectDelay;
       this._reconnectDelay = Math.min(delay * 2, 60000);
       this._reconnectTimer = setTimeout(() => {
@@ -572,6 +593,7 @@
         listener.stop();
       }
       this._listeners.clear();
+      this._invalidationListeners.clear();
       this._disconnectActions.clear();
       for (const [requestId, pending] of this._pendingDisconnect) {
         clearTimeout(pending.timeout);

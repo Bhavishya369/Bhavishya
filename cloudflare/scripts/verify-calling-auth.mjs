@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac, scryptSync } from 'node:crypto';
 import { handleCallingApi } from '../src/calling-api.js';
+import worker from '../src/index.js';
 
 const userId = 'Legacy_User';
 const password = 'correct horse battery staple';
@@ -84,4 +85,28 @@ const invalid = await signIn('incorrect password');
 assert.equal(invalid.status, 401, 'reject an incorrect password');
 assert.equal((await invalid.json()).error, 'User ID or password is incorrect.', 'avoid disclosing account existence');
 
-console.log('Calling auth checks passed: legacy scrypt parameters/encoding, preserved account identity, Worker sessions, TURN credentials, and generic invalid-credential response.');
+const originalConsoleError = console.error;
+console.error = () => {};
+let failedCallingRequest;
+try {
+  failedCallingRequest = await worker.fetch(new Request('https://worker.invalid/calling/auth/username/signin', {
+    method: 'POST',
+    headers: {
+      Origin: 'https://bhavishya369.github.io',
+      'Content-Type': 'application/json',
+      'CF-Connecting-IP': '192.0.2.12'
+    },
+    body: JSON.stringify({ userId: 'legacy_user', password })
+  }), {
+    MIGRATION_API_ENABLED: 'true',
+    ALLOWED_ORIGINS: 'https://bhavishya369.github.io',
+    DB: { prepare() { throw new Error('Simulated D1 failure.'); } }
+  });
+} finally {
+  console.error = originalConsoleError;
+}
+assert.equal(failedCallingRequest.status, 503, 'return a service error when Calling backend work throws');
+assert.equal(failedCallingRequest.headers.get('Access-Control-Allow-Origin'), 'https://bhavishya369.github.io',
+  'preserve CORS headers on Calling backend failures');
+
+console.log('Calling auth checks passed: legacy credentials, Worker sessions, TURN credentials, generic failures, and CORS on backend errors.');
