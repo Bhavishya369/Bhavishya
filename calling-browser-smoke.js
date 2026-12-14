@@ -7,8 +7,8 @@ const { chromium } = require('playwright-core');
 
 const root = __dirname;
 const users = {
-  alice: { uid: 'smokeAlice00000000000000000001', name: 'Alice', token: 'smoke-alice' },
-  bob: { uid: 'smokeBob0000000000000000000001', name: 'Bob', token: 'smoke-bob' }
+  alice: { uid: 'smokeAlice00000000000000000001', name: 'Alice', token: 'smoke-alice-session-token-012345678901234567890123' },
+  bob: { uid: 'smokeBob0000000000000000000001', name: 'Bob', token: 'smoke-bob-session-token-012345678901234567890123' }
 };
 const profiles = new Map();
 const calls = new Map();
@@ -46,36 +46,10 @@ function fixtureHtml(role, origin) {
   if (!user) return null;
   const bootstrap = `
     (() => {
-      const currentUser = {
-        uid: ${JSON.stringify(user.uid)},
-        displayName: ${JSON.stringify(user.name)},
-        photoURL: '',
-        getIdToken: async () => ${JSON.stringify(user.token)},
-        getIdTokenResult: async () => ({ claims: { callingUsername: 'smoke-test' } })
-      };
-      const auth = {
-        currentUser,
-        onAuthStateChanged(callback) { queueMicrotask(() => callback(currentUser)); },
-        signOut: async () => {}
-      };
-      window.PUSH_SERVER_URL = ${JSON.stringify(origin)};
-      const defaultApp = { name: '[DEFAULT]', options: {}, auth: () => auth };
-      window.firebase = {
-        apps: [defaultApp],
-        app(name) {
-          const app = name ? this.apps.find(item => item.name === name) : defaultApp;
-          if (!app) throw new Error('Firebase app not initialized: ' + name);
-          return app;
-        },
-        initializeApp(options, name) {
-          const existing = this.apps.find(item => item.name === name);
-          if (existing) return existing;
-          const app = { name, options, auth: () => auth };
-          this.apps.push(app);
-          return app;
-        },
-        auth: () => auth
-      };
+      window.BHAVISHYA_CLOUDFLARE_API_URL = ${JSON.stringify(origin)};
+      window.CALLING_API_URL = ${JSON.stringify(origin)};
+      window.BHAVISHYA_CALLING_AUTH_PROVIDER = 'cloudflare';
+      localStorage.setItem('bhavishya_calling_worker_session_v1', ${JSON.stringify(user.token)});
     })();`;
   return `<!doctype html>
 <html lang="en">
@@ -126,6 +100,12 @@ function makeServer() {
       if (!user) {
         console.error('Mock API auth missing or unknown:', req.method, url.pathname, req.headers.authorization ? 'header-present' : 'header-missing');
         return json(res, 401, { error: 'Test auth required' });
+      }
+      if (url.pathname === '/calling/session' && req.method === 'GET') {
+        return json(res, 200, { user: { uid: user.uid, name: user.name, email: '', picture: '', userId: '' } });
+      }
+      if (url.pathname === '/calling/logout' && req.method === 'POST') {
+        return json(res, 200, { ok: true });
       }
       const parts = url.pathname.split('/').filter(Boolean);
       const callId = parts[2] ? decodeURIComponent(parts[2]) : '';
