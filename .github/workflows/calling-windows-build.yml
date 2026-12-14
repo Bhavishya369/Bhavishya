@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: calling-windows-build-main
+  group: calling-plugin-binaries-main
   cancel-in-progress: false
 
 jobs:
@@ -46,6 +46,8 @@ jobs:
           git diff --cached --quiet
           if ($LASTEXITCODE -ne 0) {
             git commit -m "Publish updated Windows Calling plugin"
+            git pull --rebase origin main
+            git pull --rebase origin main
             git push
           } else {
             Write-Host "Windows Calling plugin ZIP is already up to date."
