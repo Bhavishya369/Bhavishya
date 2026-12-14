@@ -19,6 +19,7 @@ const state = {
   a: { channel: 'general', text: 'first', timestamp: 1 },
   b: { channel: 'general', text: 'second', timestamp: 2 }
 };
+const reactionState = new Map([['a', { '✨': ['Alice:device'] }]]);
 const window = { addEventListener() {} };
 class FakeWebSocket {
   constructor(url, protocols) {
@@ -76,7 +77,12 @@ const context = {
       return { ok: true, json: async () => ({ claims: { messenger: true, channel: 'general' } }) };
     }
     if (String(url).includes('/messenger/reactions?')) {
-      return { ok: true, json: async () => ({ reactions: { a: { '✨': ['Alice:device'] }, b: {} } }) };
+      const requestUrl = new URL(String(url));
+      const keys = requestUrl.searchParams.get('messageKeys').split(',');
+      return {
+        ok: true,
+        json: async () => ({ reactions: Object.fromEntries(keys.map(key => [key, reactionState.get(key) || {}])) })
+      };
     }
     if (init?.method === 'POST') {
       const body = JSON.parse(init.body);
@@ -95,6 +101,8 @@ const context = {
     let value;
     if (path.startsWith('chat/')) {
       value = state[path.slice('chat/'.length)] || null;
+    } else if (path.startsWith('reactions/')) {
+      value = reactionState.get(path.slice('reactions/'.length)) || {};
     } else if (path === 'chat' && requestUrl.searchParams.get('orderBy') === 'channel') {
       const entries = Object.entries(state)
         .filter(([, message]) => message.channel === requestUrl.searchParams.get('equalTo'))
@@ -121,6 +129,10 @@ const chatQuery = database.ref('chat').orderByChild('channel').equalTo('general'
 chatQuery.on('child_added', (snapshot, previousKey) => added.push([snapshot.key, snapshot.val(), previousKey]));
 chatQuery.on('child_changed', (snapshot, previousKey) => changed.push([snapshot.key, snapshot.val(), previousKey]));
 chatQuery.on('child_removed', (snapshot, previousKey) => removed.push([snapshot.key, snapshot.val(), previousKey]));
+const reactionUpdates = [];
+const unsubscribeReaction = database.onInvalidate('reactions/a', () => {
+  database.readReactions(['a']).then(result => reactionUpdates.push(result.a));
+});
 
 await new Promise(resolve => setTimeout(resolve, 10));
 assert.equal(sockets.length, 1, 'open a channel WebSocket for realtime updates');
@@ -174,6 +186,16 @@ for (const childKey of ['b', 'a', 'c']) {
 }
 assert.equal(countChatReads(), chatReadsBeforeInvalidation,
   'avoid re-reading the full chat snapshot for a message invalidation');
+reactionState.set('a', { '🎉': ['Bob:device'] });
+database._signalChange('reactions/a');
+assert.equal(sockets[0].sent.at(-1).path, 'reactions/a',
+  'notify the room immediately after a successful reaction write');
+sockets[0].dispatch('message', {
+  data: JSON.stringify({ type: 'invalidate', path: 'reactions/a' })
+});
+await new Promise(resolve => setTimeout(resolve, 10));
+assert.deepEqual(reactionUpdates, [{ '🎉': ['Bob:device'] }],
+  'refresh only the changed reactions immediately on its WebSocket invalidation');
 assert.deepEqual(added.map(([key]) => key), ['a', 'b', 'c'],
   'emit only the newly added child during incremental refresh');
 sockets[0].close();
@@ -181,6 +203,7 @@ await new Promise(resolve => setTimeout(resolve, 0));
 assert.equal(connectionStates.at(-1), false,
   'notify Firebase-compatible connection listeners when the WebSocket closes');
 connectionRef.off('value', connectionHandler);
+unsubscribeReaction();
 for (const poll of intervals) await poll();
 
 assert.deepEqual(added.map(([key]) => key), ['a', 'b', 'c'], 'emit only newly added children after initialization');

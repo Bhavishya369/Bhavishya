@@ -414,9 +414,8 @@ const seenMessagesMarked = new Set();
 let currentMessages = {};
 let allMessageReactions = {};
 const messageReactionListeners = new Map();
-const MESSAGE_REACTION_REFRESH_INTERVAL_MS = 15000;
 const MESSAGE_REACTION_REFRESH_BATCH_SIZE = 50;
-let messageReactionRefreshTimer = null;
+const pendingMessageReactionRefreshes = new Set();
 let messageReactionRefreshScheduled = false;
 let messageReactionRefreshInFlight = false;
 let isAdmin = false;
@@ -1471,9 +1470,14 @@ let notificationPermission = false;
 let notificationPromptInProgress = false;
 let lastChatNotificationId = null;
 let lastChatVisitAt = Date.now();
+let lastChatVisitWriteAt = 0;
+let lastChatVisitAccountKey = '';
 let lastChatNotificationAt = 0;
 let lastDeliveredChatNotificationId = null;
 let chatNotificationSentSinceLastVisit = false;
+let offlineStatusUpdateQueue = Promise.resolve();
+let lastOfflineStatus = null;
+let offlineStatusAccountKey = '';
 let currentDeviceId = '';
 let currentDeviceLabel = '';
 
@@ -3348,17 +3352,26 @@ function getSiteNotificationPayload(metadata = {}) {
 }
 
 function markChatVisited() {
-  lastChatVisitAt = Date.now();
+  const now = Date.now();
+  lastChatVisitAt = now;
   lastDeliveredChatNotificationId = null;
   chatNotificationSentSinceLastVisit = false;
 
-  if (username && db) {
+  const currentUser = messengerAuth.currentUser;
+  if (username && db && currentUser) {
+    const accountKey = String(currentUser.uid || username);
+    if (accountKey !== lastChatVisitAccountKey) {
+      lastChatVisitAccountKey = accountKey;
+      lastChatVisitWriteAt = 0;
+    }
+    if (now - lastChatVisitWriteAt < 1000) return;
+    lastChatVisitWriteAt = now;
     const safeKey = getFirebaseSafeUserKey(username);
     const userRef = db.ref(`users/${safeKey}`);
-    Promise.all([
-      userRef.child('chatNotificationSentSinceLastVisit').set(false),
-      userRef.child('lastChatVisitAt').set(lastChatVisitAt)
-    ]).catch(() => {});
+    userRef.update({
+      chatNotificationSentSinceLastVisit: false,
+      lastChatVisitAt
+    }).catch(error => console.error('Unable to record chat visit:', error));
   }
 }
 
@@ -3949,21 +3962,33 @@ async function saveFcmTokenToFirebase(token) {
 
 // Set notifyWhenOffline flag - tells push server to send notifications when user is offline
 async function setUserOfflineStatus(isOffline) {
-  if (!username) return;
+  const requestedUser = messengerAuth.currentUser;
+  if (!username || !requestedUser) return;
+  const requestedAccountKey = String(requestedUser.uid || username);
+  offlineStatusUpdateQueue = offlineStatusUpdateQueue
+    .catch(error => console.error('Previous offline-status update failed:', error))
+    .then(async () => {
+      const currentUser = messengerAuth.currentUser;
+      if (!username || !currentUser || String(currentUser.uid || username) !== requestedAccountKey) return;
+      if (offlineStatusAccountKey !== requestedAccountKey) {
+        offlineStatusAccountKey = requestedAccountKey;
+        lastOfflineStatus = null;
+      }
+      if (lastOfflineStatus === isOffline) return;
 
-  try {
-    const safeKey = getFirebaseSafeUserKey(username);
-    await db.ref(`users/${safeKey}/notifyWhenOffline`).set(isOffline);
-    await updateCurrentDeviceOfflineStatus(isOffline);
-    console.log(`🔔 notifyWhenOffline set to: ${isOffline}`);
-    if (isOffline) {
-      console.log('📵 You are now OFFLINE - push server will send notifications to your devices');
-    } else {
-      console.log('✅ You are now ONLINE - notifications will be handled by browser');
-    }
-  } catch (error) {
-    console.error('Error setting offline status:', error);
-  }
+      const safeKey = getFirebaseSafeUserKey(username);
+      await db.ref(`users/${safeKey}/notifyWhenOffline`).set(isOffline);
+      await updateCurrentDeviceOfflineStatus(isOffline);
+      lastOfflineStatus = isOffline;
+      console.log(`🔔 notifyWhenOffline set to: ${isOffline}`);
+      if (isOffline) {
+        console.log('📵 You are now OFFLINE - push server will send notifications to your devices');
+      } else {
+        console.log('✅ You are now ONLINE - notifications will be handled by browser');
+      }
+    })
+    .catch(error => console.error('Error setting offline status:', error));
+  return offlineStatusUpdateQueue;
 }
 
 async function sendOfflineBeacon() {
@@ -5275,6 +5300,7 @@ async function sendReactionUpdate(messageKey, emoji, action = 'toggle') {
   allMessageReactions[messageKey] = result.reactions || {};
   const messageDiv = currentMessages[messageKey] || document.querySelector(`[data-key="${messageKey}"]`);
   renderMessageReactions(messageKey, allMessageReactions[messageKey], messageDiv);
+  if (USE_CLOUDFLARE_MESSENGER) db._signalChange(`reactions/${messageKey}`);
   return result.reactions || {};
 }
 
@@ -5323,9 +5349,12 @@ function displayMessageReactions(messageKey) {
   if (!messageDiv) return;
 
   if (USE_CLOUDFLARE_MESSENGER) {
-    messageReactionListeners.set(messageKey, { ref: null, handler: null });
+    const unsubscribe = db.onInvalidate(`reactions/${messageKey}`, () => {
+      scheduleCloudflareMessageReactionRefresh([messageKey]);
+    });
+    messageReactionListeners.set(messageKey, { ref: null, handler: null, unsubscribe });
     renderMessageReactions(messageKey, allMessageReactions[messageKey] || {}, messageDiv);
-    scheduleCloudflareMessageReactionRefresh();
+    scheduleCloudflareMessageReactionRefresh([messageKey]);
     return;
   }
 
@@ -5342,35 +5371,31 @@ function displayMessageReactions(messageKey) {
   messageReactionListeners.set(messageKey, { ref: reactionsRef, handler });
 }
 
-function scheduleCloudflareMessageReactionRefresh() {
-  if (!messageReactionListeners.size) return;
-  if (!messageReactionRefreshTimer) {
-    messageReactionRefreshTimer = window.setInterval(() => {
-      refreshCloudflareMessageReactions().catch(error => {
-        console.warn('Unable to refresh chat reactions:', error);
-      });
-    }, MESSAGE_REACTION_REFRESH_INTERVAL_MS);
+function scheduleCloudflareMessageReactionRefresh(messageKeys) {
+  for (const messageKey of messageKeys || []) {
+    if (messageReactionListeners.has(messageKey)) pendingMessageReactionRefreshes.add(messageKey);
   }
-  if (messageReactionRefreshScheduled) return;
+  if (messageReactionRefreshScheduled || messageReactionRefreshInFlight || !pendingMessageReactionRefreshes.size) return;
   messageReactionRefreshScheduled = true;
   window.setTimeout(() => {
     messageReactionRefreshScheduled = false;
     refreshCloudflareMessageReactions().catch(error => {
       console.warn('Unable to refresh chat reactions:', error);
     });
-  }, 150);
+  }, 0);
 }
 
 async function refreshCloudflareMessageReactions() {
   if (!USE_CLOUDFLARE_MESSENGER || messageReactionRefreshInFlight ||
-      document.hidden || !messengerAuth.currentUser) return;
-  const messageKeys = Array.from(messageReactionListeners.keys());
-  if (!messageKeys.length) return;
-
+      !messengerAuth.currentUser) return;
   messageReactionRefreshInFlight = true;
   try {
-    for (let offset = 0; offset < messageKeys.length; offset += MESSAGE_REACTION_REFRESH_BATCH_SIZE) {
-      const batch = messageKeys.slice(offset, offset + MESSAGE_REACTION_REFRESH_BATCH_SIZE);
+    while (pendingMessageReactionRefreshes.size) {
+      const batch = Array.from(pendingMessageReactionRefreshes)
+        .filter(messageKey => messageReactionListeners.has(messageKey))
+        .slice(0, MESSAGE_REACTION_REFRESH_BATCH_SIZE);
+      for (const messageKey of batch) pendingMessageReactionRefreshes.delete(messageKey);
+      if (!batch.length) continue;
       const reactionsByMessage = await db.readReactions(batch);
       for (const messageKey of batch) {
         if (!messageReactionListeners.has(messageKey)) continue;
@@ -5383,6 +5408,7 @@ async function refreshCloudflareMessageReactions() {
     }
   } finally {
     messageReactionRefreshInFlight = false;
+    if (pendingMessageReactionRefreshes.size) scheduleCloudflareMessageReactionRefresh([]);
   }
 }
 
@@ -5390,12 +5416,10 @@ function stopMessageReactionListener(messageKey) {
   const listener = messageReactionListeners.get(messageKey);
   if (!listener) return;
   listener.ref?.off('value', listener.handler);
+  listener.unsubscribe?.();
   messageReactionListeners.delete(messageKey);
+  pendingMessageReactionRefreshes.delete(messageKey);
   delete allMessageReactions[messageKey];
-  if (!messageReactionListeners.size && messageReactionRefreshTimer) {
-    clearInterval(messageReactionRefreshTimer);
-    messageReactionRefreshTimer = null;
-  }
 }
 
 function clearMessageReactionListeners() {
