@@ -279,13 +279,15 @@
       const button = event.currentTarget;
       button.disabled = true;
       try {
-        const { code } = await api('/calling/native-link/code', { method: 'POST', body: {} });
+        const { code, expiresAt, serverNow } = await api('/calling/native-link/code', { method: 'POST', body: {} });
         const codeElement = $('callNativePairCode');
         codeElement.textContent = code;
         codeElement.hidden = false;
         try { await navigator.clipboard?.writeText(code); }
         catch (error) { console.warn('Could not copy native pairing code:', error.message); }
-        notify('Pairing code copied if clipboard access is available. The same code works for 15 minutes and can link multiple plugin devices.');
+        const remainingMs = Math.max(0, Number(expiresAt) - Number(serverNow));
+        const remaining = remainingMs < 60000 ? 'less than a minute' : `${Math.ceil(remainingMs / 60000)} minutes`;
+        notify(`Pairing code copied if clipboard access is available. It expires in ${remaining} and can link multiple plugin devices.`);
       } catch (error) { notify(`Unable to create pairing code: ${error.message}`, true); }
       finally { button.disabled = false; }
     };
