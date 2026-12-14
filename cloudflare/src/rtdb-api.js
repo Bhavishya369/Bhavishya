@@ -401,8 +401,10 @@ function writeAllowed(parts, oldValue, newValue, claims) {
       newValue?.userId === claims.deviceUserId && newValue?.name === claims.username;
   }
   if (root === 'status' || root === 'typing') {
+    if (root === 'typing' && key !== `${claims.deviceUserId}_${claims.channel}`) return false;
     return parts.length >= 2 && (newValue == null
-      ? oldValue?.userId === claims.deviceUserId && oldValue?.username === claims.username && oldValue?.channel === claims.channel
+      ? root === 'typing' ||
+        (oldValue?.userId === claims.deviceUserId && oldValue?.channel === claims.channel)
       : newValue?.userId === claims.deviceUserId && newValue?.username === claims.username && newValue?.channel === claims.channel &&
         (root !== 'status' || newValue?.isAdmin === false));
   }

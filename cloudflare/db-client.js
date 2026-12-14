@@ -275,6 +275,9 @@
           return { committed: true, snapshot: new Snapshot(result.value, this.key, result.revision, this.query) };
         } catch (error) {
           if (error.status !== 409) throw error;
+          if (attempt < 4) {
+            await new Promise(resolve => setTimeout(resolve, 25 * (attempt + 1)));
+          }
         }
       }
       throw new Error('Concurrent update could not be committed.');
@@ -376,8 +379,14 @@
       return result.reactions || {};
     }
     async _write(path, op, value, expectedRevision) {
-      const result = await this._request('POST', path, null, { op, value, expectedRevision });
-      return result;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await this._request('POST', path, null, { op, value, expectedRevision });
+        } catch (error) {
+          if (error.status !== 409 || expectedRevision !== undefined || attempt >= 2) throw error;
+          await new Promise(resolve => setTimeout(resolve, 25 * (attempt + 1)));
+        }
+      }
     }
     _registerListener(ref, event, callback, timer, poll, stop, refreshChangedChild) {
       this._listeners.add({ path: ref.path.join('/'), event, callback, timer, poll, stop, refreshChangedChild });

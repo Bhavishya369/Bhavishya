@@ -107,4 +107,10 @@ const graphQlErrorBody = await graphQlError.json();
 assert.match(graphQlErrorBody.error, /permission denied/);
 assert.doesNotMatch(graphQlErrorBody.error, /should-not-leak/);
 
+analyticsResponse = Response.json({ errors: [{ extensions: { code: 'FORBIDDEN' } }] });
+const graphQlErrorWithoutMessage = await call(adminToken);
+assert.equal(graphQlErrorWithoutMessage.status, 502);
+assert.match((await graphQlErrorWithoutMessage.json()).error, /Account > Account Analytics > Read/,
+  'give an actionable permission hint when Cloudflare omits a GraphQL error message');
+
 console.log('Cloudflare monitor verification passed.');

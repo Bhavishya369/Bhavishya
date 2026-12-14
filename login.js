@@ -427,7 +427,7 @@ let activityFlushTimer = null;
 let activitySessionFinalized = false;
 
 const PRESENCE_HEARTBEAT_INTERVAL_MS = 30000;
-const PRESENCE_STALE_AFTER_MS = 300000;
+const PRESENCE_STALE_AFTER_MS = 120000;
 const profileImageCache = new Map();
 const profileImageRequests = new Map();
 const profileImageSettingsListeners = new Map();
@@ -2341,7 +2341,8 @@ async function logNotificationDiagnostics() {
         fetch(`${PUSH_SERVER_URL}/health`).then(r => r.json()),
         new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 5000))
       ]);
-      console.log('✅ Push Server:', healthCheck.initialized ? 'RUNNING' : 'NOT INITIALIZED', healthCheck);
+      const pushServerReady = healthCheck.ok === true && healthCheck.database === 'ready';
+      console.log('✅ Push Server:', pushServerReady ? 'RUNNING' : 'NOT INITIALIZED', healthCheck);
     } catch (err) {
       console.error('❌ Push Server Health Check Failed:', err.message);
     }
@@ -7140,7 +7141,15 @@ async function initializeChatApp() {
   });
 
   // User presence (online/offline) with channel support
-  async function updateUserPresence(isOnline) {
+  let presenceUpdateQueue = Promise.resolve();
+  function updateUserPresence(isOnline) {
+    presenceUpdateQueue = presenceUpdateQueue
+      .catch(error => console.error('Previous presence update failed:', error))
+      .then(() => applyUserPresence(isOnline));
+    return presenceUpdateQueue;
+  }
+
+  async function applyUserPresence(isOnline) {
     const safeKey = getFirebaseSafeUserKey(username || localStorage.getItem('chat_username') || 'unknown');
     const userRef = db.ref(`users/${safeKey}`);
     const userStatusRef = db.ref(`status/${presenceSessionId}`);
@@ -7155,7 +7164,7 @@ async function initializeChatApp() {
         ]);
 
         const userPresenceUpdates = {
-          username: username,
+          username,
           lastSeen: null,
           online: true,
           channel: userChannel,
@@ -7163,7 +7172,7 @@ async function initializeChatApp() {
           chatNotificationSentSinceLastVisit: false
         };
         await Promise.all([
-          ...Object.entries(userPresenceUpdates).map(([field, value]) => userRef.child(field).set(value)),
+          userRef.update(userPresenceUpdates),
           userStatusRef.set({
             username: username,
             userId: userId,
@@ -7185,8 +7194,7 @@ async function initializeChatApp() {
               isAdmin,
               channel: userChannel
             }),
-            userRef.child('online').set(true),
-            userRef.child('lastSeen').set(null)
+            userRef.update({ username, channel: userChannel, online: true, lastSeen: null })
           ])
             .catch((error) => console.error('Unable to refresh user presence:', error));
         }, PRESENCE_HEARTBEAT_INTERVAL_MS);
@@ -7201,9 +7209,13 @@ async function initializeChatApp() {
       try {
         await Promise.all([
           userStatusRef.remove(),
-          userRef.child('online').set(false),
-          userRef.child('lastSeen').set(firebase.database.ServerValue.TIMESTAMP),
-          userRef.child('notifyWhenOffline').set(true)
+          userRef.update({
+            username,
+            channel: userChannel,
+            online: false,
+            lastSeen: firebase.database.ServerValue.TIMESTAMP,
+            notifyWhenOffline: true
+          })
         ]);
       } catch (error) {
         console.error('Unable to mark user offline:', error);
@@ -7289,20 +7301,23 @@ async function initializeChatApp() {
   }
 
   function isPresenceFresh(user) {
-    const lastActiveValue = user?.lastActive;
-    if (lastActiveValue === null || lastActiveValue === undefined || lastActiveValue === '') return true;
-
-    const lastActive = Number(lastActiveValue);
-    return !Number.isFinite(lastActive) || !Number.isFinite(serverTimeOffsetMs) ||
-      Date.now() + serverTimeOffsetMs - lastActive <= PRESENCE_STALE_AFTER_MS;
+    const lastActive = Number(user?.lastActive);
+    if (!Number.isFinite(lastActive) || lastActive <= 0) return false;
+    const serverOffset = Number.isFinite(serverTimeOffsetMs) ? serverTimeOffsetMs : 0;
+    return Date.now() + serverOffset - lastActive <= PRESENCE_STALE_AFTER_MS;
   }
 
+  const stalePresenceRemovalPromises = new Map();
   function removeStalePresence(id) {
     if (!isAdmin && id !== presenceSessionId) return;
-    db.ref(`status/${id}`).transaction((user) => {
+    if (stalePresenceRemovalPromises.has(id)) return;
+    const removal = db.ref(`status/${id}`).transaction((user) => {
       if (!user || !user.online || isPresenceFresh(user)) return;
       return null;
-    }).catch((error) => console.error(`Unable to clear stale presence for ${id}:`, error));
+    }).catch((error) => {
+      console.error(`Unable to clear stale presence for ${id}:`, error);
+    }).finally(() => stalePresenceRemovalPromises.delete(id));
+    stalePresenceRemovalPromises.set(id, removal);
   }
 
   function getCrazyModeUserKey(userName) {
@@ -7609,7 +7624,7 @@ async function initializeChatApp() {
         markStartupCheckpoint('online', 'Online users unavailable');
       }
     });
-    if (isAdmin && userChannel === 'admin') {
+    if (USE_CLOUDFLARE_MESSENGER || (isAdmin && userChannel === 'admin')) {
       onlineUsersRefreshTimer = window.setInterval(async () => {
         if (onlineUsersRefreshInFlight) return;
         onlineUsersRefreshInFlight = true;
