@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const API = String(window.PUSH_SERVER_URL || '').replace(/\/+$/, '');
+  const API = String(window.CALLING_API_URL || window.PUSH_SERVER_URL || '').replace(/\/+$/, '');
   const CLOUDFLARE_API = String(window.BHAVISHYA_CLOUDFLARE_API_URL || 'https://bhavishya-messenger-api.bhavishya-frontend.workers.dev').replace(/\/+$/, '');
   const USE_CLOUDFLARE_AUTH = window.BHAVISHYA_CALLING_AUTH_PROVIDER === 'cloudflare';
   const PREF_KEY = 'bhavishya_calling_preferences_v1';
