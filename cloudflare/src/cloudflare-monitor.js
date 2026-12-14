@@ -134,7 +134,7 @@ export async function handleCloudflareMonitor(request, env) {
     return json({
       error: detail
         ? `Cloudflare analytics query failed: ${detail}`
-        : 'Cloudflare analytics query failed. Check the token permissions and configured account identifiers.'
+        : 'Cloudflare rejected the analytics query. Verify the token has Account > Account Analytics > Read access for this account, and confirm the configured account, D1 database, and Worker identifiers.'
     }, 502);
   }
 

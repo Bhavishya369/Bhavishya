@@ -216,6 +216,49 @@ assert.equal((await call('users/another-user/settings/profileImage', token())).s
   'allow Messenger users to read another profile image');
 assert.equal((await call('users/another-user/settings/theme', token())).status, 403,
   'deny reads of another user’s private settings');
+
+const profileRecord = {
+  username: 'Sample',
+  channel: 'general',
+  online: false,
+  notifyWhenOffline: true
+};
+const profileDb = {
+  prepare(sql) {
+    return {
+      bind(...values) {
+        return {
+          async first() {
+            if (!sql.includes('FROM rtdb_records') || values[0] !== 'users/sample-user') return null;
+            return { path: values[0], value_json: JSON.stringify(profileRecord), revision: 1 };
+          },
+          async all() { return { results: [] }; },
+          async run() {
+            if (!sql.startsWith('UPDATE rtdb_records SET value_json') ||
+                values[2] !== 'users/sample-user' || values[3] !== 1) return { meta: { changes: 0 } };
+            const next = JSON.parse(values[0]);
+            Object.assign(profileRecord, next);
+            return { meta: { changes: 1 } };
+          }
+        };
+      }
+    };
+  }
+};
+const batchedPresenceUpdate = await handleRtdbRequest(new Request('https://worker.invalid/rtdb', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${token()}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    path: 'users/sample-user',
+    op: 'update',
+    value: { username: 'Sample', channel: 'general', online: true, notifyWhenOffline: false, lastSeen: null }
+  })
+}), { DB: profileDb });
+assert.equal(batchedPresenceUpdate.status, 200,
+  'allow a Messenger user to batch presence fields without changing protected profile fields');
+assert.equal(profileRecord.online, true);
+assert.equal(profileRecord.notifyWhenOffline, false);
+
 const settingsRead = await call('users/sample-user/settings', token());
 assert.equal(settingsRead.status, 200, 'read settings assembled from child records');
 assert.deepEqual((await settingsRead.json()).value, {
@@ -250,6 +293,10 @@ await applyDisconnectAction({ DB: mockDb }, disconnectClaims, {
 });
 
 const disconnectRecords = new Map();
+disconnectRecords.set('typing/device-1_general', {
+  value: { username: 'Previous Name', channel: 'general', timestamp: Date.now() },
+  revision: 1
+});
 disconnectRecords.set('register/sample-user/session_1', {
   value: { username: 'Sample', status: 'active', leftTime: null },
   revision: 1
@@ -301,6 +348,13 @@ const disconnectDb = {
     };
   }
 };
+assert.equal(await validateDisconnectAction({ DB: disconnectDb }, disconnectClaims, {
+  path: 'typing/device-1_general', op: 'remove'
+}), true, 'allow a device to clear its own legacy typing entry');
+assert.equal(await validateDisconnectAction({ DB: disconnectDb }, disconnectClaims, {
+  path: 'typing/another-device_general', op: 'set',
+  value: { username: 'Sample', userId: 'device-1', channel: 'general' }
+}), false, 'deny writes to another device’s typing key');
 const socketMessages = [];
 let socketAttachment = {
   claims: disconnectClaims,

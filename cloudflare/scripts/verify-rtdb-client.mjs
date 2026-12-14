@@ -9,6 +9,8 @@ const source = fs.readFileSync(scriptPath, 'utf8');
 const intervals = [];
 const sockets = [];
 const requests = [];
+let transientWriteConflicts = 0;
+let transientTransactionConflicts = 0;
 const countReadsAt = path => requests.filter(({ url }) =>
   new URL(url).pathname === '/rtdb' && new URL(url).searchParams.get('path') === path
 ).length;
@@ -76,7 +78,18 @@ const context = {
     if (String(url).includes('/messenger/reactions?')) {
       return { ok: true, json: async () => ({ reactions: { a: { '✨': ['Alice:device'] }, b: {} } }) };
     }
-    if (init?.method === 'POST') return { ok: true, json: async () => ({ ok: true, revision: 2 }) };
+    if (init?.method === 'POST') {
+      const body = JSON.parse(init.body);
+      if (body.path === 'status/stale-presence' && transientTransactionConflicts > 0) {
+        transientTransactionConflicts--;
+        return { ok: false, status: 409, json: async () => ({ error: 'Concurrent update; retry.' }) };
+      }
+      if (body.path === 'typing/alice_general' && transientWriteConflicts > 0) {
+        transientWriteConflicts--;
+        return { ok: false, status: 409, json: async () => ({ error: 'Concurrent update; retry.' }) };
+      }
+      return { ok: true, json: async () => ({ ok: true, revision: 2 }) };
+    }
     const requestUrl = new URL(String(url));
     const path = requestUrl.searchParams.get('path') || '';
     let value;
@@ -184,8 +197,20 @@ assert.deepEqual(sockets.at(-1).sent.at(-1).action, { path: 'users/alice/online'
   'register a server-side set-on-disconnect operation');
 await database.ref('users/alice/online').onDisconnect().cancel();
 assert.equal(sockets.at(-1).sent.at(-1).type, 'disconnect-cancel', 'cancel registered disconnect operations');
-await database.ref('typing/alice_general').set({ username: 'Alice', channel: 'general' });
+transientWriteConflicts = 2;
+const typingWritesBeforeRetry = requests.filter(request => request.method === 'POST').length;
+await database.ref('typing/alice_general').set({ username: 'Alice', userId: 'alice', channel: 'general' });
+assert.equal(requests.filter(request => request.method === 'POST').length - typingWritesBeforeRetry, 3,
+  'retry transient concurrent update responses for ordinary writes');
+assert.equal(transientWriteConflicts, 0, 'complete the write after bounded retries');
 assert.equal(sockets.at(-1).sent.at(-1).type, 'invalidate', 'notify room listeners after a successful database write');
+transientTransactionConflicts = 2;
+const transactionWritesBeforeRetry = requests.filter(request => request.method === 'POST').length;
+const stalePresenceTransaction = await database.ref('status/stale-presence').transaction(() => null);
+assert.equal(stalePresenceTransaction.committed, true, 'commit a transaction after transient revision conflicts');
+assert.equal(requests.filter(request => request.method === 'POST').length - transactionWritesBeforeRetry, 3,
+  'retry conditional transactions with a short backoff');
+assert.equal(transientTransactionConflicts, 0, 'complete the conditional transaction after bounded retries');
 database.close();
 assert.equal(database._listeners.size, 0, 'stop polling listeners when the Messenger session closes');
 
