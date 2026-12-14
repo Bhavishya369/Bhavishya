@@ -59,9 +59,13 @@ const issuedAt = 1_800_000_000_000;
 const first = await issueNativeLinkCode(env, 'calling-user', issuedAt);
 assert.match(first.code, /^[A-Za-z0-9_-]{43}$/, 'issue a high-entropy pairing code');
 assert.equal(first.expiresAt, issuedAt + CODE_TTL_MS, 'expire the code after 15 minutes');
+assert.equal(first.serverNow, issuedAt, 'return server time with the pairing expiry');
 
 const repeated = await issueNativeLinkCode(env, 'calling-user', issuedAt + 60_000);
 assert.equal(repeated.code, first.code, 'reuse the active code for repeated pairing requests');
+assert.equal(repeated.serverNow, issuedAt + 60_000, 'return current server time when reusing an active code');
+assert.equal(repeated.expiresAt - repeated.serverNow, CODE_TTL_MS - 60_000,
+  'report the remaining lifetime rather than restarting the 15-minute timer');
 assert.equal(await resolveNativeLinkCode(env, first.code, issuedAt + 60_000), 'calling-user',
   'resolve the pairing code to its Calling account');
 
@@ -154,6 +158,23 @@ const claim = await handleCallingApi(new Request('https://worker.invalid/calling
 assert.equal(claim.status, 200, 'claim a Windows device pairing code');
 assert.equal((await claim.json()).name, 'Calling Test', 'return the Calling profile name');
 assert.ok(apiDb.devices.has('calling-user:' + desktopId.toLowerCase()), 'store the Windows device in Calling devices');
+
+const androidId = 'Android_Device_456';
+const androidPlayerId = '123e4567-e89b-12d3-a456-426614174000';
+const androidClaim = await handleCallingApi(new Request('https://worker.invalid/calling/native-link/claim', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    code: pairCode.code,
+    deviceId: androidId,
+    playerId: androidPlayerId,
+    platform: 'android'
+  })
+}), apiEnv);
+assert.equal(androidClaim.status, 200, 'claim an Android device pairing code');
+const androidDevice = apiDb.devices.get('calling-user:' + androidId.toLowerCase());
+assert.equal(androidDevice?.platform, 'android', 'store Android as the explicit device platform');
+assert.equal(androidDevice?.playerId, androidPlayerId, 'store the Android OneSignal subscription');
 
 const incoming = await handleCallingApi(new Request('https://worker.invalid/calling/desktop/incoming', {
   method: 'POST',
