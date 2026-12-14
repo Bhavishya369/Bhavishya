@@ -57,6 +57,19 @@ export default {
       }
     }
 
+    if (url.pathname.startsWith('/calling/')) {
+      let response;
+      try {
+        response = await handleCallingApi(request, env);
+      } catch (error) {
+        console.error('Cloudflare Calling API request failed:', error);
+        response = json({ error: 'Calling service is temporarily unavailable.' }, 503);
+      }
+      const headers = new Headers(response.headers);
+      for (const [key, value] of Object.entries(cors)) headers.set(key, value);
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
+
     if (env.MIGRATION_API_ENABLED !== 'true') {
       return json({ error: 'Cloudflare migration routes are not enabled until parity checks are complete.' }, 503, cors);
     }
@@ -83,18 +96,6 @@ export default {
     }
     if (url.pathname === '/admin/cloudflare-monitor') {
       const response = await handleCloudflareMonitor(request, env);
-      const headers = new Headers(response.headers);
-      for (const [key, value] of Object.entries(cors)) headers.set(key, value);
-      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
-    }
-    if (url.pathname.startsWith('/calling/')) {
-      let response;
-      try {
-        response = await handleCallingApi(request, env);
-      } catch (error) {
-        console.error('Cloudflare Calling API request failed:', error);
-        response = json({ error: 'Calling service is temporarily unavailable.' }, 503);
-      }
       const headers = new Headers(response.headers);
       for (const [key, value] of Object.entries(cors)) headers.set(key, value);
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
