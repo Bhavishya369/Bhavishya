@@ -154,7 +154,7 @@ async function handleGoogleAuth(request, env, url) {
       email: google.email,
       picture: typeof google.picture === 'string' ? google.picture.slice(0, 1000) : ''
     };
-    const token = await issueSession(env, 'calling', uid, {
+    const token = await issueSession(env, 'caller', uid, {
       calling: true,
       uid,
       name: user.name,
@@ -248,7 +248,7 @@ export async function handleCallingApi(request, env) {
         env.DB.prepare('INSERT INTO calling_profiles (uid,name,updated_at) VALUES (?,?,?)')
           .bind(uid, userId, now)
       ]);
-      const token = await issueSession(env, 'calling', uid, { calling: true, uid, userId, name: userId });
+      const token = await issueSession(env, 'caller', uid, { calling: true, uid, userId, name: userId });
       return json({ token, userId, uid });
     }
     const salt = existing?.password_salt || DUMMY_CALLING_SALT;
@@ -257,7 +257,7 @@ export async function handleCallingApi(request, env) {
       return json({ error: 'User ID or password is incorrect.' }, 401);
     }
     const accountUserId = String(existing.user_id || userId);
-    const token = await issueSession(env, 'calling', existing.uid, {
+    const token = await issueSession(env, 'caller', existing.uid, {
       calling: true, uid: existing.uid, userId: accountUserId, name: accountUserId
     });
     return json({ token, userId: accountUserId, uid: existing.uid });
@@ -288,7 +288,7 @@ export async function handleCallingApi(request, env) {
   if (url.pathname === '/calling/logout' && request.method === 'POST') {
     const header = request.headers.get('Authorization') || '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-    if (claims.sessionIdentityType !== 'calling' || !await revokeSession(token, env)) {
+    if (claims.sessionIdentityType !== 'caller' || !await revokeSession(token, env)) {
       return json({ error: 'Calling session is already signed out.' }, 401);
     }
     return json({ ok: true });
