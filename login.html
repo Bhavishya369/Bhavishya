@@ -101,8 +101,9 @@ window.ChatLoader.cacheReady=window.ChatLoader.prepare().catch(error=>{
     window.OneSignalDeferred = window.OneSignalDeferred || [];
     window.BHAVISHYA_CLOUDFLARE_API_URL = window.BHAVISHYA_CLOUDFLARE_API_URL || 'https://bhavishya-messenger-api.bhavishya-frontend.workers.dev';
     window.PUSH_SERVER_URL = window.PUSH_SERVER_URL || window.BHAVISHYA_CLOUDFLARE_API_URL;
+    window.CALLING_API_URL = window.CALLING_API_URL || 'https://secret-messenger-push.onrender.com';
     window.BHAVISHYA_MESSENGER_DATA_PROVIDER = window.BHAVISHYA_MESSENGER_DATA_PROVIDER || 'cloudflare';
-    window.BHAVISHYA_CALLING_AUTH_PROVIDER = window.BHAVISHYA_CALLING_AUTH_PROVIDER || 'cloudflare';
+    window.BHAVISHYA_CALLING_AUTH_PROVIDER = 'firebase';
     window.ONE_SIGNAL_PATH_PREFIX = 'Bhavishya/';
     window.ONE_SIGNAL_SCOPE_OVERRIDE = '/Bhavishya/';
   </script>
@@ -726,7 +727,7 @@ html[data-cbl-theme="dark"] #loader .moon{display:block;position:absolute;left:1
   <!-- Custom JavaScript -->
   <script src="site-cache.js?v=7" defer></script>
   <script src="login.js?v=85" defer></script>
-  <script src="calling.js?v=17" defer></script>
+  <script src="calling.js?v=18" defer></script>
 </head>
 
 <body>
