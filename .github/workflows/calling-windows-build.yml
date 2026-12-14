@@ -1,0 +1,52 @@
+name: Build and publish Windows Calling plugin
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "windows-app/BhavishyaCallingPlugin/**"
+      - ".github/workflows/calling-windows-build.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: calling-windows-build-main
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Publish Windows plugin
+        shell: pwsh
+        run: |
+          dotnet publish .\windows-app\BhavishyaCallingPlugin\BhavishyaCallingPlugin.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o .\publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path .\publish\BhavishyaCallingPlugin.exe)) { throw "Published executable was not found." }
+          if (-not (Test-Path .\publish\Assets)) { throw "Required plugin Assets folder was not published." }
+          Compress-Archive -Path .\publish\* -DestinationPath .\BhavishyaCallingPlugin-win-x64.zip -Force
+
+      - name: Publish ZIP at the website root
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add BhavishyaCallingPlugin-win-x64.zip
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "Publish updated Windows Calling plugin"
+            git push
+          } else {
+            Write-Host "Windows Calling plugin ZIP is already up to date."
+          }
