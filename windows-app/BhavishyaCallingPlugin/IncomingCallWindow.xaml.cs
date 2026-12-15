@@ -15,6 +15,7 @@ public partial class IncomingCallWindow : Window
         _call = call;
         CallTypeText.Text = $"Incoming {(call.Type == "video" ? "video" : "voice")} call";
         CallerNameText.Text = string.IsNullOrWhiteSpace(call.CallerName) ? "Bhavishya user" : call.CallerName;
+        CallerInitialText.Text = CallerNameText.Text.Trim().FirstOrDefault().ToString().ToUpperInvariant();
     }
 
     private void AcceptButton_Click(object sender, RoutedEventArgs e)
