@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var pairButton: Button
     private lateinit var deviceId: String
+    private val preferences by lazy { getSharedPreferences(CallAlertsPreferences.FILE_NAME, MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,6 +42,7 @@ class MainActivity : Activity() {
                 getSharedPreferences(CallAlertsPreferences.FILE_NAME, MODE_PRIVATE).edit().putString(CallAlertsPreferences.KEY_DEVICE_ID, it).apply()
             }
         showPairingScreen()
+        restoreLinkedState()
         startBackgroundListener()
     }
 
@@ -113,6 +115,14 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
+    private fun restoreLinkedState() {
+        if (preferences.getBoolean(CallAlertsPreferences.KEY_DEVICE_LINKED, false)) {
+            val accountName = preferences.getString(CallAlertsPreferences.KEY_LINKED_ACCOUNT, null)
+                ?.takeIf { it.isNotBlank() } ?: "your Calling account"
+            status.text = "Connected to $accountName. Checking background call alerts…"
+        }
+    }
+
     private fun requestNotifications() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -124,7 +134,11 @@ class MainActivity : Activity() {
             val granted = OneSignal.Notifications.requestPermission(false)
             if (granted && NotificationManagerCompat.from(this@MainActivity).areNotificationsEnabled()) {
                 if (!startBackgroundListener()) return@launch
-                status.text = "Notifications enabled. If the device is not paired yet, enter the website's one-time code."
+                status.text = if (preferences.getBoolean(CallAlertsPreferences.KEY_DEVICE_LINKED, false)) {
+                    "Connected to ${preferences.getString(CallAlertsPreferences.KEY_LINKED_ACCOUNT, "your Calling account")}. Background call alerts are active."
+                } else {
+                    "Notifications enabled. Enter the website's one-time code to link this phone."
+                }
             } else {
                 status.text = "Allow notifications in Android settings to receive incoming-call alerts."
             }
@@ -200,7 +214,13 @@ class MainActivity : Activity() {
                 val response = postJson("${CallAlertsApplication.PUSH_SERVER_URL}/calling/native-link/claim", body)
                 runOnUiThread {
                     pairingCode.text.clear()
-                    status.text = "Linked to ${response.optString("name", "your Calling account")}. Incoming calls will ring here; Accept opens the website call."
+                    val accountName = response.optString("name", "your Calling account").ifBlank { "your Calling account" }
+                    preferences.edit()
+                        .putBoolean(CallAlertsPreferences.KEY_DEVICE_LINKED, true)
+                        .putString(CallAlertsPreferences.KEY_LINKED_ACCOUNT, accountName)
+                        .putString(CallAlertsPreferences.KEY_ONESIGNAL_PLAYER_ID, playerId)
+                        .apply()
+                    status.text = "Connected to $accountName. Background call alerts are active on this phone, even when the browser is closed."
                     pairButton.isEnabled = true
                 }
             } catch (error: Exception) {
