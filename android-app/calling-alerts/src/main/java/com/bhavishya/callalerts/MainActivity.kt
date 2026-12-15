@@ -170,9 +170,19 @@ class MainActivity : Activity() {
     }
 
     private fun startBackgroundListener(): Boolean {
-        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) return false
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+            if (preferences.getBoolean(CallAlertsPreferences.KEY_DEVICE_LINKED, false)) {
+                val accountName = preferences.getString(CallAlertsPreferences.KEY_LINKED_ACCOUNT, "your Calling account")
+                status.text = "Connected to $accountName, but Android notifications are disabled. Enable notifications to receive calls."
+            }
+            return false
+        }
         try {
             CallListenerService.start(this)
+            if (preferences.getBoolean(CallAlertsPreferences.KEY_DEVICE_LINKED, false)) {
+                val accountName = preferences.getString(CallAlertsPreferences.KEY_LINKED_ACCOUNT, "your Calling account")
+                status.text = "Connected to $accountName. Background call alerts are active on this phone."
+            }
             return true
         } catch (error: Exception) {
             getSharedPreferences(CallAlertsPreferences.FILE_NAME, MODE_PRIVATE)
