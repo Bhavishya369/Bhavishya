@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Media;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -22,6 +21,7 @@ public partial class MainWindow : Window
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private readonly HashSet<string> _handledCallIds = [];
     private readonly Dictionary<string, IncomingCallWindow> _alerts = [];
+    private readonly RingtonePlayer _ringtone = new();
     private DeviceState? _deviceState;
     private CancellationTokenSource? _pollCancellation;
     private Forms.NotifyIcon? _trayIcon;
@@ -194,6 +194,7 @@ public partial class MainWindow : Window
                     throw new InvalidOperationException(ReadApiError(responseBody));
             }
             _pollCancellation?.Cancel();
+            _ringtone.Stop();
             _deviceState.AccountName = null;
             DeviceStateStore.Save(_deviceState);
             foreach (var alert in _alerts.Values.ToArray()) alert.Close();
@@ -245,6 +246,7 @@ public partial class MainWindow : Window
         if (!enabled)
         {
             _pollCancellation?.Cancel();
+            _ringtone.Stop();
             foreach (var alert in _alerts.Values.ToArray()) alert.Close();
             _alerts.Clear();
             StatusText.Text = _deviceState.AccountName is { Length: > 0 } accountName
@@ -352,10 +354,14 @@ public partial class MainWindow : Window
             var alert = new IncomingCallWindow(call);
             alert.ActionRequested += HandleCallAction;
             alert.Dismissed += callId => _handledCallIds.Add(callId);
-            alert.Closed += (_, _) => _alerts.Remove(call.CallId);
+            alert.Closed += (_, _) =>
+            {
+                _alerts.Remove(call.CallId);
+                if (_alerts.Count == 0) _ringtone.Stop();
+            };
             _alerts.Add(call.CallId, alert);
             alert.Show();
-            SystemSounds.Exclamation.Play();
+            _ringtone.Start();
         }
     }
 
@@ -404,6 +410,8 @@ public partial class MainWindow : Window
     {
         _exitRequested = true;
         _pollCancellation?.Cancel();
+        _ringtone.Stop();
+        _ringtone.Dispose();
         _trayIcon?.Dispose();
         _trayIconImage?.Dispose();
         Close();
