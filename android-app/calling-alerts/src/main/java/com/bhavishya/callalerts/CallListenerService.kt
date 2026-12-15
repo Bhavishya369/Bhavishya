@@ -16,6 +16,9 @@ internal object CallAlertsPreferences {
     const val FILE_NAME = "call_alerts"
     const val KEY_DEVICE_ID = "device_id"
     const val KEY_BACKGROUND_LISTENER_ENABLED = "background_listener_enabled"
+    const val KEY_DEVICE_LINKED = "device_linked"
+    const val KEY_LINKED_ACCOUNT = "linked_account"
+    const val KEY_ONESIGNAL_PLAYER_ID = "onesignal_player_id"
 }
 
 class CallListenerService : Service() {
