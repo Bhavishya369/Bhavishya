@@ -118,16 +118,16 @@ internal sealed class RingtonePlayer : IDisposable
         for (var i = 0; i < sampleCount; i++)
         {
             var timeMs = i * 1000.0 / sampleRate;
-            var ringing = timeMs < ringOneMs ||
-                          (timeMs >= ringOneMs + pauseOneMs &&
-                           timeMs < ringOneMs + pauseOneMs + ringTwoMs);
+            var firstRing = timeMs < ringOneMs;
+            var secondRingStart = ringOneMs + pauseOneMs;
+            var secondRing = timeMs >= secondRingStart && timeMs < secondRingStart + ringTwoMs;
             var sample = 0.0;
-            if (ringing)
+            if (firstRing || secondRing)
             {
                 var phase = i / (double)sampleRate;
-                var fadeIn = Math.Min(1.0, (timeMs % (ringOneMs + pauseOneMs + ringTwoMs)) / 18.0);
-                var fadeOut = Math.Min(1.0, Math.Max(0.0,
-                    (ringOneMs - (timeMs % (ringOneMs + pauseOneMs + ringTwoMs))) / 18.0));
+                var elapsedInRing = firstRing ? timeMs : timeMs - secondRingStart;
+                var fadeIn = Math.Min(1.0, elapsedInRing / 18.0);
+                var fadeOut = Math.Min(1.0, Math.Max(0.0, (ringOneMs - elapsedInRing) / 18.0));
                 var envelope = Math.Min(fadeIn, fadeOut);
                 sample = (Math.Sin(2 * Math.PI * firstTone * phase) * 0.34 +
                           Math.Sin(2 * Math.PI * secondTone * phase) * 0.22) * envelope;
