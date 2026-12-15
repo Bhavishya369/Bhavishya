@@ -21,6 +21,21 @@ class CallRingtonePlayer(context: Context) {
     private var toneGenerator: ToneGenerator? = null
     private var usingFallback = false
 
+    private val legacyRingtoneLoop = object : Runnable {
+        override fun run() {
+            val current = ringtone ?: return
+            try {
+                if (!current.isPlaying) current.play()
+                handler.postDelayed(this, LEGACY_RING_RESTART_MS)
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not restart legacy system ringtone; switching to fallback", error)
+                current.stop()
+                ringtone = null
+                playFallback()
+            }
+        }
+    }
+
     private val fallbackRing = object : Runnable {
         override fun run() {
             val generator = toneGenerator ?: return
@@ -43,6 +58,9 @@ class CallRingtonePlayer(context: Context) {
                     candidate.play()
                     if (candidate.isPlaying) {
                         ringtone = candidate
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                            handler.postDelayed(legacyRingtoneLoop, LEGACY_RING_RESTART_MS)
+                        }
                         return true
                     }
                 }
@@ -68,6 +86,7 @@ class CallRingtonePlayer(context: Context) {
 
     fun stop() {
         handler.removeCallbacks(fallbackRing)
+        handler.removeCallbacks(legacyRingtoneLoop)
         try {
             ringtone?.stop()
         } catch (_: Exception) {
@@ -84,5 +103,6 @@ class CallRingtonePlayer(context: Context) {
 
     companion object {
         private const val TAG = "CallRingtonePlayer"
+        private const val LEGACY_RING_RESTART_MS = 4_000L
     }
 }
