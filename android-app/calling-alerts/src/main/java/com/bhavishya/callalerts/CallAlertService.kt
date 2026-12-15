@@ -5,9 +5,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
-import android.media.MediaPlayer
-import android.media.RingtoneManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -19,7 +16,7 @@ import androidx.core.app.NotificationManagerCompat
 
 class CallAlertService : Service() {
     private val handler = Handler(Looper.getMainLooper())
-    private var ringtone: MediaPlayer? = null
+    private var ringtonePlayer: CallRingtonePlayer? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var notificationId = NOTIFICATION_ID
     private val stopAfterTimeout = Runnable { stopSelf() }
@@ -96,31 +93,8 @@ class CallAlertService : Service() {
 
     private fun startRingtone() {
         stopRingtone()
-        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            ?: return
-        try {
-            ringtone = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                isLooping = true
-                setDataSource(this@CallAlertService, uri)
-                setOnPreparedListener { it.start() }
-                setOnErrorListener { player, what, extra ->
-                    Log.e(TAG, "Ringtone playback failed ($what/$extra)")
-                    player.release()
-                    if (ringtone === player) ringtone = null
-                    true
-                }
-                prepareAsync()
-            }
-        } catch (error: Exception) {
-            Log.e(TAG, "Could not start ringtone", error)
-            stopRingtone()
+        ringtonePlayer = CallRingtonePlayer(this).also { player ->
+            if (!player.play()) Log.e(TAG, "Both system and fallback ringtone playback failed")
         }
     }
 
@@ -135,12 +109,8 @@ class CallAlertService : Service() {
     }
 
     private fun stopRingtone() {
-        ringtone?.runCatching {
-            if (isPlaying) stop()
-            reset()
-            release()
-        }
-        ringtone = null
+        ringtonePlayer?.stop()
+        ringtonePlayer = null
     }
 
     override fun onDestroy() {
