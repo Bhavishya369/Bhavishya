@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.provider.Settings
 import android.view.Gravity
@@ -33,6 +35,8 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var pairButton: Button
     private lateinit var deviceId: String
+    private val ringtoneTestHandler = Handler(Looper.getMainLooper())
+    private var ringtoneTestPlayer: CallRingtonePlayer? = null
     private val preferences by lazy { getSharedPreferences(CallAlertsPreferences.FILE_NAME, MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,6 +75,12 @@ class MainActivity : Activity() {
             setOnClickListener { requestNotifications() }
         }
         root.addView(enableButton, fullWidthParams())
+
+        val testRingtoneButton = Button(this).apply {
+            text = "Test ringtone"
+            setOnClickListener { testRingtone() }
+        }
+        root.addView(testRingtoneButton, fullWidthParams())
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val fullScreenButton = Button(this).apply {
@@ -113,6 +123,27 @@ class MainActivity : Activity() {
         root.addView(status, fullWidthParams())
 
         setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    private fun testRingtone() {
+        stopRingtoneTest()
+        ringtoneTestPlayer = CallRingtonePlayer(this).also { player ->
+            if (player.play()) {
+                status.text = "Ringtone test is playing for 8 seconds. If you cannot hear it, check silent mode, ringtone volume and Do Not Disturb."
+                ringtoneTestHandler.postDelayed({
+                    stopRingtoneTest()
+                    status.text = "Ringtone test finished."
+                }, 8_000L)
+            } else {
+                status.text = "Ringtone test could not start. Check your phone's sound settings."
+            }
+        }
+    }
+
+    private fun stopRingtoneTest() {
+        ringtoneTestHandler.removeCallbacksAndMessages(null)
+        ringtoneTestPlayer?.stop()
+        ringtoneTestPlayer = null
     }
 
     private fun restoreLinkedState() {
@@ -274,6 +305,7 @@ class MainActivity : Activity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
+        stopRingtoneTest()
         scope.cancel()
         super.onDestroy()
     }
