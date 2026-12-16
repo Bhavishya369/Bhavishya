@@ -2,6 +2,7 @@ package com.bhavishya.callalerts
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,11 +11,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.text.InputType
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -34,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var pairingCode: EditText
     private lateinit var status: TextView
     private lateinit var pairButton: Button
+    private lateinit var autoStartCheckBox: CheckBox
     private lateinit var deviceId: String
     private val ringtoneTestHandler = Handler(Looper.getMainLooper())
     private var ringtoneTestPlayer: CallRingtonePlayer? = null
@@ -47,7 +51,6 @@ class MainActivity : Activity() {
             }
         showPairingScreen()
         restoreLinkedState()
-        startBackgroundListener()
     }
 
     private fun showPairingScreen() {
@@ -71,10 +74,33 @@ class MainActivity : Activity() {
             setPadding(0, dp(16), 0, dp(20))
         })
         val enableButton = Button(this).apply {
-            text = "Enable call notifications"
-            setOnClickListener { requestNotifications() }
+            text = "Enable background call alerts"
+            setOnClickListener { confirmBackgroundAccess() }
         }
         root.addView(enableButton, fullWidthParams())
+
+        autoStartCheckBox = CheckBox(this).apply {
+            text = "Start call alerts automatically after device restart"
+            setTextColor(android.graphics.Color.WHITE)
+            isChecked = preferences.getBoolean(CallAlertsPreferences.KEY_AUTO_START_AFTER_BOOT, false)
+            setOnCheckedChangeListener { _, checked ->
+                preferences.edit()
+                    .putBoolean(CallAlertsPreferences.KEY_AUTO_START_AFTER_BOOT, checked)
+                    .apply()
+                status.text = if (checked) {
+                    "Automatic startup is enabled. Keep background call alerts enabled as well."
+                } else {
+                    "Automatic startup after device restart is disabled."
+                }
+            }
+        }
+        root.addView(autoStartCheckBox, fullWidthParams())
+
+        val batteryButton = Button(this).apply {
+            text = "Battery and background restrictions"
+            setOnClickListener { showBatteryOptimizationPrompt() }
+        }
+        root.addView(batteryButton, fullWidthParams())
 
         val testRingtoneButton = Button(this).apply {
             text = "Test ringtone"
@@ -152,6 +178,39 @@ class MainActivity : Activity() {
                 ?.takeIf { it.isNotBlank() } ?: "your Calling account"
             status.text = "Connected to $accountName. Checking background call alerts…"
         }
+    }
+
+    private fun confirmBackgroundAccess() {
+        AlertDialog.Builder(this)
+            .setTitle("Enable background call alerts?")
+            .setMessage(
+                "Bhavishya Calling needs permission to show call notifications and run a visible background service while the plugin is closed. Android will show an ongoing notification while it is active. You can turn it off at any time."
+            )
+            .setPositiveButton("Continue") { _, _ -> requestNotifications() }
+            .setNegativeButton("Not now", null)
+            .show()
+    }
+
+    private fun showBatteryOptimizationPrompt() {
+        val powerManager = getSystemService(PowerManager::class.java)
+        if (powerManager.isIgnoringBatteryOptimizations(packageName)) {
+            status.text = "Battery optimization is already disabled for this app."
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Allow background activity")
+            .setMessage(
+                "Battery restrictions can delay call alerts on some phones. You can review Android's battery optimization settings and allow Bhavishya Calling to run without standard battery restrictions. This is optional and may use more battery."
+            )
+            .setPositiveButton("Open battery settings") { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:$packageName")))
+                }
+            }
+            .setNegativeButton("Later", null)
+            .show()
     }
 
     private fun requestNotifications() {
