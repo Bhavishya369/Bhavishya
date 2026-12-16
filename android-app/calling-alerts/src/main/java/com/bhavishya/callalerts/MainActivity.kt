@@ -53,6 +53,11 @@ class MainActivity : Activity() {
             }
         showPairingScreen()
         restoreLinkedState()
+        if (preferences.getBoolean(CallAlertsPreferences.KEY_BACKGROUND_LISTENER_ENABLED, false) &&
+            NotificationManagerCompat.from(this).areNotificationsEnabled()
+        ) {
+            startBackgroundListener()
+        }
     }
 
     private fun showPairingScreen() {
@@ -102,13 +107,16 @@ class MainActivity : Activity() {
             setTextColor(android.graphics.Color.WHITE)
             isChecked = preferences.getBoolean(CallAlertsPreferences.KEY_AUTO_START_AFTER_BOOT, false)
             setOnCheckedChangeListener { _, checked ->
-                preferences.edit()
-                    .putBoolean(CallAlertsPreferences.KEY_AUTO_START_AFTER_BOOT, checked)
-                    .apply()
-                status.text = if (checked) {
-                    "Automatic startup is enabled. Keep background call alerts enabled as well."
+                if (updatingOptions) return@setOnCheckedChangeListener
+                if (checked) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Start after device restart?")
+                        .setMessage("If you allow this, Bhavishya Calling will try to restore background call alerts after your phone restarts. This works only while background call alerts and notifications remain enabled. Some phone manufacturers may still apply their own startup restrictions.")
+                        .setPositiveButton("Allow") { _, _ -> setAutoStartOption(true) }
+                        .setNegativeButton("Not now") { _, _ -> setAutoStartOption(false) }
+                        .show()
                 } else {
-                    "Automatic startup after device restart is disabled."
+                    setAutoStartOption(false)
                 }
             }
         }
@@ -276,6 +284,20 @@ class MainActivity : Activity() {
         updatingOptions = false
     }
 
+    private fun setAutoStartOption(enabled: Boolean) {
+        updatingOptions = true
+        autoStartCheckBox.isChecked = enabled
+        updatingOptions = false
+        preferences.edit()
+            .putBoolean(CallAlertsPreferences.KEY_AUTO_START_AFTER_BOOT, enabled)
+            .apply()
+        status.text = if (enabled) {
+            "Automatic startup is enabled. Keep background call alerts enabled as well."
+        } else {
+            "Automatic startup after device restart is disabled."
+        }
+    }
+
     private fun openFullScreenSettings() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
         if (getSystemService(NotificationManager::class.java).canUseFullScreenIntent()) return
@@ -323,13 +345,13 @@ class MainActivity : Activity() {
         }
         if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
             status.text = "Enable notifications before linking this device."
-            requestNotifications()
+            confirmBackgroundAccess()
             return
         }
         val playerId = OneSignal.User.pushSubscription.id.orEmpty()
         if (playerId.isBlank()) {
             status.text = "OneSignal is still registering this device. Enable notifications, wait a moment, then try again."
-            requestNotifications()
+            confirmBackgroundAccess()
             return
         }
 
