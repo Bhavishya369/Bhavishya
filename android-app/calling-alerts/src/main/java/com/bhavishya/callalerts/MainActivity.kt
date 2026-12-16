@@ -213,7 +213,9 @@ class MainActivity : Activity() {
                 "Bhavishya Calling needs permission to show call notifications and run a visible background service while the plugin is closed. Android will show an ongoing notification while it is active. You can turn it off at any time."
             )
             .setPositiveButton("Continue") { _, _ -> requestNotifications() }
-            .setNegativeButton("Not now") { _, _ -> setBackgroundOption(false) }
+            .setNegativeButton("Not now") { _, _ ->
+                setBackgroundOption(preferences.getBoolean(CallAlertsPreferences.KEY_BACKGROUND_LISTENER_ENABLED, false))
+            }
             .show()
     }
 
@@ -260,6 +262,7 @@ class MainActivity : Activity() {
                     "Notifications enabled. Enter the website's one-time code to link this phone."
                 }
             } else {
+                CallListenerService.stop(this@MainActivity)
                 setBackgroundOption(false)
                 status.text = "Allow notifications in Android settings to receive incoming-call alerts."
             }
