@@ -16,6 +16,7 @@ internal object CallAlertsPreferences {
     const val FILE_NAME = "call_alerts"
     const val KEY_DEVICE_ID = "device_id"
     const val KEY_BACKGROUND_LISTENER_ENABLED = "background_listener_enabled"
+    const val KEY_AUTO_START_AFTER_BOOT = "auto_start_after_boot"
     const val KEY_DEVICE_LINKED = "device_linked"
     const val KEY_LINKED_ACCOUNT = "linked_account"
     const val KEY_ONESIGNAL_PLAYER_ID = "onesignal_player_id"
@@ -87,6 +88,16 @@ class CallListenerService : Service() {
         private const val NOTIFICATION_ID = 7400
         private const val REQUEST_OPEN = 7400
         private const val REQUEST_STOP = 7401
+
+        fun stop(context: Context) {
+            val appContext = context.applicationContext
+            appContext.getSharedPreferences(CallAlertsPreferences.FILE_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(CallAlertsPreferences.KEY_BACKGROUND_LISTENER_ENABLED, false)
+                .apply()
+            appContext.stopService(Intent(appContext, CallListenerService::class.java))
+            NotificationManagerCompat.from(appContext).cancel(NOTIFICATION_ID)
+        }
 
         fun start(context: Context) {
             val appContext = context.applicationContext
