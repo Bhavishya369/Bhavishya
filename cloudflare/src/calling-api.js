@@ -13,6 +13,64 @@ const DUMMY_CALLING_HASH = Buffer.alloc(64).toString('base64url');
 const DESKTOP_DEVICE_SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const CALLING_DEVICE_ID_PATTERN = /^[a-zA-Z0-9_-]{12,80}$/;
 
+function validOneSignalPlayerId(value) {
+  return typeof value === 'string' && /^[0-9a-f-]{20,80}$/i.test(value);
+}
+
+export async function sendIncomingCallPush(env, call) {
+  const rows = await env.DB.prepare('SELECT device_json FROM calling_devices WHERE uid=?')
+    .bind(call.recipientUid).all();
+  const playerIds = new Set();
+  for (const row of rows.results || []) {
+    try {
+      const device = JSON.parse(row.device_json || '{}');
+      if (validOneSignalPlayerId(device.playerId)) playerIds.add(device.playerId);
+    } catch (_) {}
+  }
+  if (!playerIds.size) {
+    console.warn('Incoming call push skipped: recipient has no registered OneSignal device.');
+    return { sent: false, reason: 'no_registered_devices' };
+  }
+
+  const appId = String(env.ONESIGNAL_APP_ID || env.ONE_SIGNAL_APP_ID || '');
+  const restApiKey = String(env.ONESIGNAL_REST_API_KEY || env.ONE_SIGNAL_REST_API_KEY || '');
+  if (!appId || !restApiKey) {
+    console.error('Incoming call push unavailable: OneSignal is not configured.');
+    return { sent: false, reason: 'push_not_configured' };
+  }
+
+  const callUrl = String(env.CALLING_APP_URL || 'https://bhavishya369.github.io/Bhavishya/login.html');
+  const payload = {
+    app_id: appId,
+    include_player_ids: [...playerIds],
+    headings: { en: `${call.callerName || 'Bhavishya user'} is calling` },
+    contents: { en: `Incoming ${call.type === 'video' ? 'video' : 'voice'} call` },
+    data: {
+      callId: call.callId,
+      callType: call.type,
+      url: callUrl
+    },
+    url: callUrl,
+    priority: 10,
+    ttl: 45
+  };
+
+  const response = await fetch('https://onesignal.com/api/v1/notifications', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      Authorization: `Basic ${restApiKey}`
+    },
+    body: JSON.stringify(payload)
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || result.errors) {
+    console.error('OneSignal rejected incoming call push:', response.status);
+    return { sent: false, reason: 'provider_rejected' };
+  }
+  return { sent: true, recipients: Number(result.recipients || playerIds.size) };
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -382,7 +440,14 @@ export async function handleCallingApi(request, env) {
     await env.DB.prepare(`INSERT INTO calling_calls
       (call_id,caller_uid,recipient_uid,status,created_at,expires_at,updated_at,call_json)
       VALUES (?,?,?,?,?,?,?,?)`).bind(callId, claims.uid, recipientUid, 'ringing', now, now + 45000, now, JSON.stringify(call)).run();
-    return json({ call }, 201);
+    let push;
+    try {
+      push = await sendIncomingCallPush(env, call);
+    } catch (error) {
+      console.error('Incoming call push failed:', error?.message || 'unknown error');
+      push = { sent: false, reason: 'delivery_error' };
+    }
+    return json({ call, push }, 201);
   }
 
   const callMatch = url.pathname.match(/^\/calling\/calls\/([^/]+)(?:\/([^/]+))?$/);
