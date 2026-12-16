@@ -1035,7 +1035,7 @@
           const currentIndex = cameras.findIndex(device => device.deviceId === currentId);
           const next = cameras.length > 1
             ? cameras[(currentIndex + 1 + cameras.length) % cameras.length]
-            : cameras.find(device => /back|rear|environment/i.test(device.label || '') !== (nextFacing === 'environment'));
+            : cameras.find(device => /back|rear|environment/i.test(device.label || '') === (nextFacing === 'environment'));
           if (!next) throw idealError;
           stream = await navigator.mediaDevices.getUserMedia({
             video: { ...baseConstraints, deviceId: { exact: next.deviceId } },
