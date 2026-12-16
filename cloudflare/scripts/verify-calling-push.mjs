@@ -65,6 +65,7 @@ try {
   assert.deepEqual(noDevices, { sent: false, reason: 'no_registered_devices' });
   assert.equal(requests.length, 1, 'do not contact OneSignal without registered devices');
 
+  deviceRows = [{ device_json: JSON.stringify({ playerId: playerA, platform: 'android' }) }];
   const noConfig = await sendIncomingCallPush({
     ...env,
     ONESIGNAL_APP_ID: '',
