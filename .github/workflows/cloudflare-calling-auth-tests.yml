@@ -6,6 +6,7 @@ on:
     paths:
       - "cloudflare/src/calling-api.js"
       - "cloudflare/src/native-link-codes.js"
+      - "cloudflare/scripts/verify-calling-push.mjs"
       - "cloudflare/scripts/verify-native-link-codes.mjs"
       - ".github/workflows/cloudflare-calling-auth-tests.yml"
 
@@ -25,3 +26,6 @@ jobs:
       - name: Verify Calling pairing and expiry
         working-directory: cloudflare
         run: node scripts/verify-native-link-codes.mjs
+      - name: Verify incoming Android call push delivery
+        working-directory: cloudflare
+        run: node scripts/verify-calling-push.mjs
