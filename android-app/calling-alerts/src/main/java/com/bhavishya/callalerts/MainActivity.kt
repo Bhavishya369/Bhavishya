@@ -348,8 +348,7 @@ class MainActivity : Activity() {
         }
         val playerId = OneSignal.User.pushSubscription.id.orEmpty()
         if (playerId.isBlank()) {
-            status.text = "OneSignal is still registering this device. Enable notifications, wait a moment, then try again."
-            confirmBackgroundAccess()
+            status.text = "OneSignal is still registering this device. Wait a moment, then try linking again."
             return
         }
 
