@@ -80,12 +80,6 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(16), 0, dp(20))
         })
-        val enableButton = Button(this).apply {
-            text = "Enable background call alerts"
-            setOnClickListener { confirmBackgroundAccess() }
-        }
-        root.addView(enableButton, fullWidthParams())
-
         backgroundCheckBox = CheckBox(this).apply {
             text = "Keep call alerts running when the plugin is closed"
             setTextColor(android.graphics.Color.WHITE)
@@ -275,6 +269,7 @@ class MainActivity : Activity() {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
                 requestNotifications()
             } else {
+                CallListenerService.stop(this)
                 setBackgroundOption(false)
                 status.text = "Allow notifications in Android settings to receive incoming-call alerts."
             }
