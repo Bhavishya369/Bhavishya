@@ -38,6 +38,8 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var pairButton: Button
     private lateinit var autoStartCheckBox: CheckBox
+    private lateinit var backgroundCheckBox: CheckBox
+    private var updatingOptions = false
     private lateinit var deviceId: String
     private val ringtoneTestHandler = Handler(Looper.getMainLooper())
     private var ringtoneTestPlayer: CallRingtonePlayer? = null
@@ -78,6 +80,22 @@ class MainActivity : Activity() {
             setOnClickListener { confirmBackgroundAccess() }
         }
         root.addView(enableButton, fullWidthParams())
+
+        backgroundCheckBox = CheckBox(this).apply {
+            text = "Keep call alerts running when the plugin is closed"
+            setTextColor(android.graphics.Color.WHITE)
+            isChecked = preferences.getBoolean(CallAlertsPreferences.KEY_BACKGROUND_LISTENER_ENABLED, false)
+            setOnCheckedChangeListener { _, checked ->
+                if (updatingOptions) return@setOnCheckedChangeListener
+                if (checked) {
+                    confirmBackgroundAccess()
+                } else {
+                    CallListenerService.stop(this@MainActivity)
+                    status.text = "Background call alerts are turned off."
+                }
+            }
+        }
+        root.addView(backgroundCheckBox, fullWidthParams())
 
         autoStartCheckBox = CheckBox(this).apply {
             text = "Start call alerts automatically after device restart"
@@ -187,7 +205,7 @@ class MainActivity : Activity() {
                 "Bhavishya Calling needs permission to show call notifications and run a visible background service while the plugin is closed. Android will show an ongoing notification while it is active. You can turn it off at any time."
             )
             .setPositiveButton("Continue") { _, _ -> requestNotifications() }
-            .setNegativeButton("Not now", null)
+            .setNegativeButton("Not now") { _, _ -> setBackgroundOption(false) }
             .show()
     }
 
@@ -223,13 +241,18 @@ class MainActivity : Activity() {
         scope.launch {
             val granted = OneSignal.Notifications.requestPermission(false)
             if (granted && NotificationManagerCompat.from(this@MainActivity).areNotificationsEnabled()) {
-                if (!startBackgroundListener()) return@launch
+                if (!startBackgroundListener()) {
+                    setBackgroundOption(false)
+                    return@launch
+                }
+                setBackgroundOption(true)
                 status.text = if (preferences.getBoolean(CallAlertsPreferences.KEY_DEVICE_LINKED, false)) {
                     "Connected to ${preferences.getString(CallAlertsPreferences.KEY_LINKED_ACCOUNT, "your Calling account")}. Background call alerts are active."
                 } else {
                     "Notifications enabled. Enter the website's one-time code to link this phone."
                 }
             } else {
+                setBackgroundOption(false)
                 status.text = "Allow notifications in Android settings to receive incoming-call alerts."
             }
         }
@@ -241,9 +264,16 @@ class MainActivity : Activity() {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
                 requestNotifications()
             } else {
+                setBackgroundOption(false)
                 status.text = "Allow notifications in Android settings to receive incoming-call alerts."
             }
         }
+    }
+
+    private fun setBackgroundOption(enabled: Boolean) {
+        updatingOptions = true
+        backgroundCheckBox.isChecked = enabled
+        updatingOptions = false
     }
 
     private fun openFullScreenSettings() {
@@ -279,6 +309,7 @@ class MainActivity : Activity() {
                 .edit()
                 .putBoolean(CallAlertsPreferences.KEY_BACKGROUND_LISTENER_ENABLED, false)
                 .apply()
+            setBackgroundOption(false)
             status.text = "Background call listener could not start: ${error.message ?: "Android blocked the service."}"
             return false
         }
