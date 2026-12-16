@@ -38,6 +38,8 @@
   let mediaAutoStartPending = false;
   let endingCallId = '';
   let localStream = null;
+  // Track facing direction ourselves because Android Chrome may omit facingMode from getSettings().
+  let currentCameraFacing = 'user';
   let remoteStream = null;
   let audioSessionRouteModes = new Set();
   let peerRestarted = false;
@@ -772,8 +774,14 @@
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser does not support microphone or camera access.');
     prepareCallAudioSession();
     const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, latency: { ideal: 0.02 } };
-    const video = call.type === 'video' ? videoCallConstraints() : false;
+    const video = call.type === 'video'
+      ? { ...videoCallConstraints(), facingMode: { ideal: 'user' } }
+      : false;
     localStream = await navigator.mediaDevices.getUserMedia({ audio, video });
+    if (call.type === 'video') {
+      const facing = localStream.getVideoTracks()[0]?.getSettings?.().facingMode;
+      currentCameraFacing = facing === 'environment' ? 'environment' : 'user';
+    }
     return localStream;
   }
   function prepareCallAudioSession() {
@@ -1007,53 +1015,70 @@
     const sender = peer.getSenders().find(item => item.track?.kind === 'video');
     if (!sender) return notify('The video connection is not ready to switch cameras.', true);
 
-    const settings = current.getSettings?.() || {};
-    const currentFacing = settings.facingMode || '';
-    const nextFacing = currentFacing === 'environment' ? 'user' : 'environment';
+    // Do not depend on getSettings().facingMode: Android Chrome/WebView can omit it.
+    const reportedFacing = current.getSettings?.().facingMode;
+    if (reportedFacing === 'user' || reportedFacing === 'environment') {
+      currentCameraFacing = reportedFacing;
+    }
+    const nextFacing = currentCameraFacing === 'environment' ? 'user' : 'environment';
     const baseConstraints = videoCallConstraints();
     let stream = null;
-    try {
-      // Prefer facingMode: Android WebViews often expose only one/zero useful
-      // device IDs through enumerateDevices(), even when both cameras exist.
+    let lastError = null;
+
+    // Android Chrome normally honors facingMode. Retry with progressively simpler
+    // constraints because some camera HALs reject resolution/aspect-ratio hints.
+    const attempts = [
+      { ...baseConstraints, facingMode: { exact: nextFacing } },
+      { facingMode: { exact: nextFacing } },
+      { ...baseConstraints, facingMode: { ideal: nextFacing } },
+      { facingMode: { ideal: nextFacing } }
+    ];
+    for (const videoConstraints of attempts) {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { ...baseConstraints, facingMode: { exact: nextFacing } },
-          audio: false
-        });
-      } catch (exactError) {
-        // Some WebViews do not implement exact facingMode. Retry with an ideal
-        // preference before falling back to a discovered camera device ID.
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { ...baseConstraints, facingMode: { ideal: nextFacing } },
-            audio: false
-          });
-        } catch (idealError) {
-          const devices = await navigator.mediaDevices.enumerateDevices();
-          const cameras = devices.filter(device => device.kind === 'videoinput' && device.deviceId);
-          const currentId = settings.deviceId || '';
-          const currentIndex = cameras.findIndex(device => device.deviceId === currentId);
-          const next = cameras.length > 1
-            ? cameras[(currentIndex + 1 + cameras.length) % cameras.length]
-            : cameras.find(device => /back|rear|environment/i.test(device.label || '') === (nextFacing === 'environment'));
-          if (!next) throw idealError;
+        stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+        break;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+
+    // Last resort for browsers that do not implement facingMode reliably.
+    if (!stream) {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const cameras = devices.filter(device => device.kind === 'videoinput' && device.deviceId);
+        const currentId = current.getSettings?.().deviceId || '';
+        const currentIndex = cameras.findIndex(device => device.deviceId === currentId);
+        let next = cameras.length > 1
+          ? cameras[(currentIndex < 0 ? 0 : currentIndex + 1) % cameras.length]
+          : cameras.find(device => /back|rear|environment/i.test(device.label || '') === (nextFacing === 'environment'));
+        if (next) {
           stream = await navigator.mediaDevices.getUserMedia({
             video: { ...baseConstraints, deviceId: { exact: next.deviceId } },
             audio: false
           });
         }
+      } catch (error) {
+        lastError = error;
       }
+    }
 
+    try {
+      if (!stream) throw lastError || new Error('Android did not provide another camera. Check camera permissions and try again.');
       const track = stream.getVideoTracks()[0];
       if (!track) throw new Error('The selected camera did not provide a video track.');
+
+      // Swap the sender before stopping the old camera so the call remains live.
       track.enabled = current.enabled;
       await sender.replaceTrack(track);
       localStream.removeTrack(current);
       localStream.addTrack(track);
       current.stop();
+      currentCameraFacing = nextFacing;
       document.getElementById('callLocalVideo').srcObject = localStream;
       const cameraButton = document.getElementById('callCamera');
       if (cameraButton) cameraButton.innerHTML = `<i class="fas fa-video${track.enabled ? '' : '-slash'}"></i>`;
+      notify(nextFacing === 'environment' ? 'Switched to back camera.' : 'Switched to front camera.');
     } catch (error) {
       stream?.getTracks().forEach(track => track.stop());
       notify(error.message || 'Unable to switch camera. Check that camera permission is allowed.', true);
