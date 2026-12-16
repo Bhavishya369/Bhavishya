@@ -1001,23 +1001,63 @@
     document.getElementById('callCamera').innerHTML = `<i class="fas fa-video${track.enabled ? '' : '-slash'}"></i>`;
   }
   async function switchCamera() {
+    if (!localStream || !peer) return;
+    const current = localStream.getVideoTracks()[0];
+    if (!current) return notify('The active video camera is unavailable.', true);
+    const sender = peer.getSenders().find(item => item.track?.kind === 'video');
+    if (!sender) return notify('The video connection is not ready to switch cameras.', true);
+
+    const settings = current.getSettings?.() || {};
+    const currentFacing = settings.facingMode || '';
+    const nextFacing = currentFacing === 'environment' ? 'user' : 'environment';
+    const baseConstraints = videoCallConstraints();
+    let stream = null;
     try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const cameras = devices.filter(device => device.kind === 'videoinput');
-      if (cameras.length < 2 || !localStream || !peer) return;
-      const current = localStream.getVideoTracks()[0];
-      const index = cameras.findIndex(device => device.deviceId === current.getSettings().deviceId);
-      const next = cameras[(index + 1) % cameras.length];
-      const desktopConstraints = desktopVideoConstraints();
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { ...(desktopConstraints === true ? {} : desktopConstraints), deviceId: { exact: next.deviceId } },
-        audio: false
-      });
+      // Prefer facingMode: Android WebViews often expose only one/zero useful
+      // device IDs through enumerateDevices(), even when both cameras exist.
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { ...baseConstraints, facingMode: { exact: nextFacing } },
+          audio: false
+        });
+      } catch (exactError) {
+        // Some WebViews do not implement exact facingMode. Retry with an ideal
+        // preference before falling back to a discovered camera device ID.
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { ...baseConstraints, facingMode: { ideal: nextFacing } },
+            audio: false
+          });
+        } catch (idealError) {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const cameras = devices.filter(device => device.kind === 'videoinput' && device.deviceId);
+          const currentId = settings.deviceId || '';
+          const currentIndex = cameras.findIndex(device => device.deviceId === currentId);
+          const next = cameras.length > 1
+            ? cameras[(currentIndex + 1 + cameras.length) % cameras.length]
+            : cameras.find(device => /back|rear|environment/i.test(device.label || '') !== (nextFacing === 'environment'));
+          if (!next) throw idealError;
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { ...baseConstraints, deviceId: { exact: next.deviceId } },
+            audio: false
+          });
+        }
+      }
+
       const track = stream.getVideoTracks()[0];
-      const sender = peer.getSenders().find(item => item.track?.kind === 'video');
-      await sender?.replaceTrack(track); localStream.removeTrack(current); current.stop(); localStream.addTrack(track);
+      if (!track) throw new Error('The selected camera did not provide a video track.');
+      track.enabled = current.enabled;
+      await sender.replaceTrack(track);
+      localStream.removeTrack(current);
+      localStream.addTrack(track);
+      current.stop();
       document.getElementById('callLocalVideo').srcObject = localStream;
-    } catch (error) { notify(error.message || 'Unable to switch camera.', true); }
+      const cameraButton = document.getElementById('callCamera');
+      if (cameraButton) cameraButton.innerHTML = `<i class="fas fa-video${track.enabled ? '' : '-slash'}"></i>`;
+    } catch (error) {
+      stream?.getTracks().forEach(track => track.stop());
+      notify(error.message || 'Unable to switch camera. Check that camera permission is allowed.', true);
+    }
   }
   function toggleSpeaker() {
     const audio = document.getElementById('callRemoteAudio');
