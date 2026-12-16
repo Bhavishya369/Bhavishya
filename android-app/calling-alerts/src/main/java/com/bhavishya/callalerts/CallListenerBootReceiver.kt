@@ -15,11 +15,21 @@ class CallListenerBootReceiver : BroadcastReceiver() {
             )
         ) return
 
-        val enabled = context.getSharedPreferences(
+        val preferences = context.getSharedPreferences(
             CallAlertsPreferences.FILE_NAME,
             Context.MODE_PRIVATE
-        ).getBoolean(CallAlertsPreferences.KEY_BACKGROUND_LISTENER_ENABLED, false)
-        if (!enabled || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+        )
+        val backgroundEnabled = preferences.getBoolean(
+            CallAlertsPreferences.KEY_BACKGROUND_LISTENER_ENABLED,
+            false
+        )
+        val autoStartEnabled = preferences.getBoolean(
+            CallAlertsPreferences.KEY_AUTO_START_AFTER_BOOT,
+            false
+        )
+        if (!backgroundEnabled || !autoStartEnabled ||
+            !NotificationManagerCompat.from(context).areNotificationsEnabled()
+        ) return
 
         try {
             CallListenerService.start(context)
