@@ -58,7 +58,7 @@ class IncomingCallActivity : Activity() {
             setPadding(dp(26), dp(28), dp(26), dp(30))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.rgb(18, 29, 49), background, Color.rgb(7, 12, 23))
+                intArrayOf(Color.rgb(18, 29, 49), this@IncomingCallActivity.background, Color.rgb(7, 12, 23))
             )
         }
 
