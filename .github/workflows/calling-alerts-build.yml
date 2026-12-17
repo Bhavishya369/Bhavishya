@@ -1,4 +1,4 @@
-name: Build and publish Calling Android plugin
+name: Build and test Calling Android plugin
 
 on:
   push:
@@ -6,6 +6,12 @@ on:
     paths:
       - "android-app/calling-alerts/**"
       - ".github/workflows/calling-alerts-build.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "android-app/calling-alerts/**"
+      - ".github/workflows/calling-alerts-build.yml"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -16,6 +22,7 @@ concurrency:
 
 jobs:
   build:
+    name: Build APK and publish artifact
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -42,9 +49,18 @@ jobs:
         working-directory: android-app
         run: |
           chmod +x ./gradlew
-          ./gradlew :calling-alerts:assembleDebug
+          ./gradlew --no-daemon :calling-alerts:assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: bhavishya-call-alerts-debug-apk
+          path: android-app/calling-alerts/build/outputs/apk/debug/calling-alerts-debug.apk
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Publish APK at the website root
+        if: github.event_name == 'push'
         shell: bash
         run: |
           set -euo pipefail
@@ -56,8 +72,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # Never rebase a newly-created binary commit over an older APK.
-          # Start each attempt from the latest main and replace the APK there.
           for attempt in 1 2 3; do
             git fetch origin main
             git reset --hard origin/main
@@ -80,3 +94,57 @@ jobs:
 
           echo "Unable to publish APK after 3 attempts."
           exit 1
+
+  emulator-screenshot:
+    name: Launch incoming-call UI in Android emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build and capture incoming-call screen
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            cd android-app
+            chmod +x ./gradlew
+            ./gradlew --no-daemon :calling-alerts:assembleDebug
+            adb install -r calling-alerts/build/outputs/apk/debug/calling-alerts-debug.apk
+            adb shell am start -n com.bhavishya.callalerts/.IncomingCallActivity \
+              --es call_id DEMO_CALL_20261217 \
+              --es caller "Alex Morgan" \
+              --es call_type voice \
+              --es call_url "https://myboibuzz-cyber.github.io"
+            sleep 4
+            mkdir -p "$GITHUB_WORKSPACE/android-call-screenshot"
+            adb exec-out screencap -p > "$GITHUB_WORKSPACE/android-call-screenshot/incoming-call-screen.png"
+            test -s "$GITHUB_WORKSPACE/android-call-screenshot/incoming-call-screen.png"
+
+      - name: Upload emulator screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bhavishya-incoming-call-emulator-screenshot
+          path: android-call-screenshot/incoming-call-screen.png
+          if-no-files-found: warn
+          retention-days: 14
