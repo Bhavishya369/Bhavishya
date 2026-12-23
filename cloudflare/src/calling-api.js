@@ -366,7 +366,7 @@ export async function handleCallingApi(request, env) {
     const preferences = body.preferences && typeof body.preferences === 'object' ? body.preferences : {};
     const playerId = typeof body.playerId === 'string' && /^[0-9a-f-]{20,80}$/i.test(body.playerId) ? body.playerId : '';
     const now = Date.now();
-    const name = String(claims.name || claims.userId || 'Bhavishya user').slice(0, 100);
+    const accountName = String(claims.name || claims.userId || 'Bhavishya user').slice(0, 100);\n    const accountPhoto = /^https:\\/\\//i.test(claims.picture || '') ? String(claims.picture).slice(0, 1000) : '';\n    const useCustom = preferences.callProfileMode === 'custom';\n    const customName = typeof preferences.customCallName === 'string' ? preferences.customCallName.trim().slice(0, 100) : '';\n    const customPhoto = typeof preferences.customCallPhoto === 'string' && /^https:\\/\\//i.test(preferences.customCallPhoto) ? preferences.customCallPhoto.slice(0, 1000) : '';\n    const name = useCustom && customName ? customName : accountName;\n    const photoURL = useCustom ? customPhoto : accountPhoto;
     const cleanPreferences = {
       notifications: preferences.notifications !== false,
       ringtone: preferences.ringtone !== false,
@@ -376,12 +376,12 @@ export async function handleCallingApi(request, env) {
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO calling_profiles (uid,name,email,photo_url,updated_at) VALUES (?,?,?,?,?)
         ON CONFLICT(uid) DO UPDATE SET name=excluded.name,email=excluded.email,photo_url=excluded.photo_url,updated_at=excluded.updated_at`)
-        .bind(claims.uid, name, claims.email || '', claims.picture || '', now),
+        .bind(claims.uid, name, claims.email || '', photoURL, now),
       env.DB.prepare(`INSERT INTO calling_devices (uid,device_key,device_json,updated_at) VALUES (?,?,?,?)
         ON CONFLICT(uid,device_key) DO UPDATE SET device_json=excluded.device_json,updated_at=excluded.updated_at`)
         .bind(claims.uid, deviceId, JSON.stringify({ deviceId, playerId, preferences: cleanPreferences, updatedAt: now }), now)
     ]);
-    return json({ profile: { uid: claims.uid, name, photoURL: claims.picture || '', preferences: cleanPreferences } });
+    return json({ profile: { uid: claims.uid, name, photoURL, preferences: cleanPreferences } });
   }
 
   if (url.pathname === '/calling/profile/device' && request.method === 'DELETE') {
