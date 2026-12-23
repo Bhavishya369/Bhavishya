@@ -9,7 +9,7 @@
   const RINGTONE_DB = 'bhavishya_calling_ringtones_v1';
   const CUSTOM_RINGTONE_KEY = 'custom';
   const MAX_RINGTONE_SIZE = 5 * 1024 * 1024;
-  const defaults = { notifications: true, ringtone: true, vibration: true, tone: 'classic' };
+  const defaults = { notifications: true, ringtone: true, vibration: true, tone: 'classic', callProfileMode: 'account', customCallName: '', customCallPhoto: '' };
   const initialCallParams = new URLSearchParams(location.search);
   let requestedCallAction = initialCallParams.has('incomingCall') && initialCallParams.get('acceptCall') === '1' ? 'accept'
     : initialCallParams.has('incomingCall') && initialCallParams.get('rejectCall') === '1' ? 'reject'
@@ -120,7 +120,7 @@
           <div class="calling-tabs"><button class="calling-secondary" data-call-tab="people">People</button><button class="calling-secondary" data-call-tab="history">History</button><button class="calling-secondary" data-call-tab="settings">This device</button></div>
           <section id="callingPeople" class="calling-section"><h3>People on Bhavishya Calling</h3><div id="callingUsers" class="calling-users"><div class="calling-empty">Loading calling accounts…</div></div></section>
           <section id="callingHistory" class="calling-section" hidden><h3>Recent calls</h3><div id="callingHistoryList" class="calling-history"></div></section>
-          <section id="callingSettings" class="calling-section" hidden><h3>Calling notifications & ringtone</h3><div class="calling-settings">
+          <section id="callingSettings" class="calling-section" hidden><h3>Calling profile & notifications</h3><div class="calling-settings">\n            <div class="calling-profile-preferences"><h4>Profile shown to people you call</h4><div class="calling-setting"><label for="callProfileMode">Calling profile</label><select id="callProfileMode"><option value="account">Use current user profile</option><option value="custom">Use custom profile</option></select></div><div id="callCustomProfileFields" hidden><div class="calling-setting"><label for="callCustomProfileName">Display name</label><input id="callCustomProfileName" type="text" maxlength="100" placeholder="Name shown during calls"></div><div class="calling-setting"><label for="callCustomProfilePhoto">Profile photo URL (HTTPS)</label><input id="callCustomProfilePhoto" type="url" maxlength="1000" inputmode="url" placeholder="https://…"></div><p class="calling-muted">Your custom profile is shown on outgoing calls and incoming-call notifications. Leave the photo URL empty to use no photo.</p><button class="calling-secondary" id="callProfileSave" type="button">Save calling profile</button></div></div>
             <div class="calling-setting"><label for="callNotifyToggle">Incoming call notifications on this device</label><input type="checkbox" id="callNotifyToggle"></div>
             <div class="calling-setting"><label for="callRingtoneToggle">Play ringtone in browser</label><input type="checkbox" id="callRingtoneToggle"></div>
             <div class="calling-setting"><label for="callVibrationToggle">Vibrate where supported</label><input type="checkbox" id="callVibrationToggle"></div>
@@ -218,7 +218,7 @@
       catch (error) { notify(error.message || 'Calling sign-out could not be completed.', true); }
     };
     document.querySelectorAll('[data-call-tab]').forEach(button => button.onclick = () => showTab(button.dataset.callTab));
-    $('callNotifyToggle').onchange = async event => {
+    $('callProfileMode').onchange = event => { prefs.callProfileMode = event.target.value === 'custom' ? 'custom' : 'account'; $('callCustomProfileFields').hidden = prefs.callProfileMode !== 'custom'; persistPrefs(); syncProfile(); };\n    $('callProfileSave').onclick = () => { prefs.customCallName = $('callCustomProfileName').value.trim().slice(0, 100); prefs.customCallPhoto = $('callCustomProfilePhoto').value.trim().slice(0, 1000); if (prefs.customCallPhoto && !/^https:\\/\\//i.test(prefs.customCallPhoto)) return notify('Profile photo URL must start with https://.', true); persistPrefs(); syncProfile().then(() => notify('Calling profile saved.')); };\n    $('callNotifyToggle').onchange = async event => {
       if (event.target.checked && 'Notification' in window && Notification.permission === 'default') {
         const permission = await Notification.requestPermission();
         if (permission !== 'granted') {
@@ -389,7 +389,7 @@
     document.getElementById('callCustomRingtoneName').textContent = prefs.customRingtoneName
       ? `Uploaded: ${prefs.customRingtoneName}`
       : 'No custom ringtone uploaded.';
-    document.getElementById('callCustomRingtoneRemove').disabled = !prefs.customRingtoneName;
+    document.getElementById('callCustomRingtoneRemove').disabled = !prefs.customRingtoneName;\n    const profileMode = document.getElementById('callProfileMode');\n    if (profileMode) { profileMode.value = prefs.callProfileMode === 'custom' ? 'custom' : 'account'; document.getElementById('callCustomProfileFields').hidden = profileMode.value !== 'custom'; document.getElementById('callCustomProfileName').value = prefs.customCallName || ''; document.getElementById('callCustomProfilePhoto').value = prefs.customCallPhoto || ''; }
   }
 
   function openRingtoneDb() {
