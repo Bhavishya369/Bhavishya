@@ -866,10 +866,15 @@ app.post('/calling/profile', async (req, res) => {
       vibration: preferences.vibration !== false,
       tone: allowedRingtones.includes(preferences.tone) ? preferences.tone : 'classic'
     };
+    const accountName = String(user.name || user.callingUsername || user.email || 'Bhavishya user').slice(0, 100);
+    const accountPhoto = /^https:\/\//i.test(user.picture || '') ? String(user.picture).slice(0, 1000) : '';
+    const useCustom = preferences.callProfileMode === 'custom';
+    const customName = typeof preferences.customCallName === 'string' ? preferences.customCallName.trim().slice(0, 100) : '';
+    const customPhoto = typeof preferences.customCallPhoto === 'string' && /^https:\/\//i.test(preferences.customCallPhoto) ? preferences.customCallPhoto.slice(0, 1000) : '';
     const profile = {
       uid: user.uid,
-      name: String(user.name || user.callingUsername || user.email || 'Bhavishya user').slice(0, 100),
-      photoURL: /^https:\/\//.test(user.picture || '') ? String(user.picture).slice(0, 1000) : '',
+      name: useCustom && customName ? customName : accountName,
+      photoURL: useCustom ? customPhoto : accountPhoto,
       email: String(user.email || '').slice(0, 254),
       updatedAt: Date.now()
     };
