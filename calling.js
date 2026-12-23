@@ -218,7 +218,22 @@
       catch (error) { notify(error.message || 'Calling sign-out could not be completed.', true); }
     };
     document.querySelectorAll('[data-call-tab]').forEach(button => button.onclick = () => showTab(button.dataset.callTab));
-    $('callProfileMode').onchange = event => { prefs.callProfileMode = event.target.value === 'custom' ? 'custom' : 'account'; $('callCustomProfileFields').hidden = prefs.callProfileMode !== 'custom'; persistPrefs(); syncProfile(); };\n    $('callProfileSave').onclick = () => { prefs.customCallName = $('callCustomProfileName').value.trim().slice(0, 100); prefs.customCallPhoto = $('callCustomProfilePhoto').value.trim().slice(0, 1000); if (prefs.customCallPhoto && !/^https:\\/\\//i.test(prefs.customCallPhoto)) return notify('Profile photo URL must start with https://.', true); persistPrefs(); syncProfile().then(() => notify('Calling profile saved.')); };\n    $('callNotifyToggle').onchange = async event => {
+    $('callProfileMode').onchange = event => {
+      prefs.callProfileMode = event.target.value === 'custom' ? 'custom' : 'account';
+      $('callCustomProfileFields').hidden = prefs.callProfileMode !== 'custom';
+      persistPrefs();
+      syncProfile();
+    };
+    $('callProfileSave').onclick = async () => {
+      prefs.customCallName = $('callCustomProfileName').value.trim().slice(0, 100);
+      prefs.customCallPhoto = $('callCustomProfilePhoto').value.trim().slice(0, 1000);
+      if (!prefs.customCallName) return notify('Enter a display name for your custom calling profile.', true);
+      if (prefs.customCallPhoto && !/^https:\/\//i.test(prefs.customCallPhoto)) return notify('Profile photo URL must start with https://.', true);
+      persistPrefs();
+      try { await syncProfile(); notify('Calling profile saved.'); }
+      catch (error) { notify(error.message || 'Could not save calling profile.', true); }
+    };
+    $('callNotifyToggle').onchange = async event => {
       if (event.target.checked && 'Notification' in window && Notification.permission === 'default') {
         const permission = await Notification.requestPermission();
         if (permission !== 'granted') {
