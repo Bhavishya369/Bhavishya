@@ -1363,7 +1363,7 @@
     }
   }, { once: true });
   document.addEventListener('keydown', () => { userHasInteracted = true; }, { once: true });
-  document.addEventListener('DOMContentLoaded', () => {
+  function initializeCallingUi() {
     ensureUi();
     if (initialCallParams.has('incomingCall')) {
       const screen = document.getElementById('callingScreen');
@@ -1392,7 +1392,14 @@
     auth = callingFirebaseApp.auth();
     auth.onAuthStateChanged(handleCallingAuthState);
     setInterval(pollIncoming, 1200);
-  });
+  }
+  // The script is normally deferred, but it may also be loaded after DOMContentLoaded
+  // by a cached page or an embedding flow. In either case, initialize the UI exactly once.
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initializeCallingUi, { once: true });
+  } else {
+    initializeCallingUi();
+  }
   async function handleCallingAuthState(user) {
     renderIdentity();
     if (user && !USE_CLOUDFLARE_AUTH) {
