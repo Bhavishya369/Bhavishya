@@ -404,7 +404,9 @@
     document.getElementById('callCustomRingtoneName').textContent = prefs.customRingtoneName
       ? `Uploaded: ${prefs.customRingtoneName}`
       : 'No custom ringtone uploaded.';
-    document.getElementById('callCustomRingtoneRemove').disabled = !prefs.customRingtoneName;\n    const profileMode = document.getElementById('callProfileMode');\n    if (profileMode) { profileMode.value = prefs.callProfileMode === 'custom' ? 'custom' : 'account'; document.getElementById('callCustomProfileFields').hidden = profileMode.value !== 'custom'; document.getElementById('callCustomProfileName').value = prefs.customCallName || ''; document.getElementById('callCustomProfilePhoto').value = prefs.customCallPhoto || ''; }
+    document.getElementById('callCustomRingtoneRemove').disabled = !prefs.customRingtoneName;
+    const profileMode = document.getElementById('callProfileMode');
+    if (profileMode) { profileMode.value = prefs.callProfileMode === 'custom' ? 'custom' : 'account'; document.getElementById('callCustomProfileFields').hidden = profileMode.value !== 'custom'; document.getElementById('callCustomProfileName').value = prefs.customCallName || ''; document.getElementById('callCustomProfilePhoto').value = prefs.customCallPhoto || ''; }
   }
 
   function openRingtoneDb() {
