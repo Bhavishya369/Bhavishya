@@ -102,3 +102,42 @@
     animation: none;
   }
 }
+
+/* Bhavishya call motion: preserve video geometry and existing control positioning. */
+@media (prefers-reduced-motion: no-preference) {
+  .calling-call-screen:not([hidden]) .call-avatar {
+    animation: bh-call-portrait 420ms cubic-bezier(.18,.85,.25,1.08) backwards;
+  }
+  @keyframes bh-call-portrait {
+    from { opacity: 0; scale: .88; }
+    75% { opacity: 1; scale: 1.025; }
+    to { opacity: 1; scale: 1; }
+  }
+  .calling-call-screen.incoming:not([hidden]) .call-avatar {
+    animation: bh-call-portrait 420ms cubic-bezier(.18,.85,.25,1.08) backwards,
+      bh-call-ripple 1.8s ease-in-out 420ms 3;
+  }
+  @keyframes bh-call-ripple {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(139,124,255,.28); }
+    65% { box-shadow: 0 0 0 14px rgba(139,124,255,0); }
+  }
+  .calling-call-screen .call-controls button {
+    transition: scale 180ms cubic-bezier(.2,.8,.3,1.2),
+      background-color 180ms ease-out, box-shadow 180ms ease-out;
+  }
+  .calling-call-screen .call-controls button:active { scale: .9; }
+  .call-audio-output-panel {
+    animation: bh-audio-panel 280ms cubic-bezier(.18,.85,.25,1) backwards;
+  }
+  @keyframes bh-audio-panel {
+    from { opacity: 0; translate: 0 12px; scale: .98; }
+    to { opacity: 1; translate: 0 0; scale: 1; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .calling-call-screen *, .call-audio-output-panel {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
