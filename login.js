@@ -4727,6 +4727,7 @@ function searchMessages(query) {
     });
   });
   messengerSearchMarks = searchResults.map(r => r.mark);
+  updateMessengerSearchCount();
   displaySearchResults(query);
 }
 function updateMessengerSearchCount() {
