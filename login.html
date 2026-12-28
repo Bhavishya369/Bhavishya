@@ -885,6 +885,8 @@ function cleanup(){
   if(done)return;
   done=true;
   if(monitorFrame)cancelAnimationFrame(monitorFrame);
+  monitorFrame=0;
+  document.removeEventListener('visibilitychange',syncFrameMonitorVisibility);
   if(timer)clearTimeout(timer);
   if(poll)clearInterval(poll);
   if(handoffTimer)clearTimeout(handoffTimer);
@@ -940,17 +942,24 @@ function enableMinimalMode(frameDuration){
   window.dispatchEvent(new CustomEvent('chatloader:minimal'));
   console.info('[ChatLoader] Reduced secondary scene details after sustained frame drops.',frameDuration||'');
 }
-function monitorFrameRate(now){
-  if(done||minimalMode)return;
-  if(document.hidden){
-    monitorWindowStart=now;
-    monitorLastFrame=now;
-    monitorFrameCount=0;
-    monitorFrameTotal=0;
-    monitorLongFrames=0;
+function resetFrameMonitor(){
+  monitorWindowStart=0;
+  monitorLastFrame=0;
+  monitorFrameCount=0;
+  monitorFrameTotal=0;
+  monitorLongFrames=0;
+}
+function syncFrameMonitorVisibility(){
+  if(monitorFrame)cancelAnimationFrame(monitorFrame);
+  monitorFrame=0;
+  resetFrameMonitor();
+  if(!document.hidden&&!done&&!minimalMode){
     monitorFrame=requestAnimationFrame(monitorFrameRate);
-    return;
   }
+}
+function monitorFrameRate(now){
+  monitorFrame=0;
+  if(done||minimalMode||document.hidden)return;
   if(!monitorWindowStart)monitorWindowStart=now;
   if(monitorLastFrame){
     const frameDuration=now-monitorLastFrame;
@@ -996,7 +1005,8 @@ function startFrameRateMonitor(){
   monitorFrameCount=0;
   monitorFrameTotal=0;
   monitorLongFrames=0;
-  monitorFrame=requestAnimationFrame(monitorFrameRate);
+  document.addEventListener('visibilitychange',syncFrameMonitorVisibility);
+  syncFrameMonitorVisibility();
 }
 Object.assign(api,{
   start(){
