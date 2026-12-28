@@ -209,6 +209,8 @@ const UI_MOTION_SELECTOR = [
   '#typingIndicator',
   '#uploadProgress',
   '#replyPreview',
+  '#clipboardImagePreviewBox',
+  '#morseToolbar',
   '#linkPreviewInput',
   '#customModal',
   '.modal-overlay'
@@ -255,6 +257,11 @@ function playUiMotion(element, direction, kind, onFinish) {
   // Capture the rendered pose before cancelling: rapid toggles must reverse
   // from the current position, not jump back to a canned endpoint.
   const interrupted = animations.length && animations[0].playState === 'running';
+  const previousSurface = interrupted && animations[1]?.effect?.target;
+  const surfacePose = previousSurface ? (() => {
+    const style = getComputedStyle(previousSurface);
+    return { opacity: style.opacity, scale: style.scale === 'none' ? '1' : style.scale, translate: style.translate === 'none' ? '0px 0px' : style.translate };
+  })() : null;
   const pose = interrupted ? (() => {
     const style = getComputedStyle(element);
     return { opacity: style.opacity, scale: style.scale === 'none' ? '1' : style.scale, translate: style.translate === 'none' ? '0px 0px' : style.translate };
@@ -329,6 +336,10 @@ function playUiMotion(element, direction, kind, onFinish) {
     }
   }
 
+  // Keep nested dialog/sheet surfaces continuous during rapid reopen as well.
+  if (surfacePose && targets[1]?.element === previousSurface) {
+    targets[1].keyframes[0] = { ...targets[1].keyframes[0], ...surfacePose };
+  }
   let primaryAnimation = null;
   targets.forEach((target, index) => {
     const animation = target.element.animate(target.keyframes, {
