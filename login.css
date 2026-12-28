@@ -6807,14 +6807,14 @@ button,
 /* Motion identity: distinct, short gestures for search and reactions. */
 @media (prefers-reduced-motion: no-preference) {
   mark.search-current-match {
-    display: inline-block;
-    transform-origin: center bottom;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
     animation: bh-match-focus 420ms cubic-bezier(.2,.8,.2,1) backwards;
   }
   @keyframes bh-match-focus {
-    0% { scale: .9; box-shadow: 0 0 0 0 rgba(249,115,22,.4); }
-    55% { scale: 1.08; box-shadow: 0 0 0 6px rgba(249,115,22,0); }
-    100% { scale: 1; box-shadow: 0 0 0 0 rgba(249,115,22,0); }
+    0% { box-shadow: 0 0 0 0 rgba(249,115,22,.4); }
+    55% { box-shadow: 0 0 0 5px rgba(249,115,22,.08); }
+    100% { box-shadow: 0 0 0 0 rgba(249,115,22,0); }
   }
   .reaction-badge.user-reacted {
     animation: bh-reaction-pop 360ms cubic-bezier(.2,.8,.2,1) backwards;
@@ -6828,4 +6828,10 @@ button,
   }
   .search-result-item:active { scale: .98; }
   .message-action:active, .sidebar-toggle:active { scale: .92; }
+}
+
+/* Keyboard focus stays visible independently of animation. */
+.search-result-item:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
 }
