@@ -1851,7 +1851,6 @@ body.menu-open .scroll-to-bottom-btn {
   max-width: 400px;
   width: 90%;
   max-height: 70vh;
-  display: flex;
   flex-direction: column;
 }
 
@@ -4408,14 +4407,13 @@ html.bug-mode .bug-random-disturbance {
   background: var(--menu-bg);
   border-radius: 20px 20px 0 0;
   z-index: 2001;
-  transform: translateY(100%);
-  transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+  display: none;
   max-height: 80vh;
   overflow-y: auto;
 }
 
 .menu-container.show {
-  transform: translateY(0);
+  display: block;
 }
 
 .menu-header {
