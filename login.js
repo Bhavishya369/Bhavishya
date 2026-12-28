@@ -12218,11 +12218,39 @@ async function populateRecentChatsList() {
     renderMediaViewerItem(url, type);
   }
 
+  let mediaSlideCleanup = null;
   function showMediaViewerItem(index) {
-    if (index < 0 || index >= mediaViewerGallery.length) return;
-    mediaViewerIndex = index;
+    if (index < 0 || index >= mediaViewerGallery.length || index === mediaViewerIndex) return;
+    if (mediaSlideCleanup) mediaSlideCleanup();
+    const direction = index > mediaViewerIndex ? 1 : -1;
+    const oldStage = mediaViewerImageStage;
     const item = mediaViewerGallery[index];
+    const animate = oldStage && item.type === 'image' && mediaViewerZoomScale === 1 &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches && typeof oldStage.animate === 'function';
+    const outgoing = animate ? oldStage.cloneNode(true) : null;
+    const offset = oldStage ? getComputedStyle(oldStage).transform : 'none';
+    mediaViewerIndex = index;
     renderMediaViewerItem(item.url, item.type);
+    if (!outgoing || !mediaViewerImageStage) return;
+    const incoming = mediaViewerImageStage;
+    outgoing.setAttribute('aria-hidden', 'true');
+    outgoing.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:1;';
+    mediaViewerContent.appendChild(outgoing);
+    const timing = { duration: 280, easing: 'cubic-bezier(.22,.8,.25,1)' };
+    const exit = outgoing.animate([
+      { transform: offset === 'none' ? 'translate3d(0,0,0)' : offset, opacity: 1 },
+      { transform: `translate3d(${-direction * 100}%,0,0)`, opacity: 0.65 }
+    ], timing);
+    const enter = incoming.animate([
+      { transform: `translate3d(${direction * 75}%,0,0)`, opacity: 0.65 },
+      { transform: 'translate3d(0,0,0)', opacity: 1 }
+    ], timing);
+    const cleanup = () => {
+      exit.cancel(); enter.cancel(); outgoing.remove();
+      if (mediaSlideCleanup === cleanup) mediaSlideCleanup = null;
+    };
+    mediaSlideCleanup = cleanup;
+    enter.onfinish = cleanup;
   }
 
   function updateMediaViewerNavigation() {
@@ -12472,6 +12500,20 @@ async function populateRecentChatsList() {
     mediaViewerTouchStart = { x: touch.clientX, y: touch.clientY };
   }, { passive: true });
 
+  mediaViewerContent.addEventListener('touchmove', event => {
+    if (!mediaViewerTouchStart || !mediaViewerImageStage || mediaViewerZoomScale !== 1 ||
+        event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    const dx = touch.clientX - mediaViewerTouchStart.x;
+    const dy = touch.clientY - mediaViewerTouchStart.y;
+    if (Math.abs(dx) < Math.abs(dy) * 1.2) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (mediaSlideCleanup) mediaSlideCleanup();
+    const atEdge = (mediaViewerIndex === 0 && dx > 0) ||
+      (mediaViewerIndex === mediaViewerGallery.length - 1 && dx < 0);
+    mediaViewerImageStage.style.transform = `translate3d(${atEdge ? dx * 0.22 : dx}px,0,0)`;
+  }, { passive: true });
+
   mediaViewerContent.addEventListener('touchend', event => {
     if (!mediaViewerTouchStart) return;
 
@@ -12481,13 +12523,28 @@ async function populateRecentChatsList() {
     const touch = event.changedTouches[0];
     const deltaX = touch.clientX - start.x;
     const deltaY = touch.clientY - start.y;
-    if (Math.abs(deltaX) < 50 || Math.abs(deltaX) < Math.abs(deltaY) * 1.2) return;
-
-    showMediaViewerItem(mediaViewerIndex + (deltaX < 0 ? 1 : -1));
+    const next = mediaViewerIndex + (deltaX < 0 ? 1 : -1);
+    if (Math.abs(deltaX) < 50 || Math.abs(deltaX) < Math.abs(deltaY) * 1.2 ||
+        next < 0 || next >= mediaViewerGallery.length) {
+      resetMediaSwipe();
+      return;
+    }
+    showMediaViewerItem(next);
   }, { passive: true });
 
+  function resetMediaSwipe() {
+    const stage = mediaViewerImageStage;
+    if (!stage || !stage.style.transform) return;
+    const from = stage.style.transform;
+    stage.style.transform = '';
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches && stage.animate) {
+      stage.animate([{ transform: from }, { transform: 'translate3d(0,0,0)' }],
+        { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    }
+  }
   mediaViewerContent.addEventListener('touchcancel', () => {
     mediaViewerTouchStart = null;
+    resetMediaSwipe();
   }, { passive: true });
 
   mediaViewerPrevBtn.addEventListener('click', () => {
