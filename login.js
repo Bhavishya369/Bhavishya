@@ -6272,10 +6272,17 @@ async function initializeChatApp() {
     await saveSettingsToFirebase();
   });
 
+  // Coalesce scroll-driven UI work to one update per animation frame.
+  // Keep history loading separate so it cannot delay the scroll indicator.
+  let chatScrollFrame = 0;
   if (messagesDiv) {
     messagesDiv.addEventListener('scroll', () => {
-      updateScrollToBottomButton(true);
-    });
+      if (chatScrollFrame) return;
+      chatScrollFrame = window.requestAnimationFrame(() => {
+        chatScrollFrame = 0;
+        if (messagesDiv.isConnected) updateScrollToBottomButton(true);
+      });
+    }, { passive: true });
   }
   if (scrollToBottomBtn) {
     scrollToBottomBtn.addEventListener('click', (e) => {
@@ -10782,10 +10789,17 @@ async function populateRecentChatsList() {
     });
   }
 
+  let historyScrollFrame = 0;
   if (messagesDiv) {
     messagesDiv.addEventListener('scroll', () => {
-      if (messagesDiv.scrollTop <= 80) scheduleBackgroundHistoryLoad();
-    });
+      if (historyScrollFrame) return;
+      historyScrollFrame = window.requestAnimationFrame(() => {
+        historyScrollFrame = 0;
+        if (!document.hidden && messagesDiv.isConnected && messagesDiv.scrollTop <= 80) {
+          scheduleBackgroundHistoryLoad();
+        }
+      });
+    }, { passive: true });
   }
 
   function getOldestMessageKey(entries) {
