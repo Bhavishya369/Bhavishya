@@ -3043,17 +3043,17 @@ async function appendInitialMessages(snapshot, progressOptions = {}, orderedEntr
       // Collect candidates for marking as seen later in a batch
       initialSeenCandidates.push(key);
     }
-    if (!progressOptions.deferProfileImages && !profileImageCache.has(msg.name) && msg.name) {
-      getUserProfileImage(msg.name).then((imageUrl) => {
+    // Only group-leading incoming messages actually display an avatar.
+    // The shared profile subscription updates the cache and visible avatars.
+    if (!progressOptions.deferProfileImages && showAvatar && msg.name && !profileImageCache.has(msg.name)) {
+      getUserProfileImage(msg.name).then(imageUrl => {
         if (!imageUrl) return;
-        profileImageCache.set(msg.name, imageUrl);
         const avatarEl = messageDiv.querySelector('.message__avatar');
-        if (avatarEl) {
+        if (avatarEl && avatarEl.dataset.profileImage !== imageUrl) {
           applyProfileImageToAvatarElement(avatarEl, msg.name, imageUrl);
-          avatarEl.dataset.profileImage = imageUrl || '';
         }
       }).catch(() => {
-        profileImageCache.set(msg.name, null);
+        // Do not overwrite a newer profile value after a failed request.
       });
     }
     prevName = msg.name;
