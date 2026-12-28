@@ -4768,6 +4768,14 @@ function displaySearchResults(query) {
   searchResults.forEach((result, index) => {
     const item = document.createElement('div');
     item.className = 'search-result-item';
+    item.tabIndex = 0;
+    item.setAttribute('role', 'button');
+    item.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        navigateToSearchResult(index);
+      }
+    });
     const meta = document.createElement('div');
     meta.className = 'search-result-meta';
     meta.textContent = (result.element.querySelector('.message__sender')?.textContent || 'Message') + ' · ' + (index + 1);
