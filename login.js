@@ -4786,11 +4786,13 @@ function navigateToSearchResult(index) {
   searchResults.forEach(r => {
     r.mark.style.background = '#facc15';
     r.mark.style.outline = '';
+    r.mark.classList.remove('search-current-match');
   });
   currentSearchIndex = index;
   const result = searchResults[index];
   result.mark.style.background = '#fb923c';
   result.mark.style.outline = '2px solid #f97316';
+  result.mark.classList.add('search-current-match');
   document.getElementById('searchResults').style.display = 'none';
   const overlay = document.getElementById('searchOverlay');
   overlay.classList.add('search-navigating');
