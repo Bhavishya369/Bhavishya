@@ -4677,130 +4677,107 @@ async function sendVoiceMessage(audioBlob) {
   }
 }
 
-// Search messages
+// Search messages: one result per occurrence, including repeated words in a message.
+let messengerSearchMarks = [];
+function clearMessengerSearchMarks() {
+  document.querySelectorAll('mark[data-messenger-search]').forEach(mark => {
+    const parent = mark.parentNode;
+    mark.replaceWith(document.createTextNode(mark.textContent));
+    parent.normalize();
+  });
+  messengerSearchMarks = [];
+}
 function searchMessages(query) {
+  clearMessengerSearchMarks();
   searchResults = [];
   currentSearchIndex = -1;
-  
-  const messages = document.querySelectorAll('.message');
-  query = query.toLowerCase().trim();
-  
-  if (!query) {
-    document.getElementById('searchResults').innerHTML = '';
-    document.getElementById('searchClearBtn').style.display = 'none';
-    return;
-  }
-  
-  messages.forEach((message, index) => {
+  query = query.trim();
+  const results = document.getElementById('searchResults');
+  results.replaceChildren();
+  document.getElementById('searchClearBtn').style.display = query ? 'block' : 'none';
+  updateMessengerSearchCount();
+  if (!query) return;
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(escaped, 'gi');
+  document.querySelectorAll('.message').forEach((message, index) => {
     const content = message.querySelector('.message__content');
-    const sender = message.querySelector('.message__sender');
-    
-    if (content && sender) {
-      const text = content.textContent.toLowerCase();
-      const senderText = sender.textContent.toLowerCase();
-      
-      if (text.includes(query) || senderText.includes(query)) {
-        searchResults.push({
-          element: message,
-          index: index
-        });
-      }
-    }
+    if (!content) return;
+    const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach(node => {
+      const value = node.nodeValue;
+      regex.lastIndex = 0;
+      const matches = [...value.matchAll(regex)];
+      if (!matches.length) return;
+      const fragment = document.createDocumentFragment();
+      let last = 0;
+      matches.forEach(match => {
+        fragment.append(document.createTextNode(value.slice(last, match.index)));
+        const mark = document.createElement('mark');
+        mark.dataset.messengerSearch = 'true';
+        mark.style.cssText = 'background:#facc15;color:#171717;border-radius:3px;';
+        mark.textContent = match[0];
+        fragment.append(mark);
+        searchResults.push({element:message, mark, index});
+        last = match.index + match[0].length;
+      });
+      fragment.append(document.createTextNode(value.slice(last)));
+      node.replaceWith(fragment);
+    });
   });
-  
+  messengerSearchMarks = searchResults.map(r => r.mark);
   displaySearchResults(query);
-  document.getElementById('searchClearBtn').style.display = 'block';
 }
-
-// Display search results
+function updateMessengerSearchCount() {
+  const count = document.getElementById('messengerSearchCount');
+  if (count) count.textContent = searchResults.length ? (currentSearchIndex + 1) + '/' + searchResults.length : '0/0';
+  ['messengerSearchUp','messengerSearchDown'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.disabled = !searchResults.length;
+  });
+}
 function displaySearchResults(query) {
-  const resultsContainer = document.getElementById('searchResults');
-  resultsContainer.innerHTML = '';
-  
-  if (searchResults.length === 0) {
-    resultsContainer.innerHTML = '<div style="padding: 20px; text-align: center; color: var(--text-secondary);">No results found</div>';
+  const container = document.getElementById('searchResults');
+  container.replaceChildren();
+  if (!searchResults.length) {
+    container.textContent = 'No results found';
     return;
   }
-  
   searchResults.forEach((result, index) => {
-    const message = result.element;
-    const contentEl = message.querySelector('.message__content');
-    const senderEl = message.querySelector('.message__sender');
-    const timeEl = message.querySelector('.message__time');
-    const content = contentEl ? contentEl.textContent : '';
-    const sender = senderEl ? senderEl.textContent : 'Unknown';
-    const time = timeEl ? timeEl.textContent : '';
-    
-    // Highlight search term
-    let highlightedContent = content;
-    const regex = new RegExp(`(${query})`, 'gi');
-    highlightedContent = highlightedContent.replace(regex, '<span class="search-highlight">$1</span>');
-    
-    const resultItem = document.createElement('div');
-    resultItem.className = 'search-result-item';
-    resultItem.dataset.index = index;
-    resultItem.innerHTML = `
-      <div class="search-result-meta">
-        <span>${sender}</span>
-        <span>${time}</span>
-      </div>
-      <div class="search-result-text">${highlightedContent}</div>
-    `;
-    
-    resultItem.addEventListener('click', () => {
-      navigateToSearchResult(index);
-    });
-    
-    resultsContainer.appendChild(resultItem);
+    const item = document.createElement('div');
+    item.className = 'search-result-item';
+    const meta = document.createElement('div');
+    meta.className = 'search-result-meta';
+    meta.textContent = (result.element.querySelector('.message__sender')?.textContent || 'Message') + ' · ' + (index + 1);
+    const preview = document.createElement('div');
+    preview.className = 'search-result-text';
+    const content = result.element.querySelector('.message__content').textContent;
+    preview.textContent = content;
+    item.append(meta, preview);
+    item.addEventListener('click', () => navigateToSearchResult(index));
+    container.append(item);
   });
 }
-
-// Navigate to search result
 function navigateToSearchResult(index) {
-  if (index < 0 || index >= searchResults.length) return;
-  
-  // Remove previous highlight
-  searchResults.forEach(result => {
-    result.element.style.backgroundColor = '';
+  if (!searchResults.length) return;
+  index = (index + searchResults.length) % searchResults.length;
+  searchResults.forEach(r => {
+    r.mark.style.background = '#facc15';
+    r.mark.style.outline = '';
   });
-  
-  // Highlight current result
-  const result = searchResults[index];
-  result.element.style.backgroundColor = 'rgba(124, 58, 237, 0.3)';
-  
-  // Scroll into view with a slight delay to ensure smooth scrolling
-  setTimeout(() => {
-    result.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, 100);
-  
   currentSearchIndex = index;
-  
-  // Highlight result item
-  document.querySelectorAll('.search-result-item').forEach((item, i) => {
-    if (i === index) {
-      item.style.backgroundColor = 'rgba(124, 58, 237, 0.1)';
-    } else {
-      item.style.backgroundColor = '';
-    }
-  });
-
-  // Close the search UI so user is taken to the message
-  try {
-    const searchContainerEl = document.getElementById('searchContainer');
-    const searchOverlayEl = document.getElementById('searchOverlay');
-    if (searchContainerEl) searchContainerEl.classList.remove('show');
-    if (searchOverlayEl) {
-      setTimeout(() => { searchOverlayEl.style.display = 'none'; }, 250);
-    }
-  } catch (e) {
-    console.warn('Failed to close search UI', e);
-  }
-
-  // Focus messages container to ensure keyboard/scroll context
-  try {
-    const msgs = document.getElementById('messages');
-    if (msgs) msgs.focus();
-  } catch (e) {}
+  const result = searchResults[index];
+  result.mark.style.background = '#fb923c';
+  result.mark.style.outline = '2px solid #f97316';
+  document.getElementById('searchResults').style.display = 'none';
+  const overlay = document.getElementById('searchOverlay');
+  overlay.style.background = 'transparent';
+  overlay.style.pointerEvents = 'none';
+  overlay.style.backdropFilter = 'none';
+  document.getElementById('searchContainer').style.paddingBottom = '0';
+  updateMessengerSearchCount();
+  result.mark.scrollIntoView({behavior:'smooth', block:'center', inline:'nearest'});
 }
 
 // Fetch link preview data
@@ -12612,62 +12589,62 @@ async function populateRecentChatsList() {
     }
   });
 
-  // Search GUI
+  // Search GUI: keep the search bar visible while navigating matches.
+  const searchNav = document.createElement('div');
+  searchNav.style.cssText = 'display:flex;align-items:center;gap:4px;flex-shrink:0;';
+  const searchCount = document.createElement('span');
+  searchCount.id = 'messengerSearchCount';
+  searchCount.style.cssText = 'font-size:12px;color:var(--text-secondary);white-space:nowrap;';
+  searchNav.append(searchCount);
+  [['messengerSearchUp','Previous match','↑',-1],['messengerSearchDown','Next match','↓',1]].forEach(([id,label,icon,step]) => {
+    const button = document.createElement('button');
+    button.id = id;
+    button.type = 'button';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.textContent = icon;
+    button.style.cssText = 'background:transparent;border:0;color:var(--text-primary);font-size:20px;cursor:pointer;padding:4px 8px;';
+    button.addEventListener('click', () => navigateToSearchResult(currentSearchIndex < 0 ? 0 : currentSearchIndex + step));
+    searchNav.append(button);
+  });
+  searchInput.parentElement.append(searchNav);
   searchBtn.addEventListener('click', () => {
     searchOverlay.style.display = 'block';
+    searchOverlay.style.background = '';
+    searchOverlay.style.pointerEvents = '';
+    searchOverlay.style.backdropFilter = '';
+    searchResultsContainer.style.display = '';
+    searchContainer.style.paddingBottom = '';
     searchContainer.classList.add('show');
+    searchMessages(searchInput.value);
     searchInput.focus();
   });
-
   searchBackBtn.addEventListener('click', () => {
     searchContainer.classList.remove('show');
-    setTimeout(() => {
-      searchOverlay.style.display = 'none';
-    }, 300);
-    
-    // Clear highlights
-    searchResults.forEach(result => {
-      result.element.style.backgroundColor = '';
-    });
-  });
-
-  searchInput.addEventListener('input', () => {
-    searchMessages(searchInput.value);
-  });
-  
-  searchInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      if (searchResults.length > 0) {
-        if (currentSearchIndex < 0) {
-          navigateToSearchResult(0);
-        } else if (currentSearchIndex < searchResults.length - 1) {
-          navigateToSearchResult(currentSearchIndex + 1);
-        } else {
-          navigateToSearchResult(0);
-        }
-      }
-      e.preventDefault();
-    }
-  });
-
-  searchClearBtn.addEventListener('click', () => {
+    searchOverlay.style.display = 'none';
     searchInput.value = '';
     searchMessages('');
   });
-
-  // Keyboard navigation for search
-  searchInput.addEventListener('keydown', (e) => {
+  searchInput.addEventListener('input', () => {
+    searchResultsContainer.style.display = '';
+    searchOverlay.style.background = '';
+    searchOverlay.style.pointerEvents = '';
+    searchOverlay.style.backdropFilter = '';
+    searchContainer.style.paddingBottom = '';
+    searchMessages(searchInput.value);
+  });
+  searchInput.addEventListener('keydown', e => {
     if (e.key === 'Enter') {
-      if (searchResults.length > 0) {
-        if (currentSearchIndex < searchResults.length - 1) {
-          navigateToSearchResult(currentSearchIndex + 1);
-        } else {
-          navigateToSearchResult(0);
-        }
-      }
+      e.preventDefault();
+      navigateToSearchResult(currentSearchIndex < 0 ? 0 : currentSearchIndex + (e.shiftKey ? -1 : 1));
     } else if (e.key === 'Escape') {
       searchBackBtn.click();
     }
+  });
+  searchClearBtn.addEventListener('click', () => {
+    searchInput.value = '';
+    searchInput.dispatchEvent(new Event('input'));
+    searchInput.focus();
   });
 
   // Send message on Enter key (Shift+Enter for new line)
