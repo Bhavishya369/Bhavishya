@@ -12202,7 +12202,8 @@ async function populateRecentChatsList() {
         entries.forEach(entry => {
           if (!entry.isIntersecting) return;
           const image = entry.target;
-          image.fetchPriority = 'high';
+          // Gallery thumbnails are secondary to the actively viewed media.
+          image.fetchPriority = 'low';
           image.src = image.dataset.thumbnailUrl;
           delete image.dataset.thumbnailUrl;
           observer.unobserve(image);
@@ -12212,6 +12213,8 @@ async function populateRecentChatsList() {
       pendingThumbnails.forEach(image => observer.observe(image));
     } else {
       pendingThumbnails.forEach(image => {
+        image.loading = 'lazy';
+        image.fetchPriority = 'low';
         image.src = image.dataset.thumbnailUrl;
         delete image.dataset.thumbnailUrl;
       });
@@ -12240,7 +12243,7 @@ async function populateRecentChatsList() {
     const oldStage = mediaViewerImageStage;
     const item = mediaViewerGallery[index];
     const animate = oldStage && item.type === 'image' && mediaViewerZoomScale === 1 &&
-      !window.matchMedia('(prefers-reduced-motion: reduce)').matches && typeof oldStage.animate === 'function';
+      !UI_MOTION_PREFERENCE.matches && typeof oldStage.animate === 'function';
     const outgoing = animate ? oldStage.cloneNode(true) : null;
     const offset = oldStage ? getComputedStyle(oldStage).transform : 'none';
     mediaViewerIndex = index;
