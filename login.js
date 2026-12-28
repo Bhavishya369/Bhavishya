@@ -217,7 +217,7 @@ const UI_MOTION_SELECTOR = [
 ].join(',');
 const UI_MOTION_STATES = new WeakMap();
 const UI_MOTION_OBSERVERS = [];
-const UI_MOTION_REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const UI_MOTION_PREFERENCE = window.matchMedia('(prefers-reduced-motion: reduce)');
 const UI_MOTION_ENTER_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const UI_MOTION_EXIT_EASING = 'cubic-bezier(0.4, 0, 1, 1)';
 
@@ -270,7 +270,7 @@ function playUiMotion(element, direction, kind, onFinish) {
   state.animations = [];
   UI_MOTION_STATES.set(element, state);
 
-  if (UI_MOTION_REDUCED || typeof element.animate !== 'function') {
+  if (UI_MOTION_PREFERENCE.matches || typeof element.animate !== 'function') {
     if (onFinish) onFinish();
     return;
   }
@@ -353,6 +353,13 @@ function playUiMotion(element, direction, kind, onFinish) {
 
   if (primaryAnimation && onFinish) {
     primaryAnimation.onfinish = onFinish;
+  } else if (primaryAnimation) {
+    // Release completed entrance effects so later gestures own the surface.
+    primaryAnimation.onfinish = () => {
+      if (state.animations[0] !== primaryAnimation) return;
+      state.animations.forEach(animation => animation.cancel());
+      state.animations = [];
+    };
   }
 }
 
@@ -421,7 +428,7 @@ function syncUiMotionElement(element) {
   }
   const complete = () => finishUiMotionHide(element, state, generation);
   playUiMotion(element, 'exit', getUiMotionKind(element), complete);
-  if (UI_MOTION_REDUCED || typeof element.animate !== 'function') {
+  if (UI_MOTION_PREFERENCE.matches || typeof element.animate !== 'function') {
     complete();
   }
 }
@@ -442,6 +449,21 @@ function observeUiMotionElement(element) {
 }
 
 document.querySelectorAll(UI_MOTION_SELECTOR).forEach(observeUiMotionElement);
+
+// Apply a changed OS accessibility preference without requiring a reload.
+UI_MOTION_PREFERENCE.addEventListener?.('change', event => {
+  if (!event.matches) return;
+  document.querySelectorAll(UI_MOTION_SELECTOR).forEach(element => {
+    const state = UI_MOTION_STATES.get(element);
+    if (!state?.animations.length) return;
+    if (state.phase === 'exiting') {
+      finishUiMotionHide(element, state, state.generation);
+    } else {
+      state.animations.forEach(animation => animation.cancel());
+      state.animations = [];
+    }
+  });
+});
 
 let username = '';
 let userId = '';
