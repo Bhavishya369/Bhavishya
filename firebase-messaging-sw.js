@@ -1,6 +1,6 @@
 importScripts('https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/9.6.1/firebase-messaging-compat.js');
-importScripts('./site-cache-worker.js?v=7');
+importScripts('./site-cache-worker.js?v=8');
 
 const firebaseConfig = {
   apiKey: "AIzaSyAnRpupObYmukI2-VfsVmxL4UTfFF7xSCg",
