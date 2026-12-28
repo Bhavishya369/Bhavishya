@@ -6835,3 +6835,18 @@ button,
   outline: 2px solid var(--accent-color);
   outline-offset: -2px;
 }
+
+/* Realtime updates must not replay a reaction's entrance on unrelated changes. */
+@media (prefers-reduced-motion: no-preference) {
+  .reaction-badge.user-reacted:not(.reaction-changed) { animation: none; }
+  .reaction-badge.reaction-changed .reaction-emoji {
+    display: inline-block;
+    animation: bh-emoji-spark 420ms cubic-bezier(.2,.8,.2,1) backwards;
+  }
+  @keyframes bh-emoji-spark {
+    0% { scale: .65; rotate: -12deg; }
+    45% { scale: 1.2; rotate: 7deg; }
+    75% { scale: .97; rotate: -2deg; }
+    100% { scale: 1; rotate: 0deg; }
+  }
+}
