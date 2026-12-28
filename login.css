@@ -6728,3 +6728,59 @@ button,
     to { opacity: 1; translate: 0 0; }
   }
 }
+
+/* Bhavishya motion / session 3: floating tools, tactile media and composer.
+   Animate only on entry; keep media zoom and drag transforms independent. */
+@media (prefers-reduced-motion: no-preference) {
+  .emoji-picker.show {
+    animation: bh-emoji-dock 320ms cubic-bezier(.18,.8,.25,1.12) backwards;
+    transform-origin: bottom center;
+  }
+  @keyframes bh-emoji-dock {
+    from { opacity: 0; translate: 0 18px; scale: .96; }
+    75% { opacity: 1; translate: 0 -2px; scale: 1.005; }
+    to { opacity: 1; translate: 0 0; scale: 1; }
+  }
+  .media-viewer[style*="display: flex"] .media-viewer-header {
+    animation: bh-viewer-header 300ms var(--motion-out) backwards;
+  }
+  @keyframes bh-viewer-header {
+    from { opacity: 0; translate: 0 -12px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+  .media-viewer[style*="display: flex"] .media-viewer-content {
+    animation: bh-media-reveal 340ms var(--motion-out) backwards;
+  }
+  @keyframes bh-media-reveal {
+    from { opacity: 0; scale: .97; }
+    to { opacity: 1; scale: 1; }
+  }
+  .media-gallery-item img {
+    transition: scale 240ms var(--motion-out);
+  }
+  .media-gallery-item:active img { scale: .96; }
+  .emoji-item, .emoji-tab, .emoji-category {
+    transition: background-color 150ms var(--motion-out),
+      scale 170ms cubic-bezier(.2,.8,.3,1.2);
+  }
+  .emoji-item:active { scale: .86; }
+  .emoji-tab:active, .emoji-category:active { scale: .94; }
+  .input-wrapper {
+    transition: background-color 180ms var(--motion-out),
+      box-shadow 180ms var(--motion-out);
+  }
+  .input-wrapper:focus-within {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 22%, transparent);
+  }
+  .input-tool, .media-viewer-action-btn, .media-viewer-nav, .reply-cancel {
+    transition: background-color 160ms var(--motion-out),
+      color 160ms var(--motion-out), scale 170ms cubic-bezier(.2,.8,.3,1.2);
+  }
+  .input-tool:active, .media-viewer-action-btn:active,
+  .media-viewer-nav:active, .reply-cancel:active { scale: .9; }
+  .reply-preview { animation: bh-reply-lift 240ms var(--motion-out) backwards; }
+  @keyframes bh-reply-lift {
+    from { opacity: 0; translate: 0 8px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+}
