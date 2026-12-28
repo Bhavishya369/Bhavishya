@@ -6614,7 +6614,7 @@ button,
   .message.received { --message-enter-x: -7px; }
   .message.sent { --message-enter-x: 7px; }
   .message:not(.message--initial-render) {
-    animation: message-arrive 240ms cubic-bezier(.22, 1, .36, 1) both;
+    animation: message-arrive 240ms cubic-bezier(.22, 1, .36, 1) backwards;
   }
   @keyframes message-arrive {
     from { opacity: 0; transform: translate(var(--message-enter-x, 0px), 8px) scale(.99); }
