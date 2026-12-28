@@ -6607,3 +6607,26 @@ button,
     scroll-behavior: auto !important;
   }
 }
+
+/* Motion review: incoming and outgoing messages retain their spatial origin.
+   Initial history remains unanimated via .message--initial-render. */
+@media (prefers-reduced-motion: no-preference) {
+  .message.received { --message-enter-x: -7px; }
+  .message.sent { --message-enter-x: 7px; }
+  .message:not(.message--initial-render) {
+    animation: message-arrive 240ms cubic-bezier(.22, 1, .36, 1) both;
+  }
+  @keyframes message-arrive {
+    from { opacity: 0; transform: translate(var(--message-enter-x, 0px), 8px) scale(.99); }
+    to { opacity: 1; transform: translate(0, 0) scale(1); }
+  }
+  .message.swipe-reply, .message-selected {
+    animation: none;
+  }
+  .menu-container, #exportMenuContainer {
+    transform-origin: center bottom;
+  }
+  .emoji-picker, .reaction-picker-modal {
+    transform-origin: bottom center;
+  }
+}
