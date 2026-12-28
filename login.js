@@ -4796,7 +4796,7 @@ function navigateToSearchResult(index) {
   overlay.classList.add('search-navigating');
   document.getElementById('searchContainer').style.paddingBottom = '0';
   updateMessengerSearchCount();
-  requestAnimationFrame(() => result.mark.scrollIntoView({behavior:'smooth', block:'center', inline:'nearest'}));
+  requestAnimationFrame(() => result.mark.scrollIntoView({behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block:'center', inline:'nearest'}));
 }
 
 // Fetch link preview data
@@ -14592,7 +14592,7 @@ async function populateRecentChatsList() {
   window.scrollToMessage = function(messageId) {
     const messageDiv = document.querySelector(`[data-id="${messageId}"]`);
     if (messageDiv) {
-      messageDiv.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      messageDiv.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' });
       messageDiv.style.backgroundColor = 'rgba(124, 58, 237, 0.3)';
       setTimeout(() => {
         messageDiv.style.backgroundColor = '';
