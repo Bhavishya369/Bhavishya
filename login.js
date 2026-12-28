@@ -5456,6 +5456,10 @@ function renderMessageReactions(messageKey, reactions, messageDiv = document.que
   const reactionsContainer = messageDiv?.querySelector('.message__reactions');
   if (!reactionsContainer) return;
 
+  // Only animate changed reactions, not every realtime refresh.
+  const previousReactions = new Map(Array.from(reactionsContainer.querySelectorAll('.reaction-badge[data-reaction]'), badge => [badge.dataset.reaction, badge.dataset.reactionState]));
+  const hadReactions = reactionsContainer.dataset.rendered === 'true';
+  reactionsContainer.dataset.rendered = 'true';
   reactionsContainer.innerHTML = '';
   const reactionGroups = Object.entries(reactions || {}).filter(([, users]) => Array.isArray(users) && users.length > 0);
   const previewGroups = reactionGroups.length > 2
@@ -5466,7 +5470,10 @@ function renderMessageReactions(messageKey, reactions, messageDiv = document.que
     const isCurrentUserReacted = users.includes(`${username}:${userId}`);
     const badge = document.createElement('button');
     badge.type = 'button';
-    badge.className = `reaction-badge ${isCurrentUserReacted ? 'user-reacted' : ''}`;
+    badge.dataset.reaction = emoji;
+    badge.dataset.reactionState = JSON.stringify([users.length, isCurrentUserReacted]);
+    if (hadReactions && previousReactions.get(emoji) !== badge.dataset.reactionState) badge.classList.add('reaction-changed');
+    badge.className = `reaction-badge ${isCurrentUserReacted ? 'user-reacted' : ''} ${hadReactions && previousReactions.get(emoji) !== badge.dataset.reactionState ? 'reaction-changed' : ''}`;
     badge.setAttribute('aria-label', `${emoji}, ${users.length} ${users.length === 1 ? 'reaction' : 'reactions'}`);
 
     const reactionEmoji = document.createElement('span');
