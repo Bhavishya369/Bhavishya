@@ -987,7 +987,7 @@ function monitorFrameRate(now){
     monitorFrameCount=0;
     monitorLongFrames=0;
   }
-  monitorFrame=requestAnimationFrame(monitorFrameRate);
+  if(!done&&!minimalMode&&!document.hidden)monitorFrame=requestAnimationFrame(monitorFrameRate);
 }
 function startFrameRateMonitor(){
   const connection=navigator.connection||navigator.mozConnection||navigator.webkitConnection;
