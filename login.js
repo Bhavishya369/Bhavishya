@@ -188,6 +188,7 @@ let tusClientPromise = null;
 let emailJsClientPromise = null;
 
 const UI_MOTION_SELECTOR = [
+  '.chat__sidebar',
   '#backgroundHistoryProgress',
   '#scrollToBottomBtn',
   '#menuOverlay',
@@ -251,6 +252,13 @@ function getUiMotionKind(element) {
 function playUiMotion(element, direction, kind, onFinish) {
   const state = UI_MOTION_STATES.get(element) || {};
   const animations = state.animations || [];
+  // Capture the rendered pose before cancelling: rapid toggles must reverse
+  // from the current position, not jump back to a canned endpoint.
+  const interrupted = animations.length && animations[0].playState === 'running';
+  const pose = interrupted ? (() => {
+    const style = getComputedStyle(element);
+    return { opacity: style.opacity, scale: style.scale === 'none' ? '1' : style.scale, translate: style.translate === 'none' ? '0px 0px' : style.translate };
+  })() : null;
   animations.forEach(animation => animation.cancel());
   state.animations = [];
   UI_MOTION_STATES.set(element, state);
@@ -263,9 +271,9 @@ function playUiMotion(element, direction, kind, onFinish) {
   const opening = direction === 'enter';
   const duration = kind === 'overlay' ? (opening ? 220 : 180)
     : kind === 'circle' ? (opening ? 360 : 300)
-      : kind === 'sheet' ? (opening ? 400 : 320)
+      : kind === 'sheet' ? (opening ? 300 : 220)
         : kind === 'drawer' ? (opening ? 360 : 280)
-        : opening ? 360 : 260;
+        : opening ? 260 : 190;
   let frames;
   if (kind === 'overlay') {
     frames = opening ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }];
@@ -275,7 +283,7 @@ function playUiMotion(element, direction, kind, onFinish) {
       : [{ opacity: 1, scale: 1, translate: '0px 0px' }, { opacity: 0, scale: 0.04, translate: '0px 5px' }];
   } else if (kind === 'sheet') {
     const fullHeightSheet = element.matches('#menuContainer, #exportMenuContainer');
-    const sheetOffset = fullHeightSheet ? '0px 0px' : '0px 42px';
+    const sheetOffset = fullHeightSheet ? '0px 24px' : '0px 32px';
     frames = opening
       ? [{ opacity: 0, scale: 0.98, translate: sheetOffset }, { opacity: 1, scale: 1, translate: '0px 0px' }]
       : [{ opacity: 1, scale: 1, translate: '0px 0px' }, { opacity: 0, scale: 0.97, translate: sheetOffset }];
@@ -297,6 +305,7 @@ function playUiMotion(element, direction, kind, onFinish) {
       : [{ opacity: 1, scale: 1, translate: '0px 0px' }, { opacity: 0, scale: 0.82, translate: '0px 8px' }];
   }
 
+  if (pose) frames[0] = { ...frames[0], ...pose };
   const targets = [{ element, keyframes: frames }];
   if (kind === 'dialog') {
     const surface = element.querySelector('.modal, .media-gallery-dialog, .profile-preview-card, .editor-container, .media-viewer-content, .video-editor-player, .modal-content');
