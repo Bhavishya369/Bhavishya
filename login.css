@@ -6545,3 +6545,67 @@ button,
   #searchContainer .messenger-search-nav-button { width: 28px; height: 28px; }
   #searchContainer .search-back { flex-basis: 32px; width: 32px; }
 }
+
+
+/* Messenger motion system: small, spatially consistent feedback.
+   Visibility and positioning remain owned by the existing components. */
+:root {
+  --motion-tap: 110ms;
+  --motion-quick: 170ms;
+  --motion-settle: 240ms;
+  --motion-out: cubic-bezier(.22, 1, .36, 1);
+  --motion-in: cubic-bezier(.4, 0, 1, 1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .action-btn, .input-tool, .menu-close, .modal-btn, .settings-btn,
+  .search-back, .search-clear, .emoji-category, .emoji-tab, .emoji-item,
+  .reaction-option, .reaction-badge, .message-action, .reply-cancel,
+  .media-viewer-action-btn, .media-viewer-nav, .media-viewer-zoom-btn,
+  .morse-key, .bg-option, .sidebar-toggle {
+    transition: background-color var(--motion-quick) var(--motion-out),
+      color var(--motion-quick) var(--motion-out),
+      box-shadow var(--motion-quick) var(--motion-out),
+      scale var(--motion-tap) var(--motion-out);
+  }
+  .action-btn:active, .input-tool:active, .menu-close:active, .modal-btn:active,
+  .settings-btn:active, .search-back:active, .search-clear:active,
+  .emoji-category:active, .emoji-tab:active, .emoji-item:active,
+  .reaction-option:active, .reaction-badge:active, .message-action:active,
+  .reply-cancel:active, .media-viewer-action-btn:active, .media-viewer-nav:active,
+  .media-viewer-zoom-btn:active, .morse-key:active, .bg-option:active {
+    scale: .95;
+  }
+  .menu-item, .reaction-user-item, .search-result-item {
+    transition: background-color var(--motion-quick) var(--motion-out);
+  }
+  .message__actions {
+    transition: opacity var(--motion-quick) var(--motion-out),
+      transform var(--motion-quick) var(--motion-out), visibility var(--motion-quick);
+  }
+  .voice-message .voice-audio-element, .file-message, .media-message,
+  .link-preview, .message__avatar {
+    transition: transform var(--motion-quick) var(--motion-out),
+      background-color var(--motion-quick) var(--motion-out);
+  }
+  .media-viewer-content img, .media-viewer-content video {
+    transition: transform var(--motion-settle) var(--motion-out);
+  }
+  .better-ui-preview__window, .better-ui-preview__message {
+    transition: background-color var(--motion-quick) var(--motion-out),
+      border-color var(--motion-quick) var(--motion-out),
+      box-shadow var(--motion-quick) var(--motion-out);
+  }
+  .sidebar__title, .sidebar__section, .menu-header, .emoji-header,
+  .reaction-picker-header, .media-gallery-header, .media-viewer-header {
+    transition: background-color var(--motion-quick) var(--motion-out),
+      color var(--motion-quick) var(--motion-out);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
