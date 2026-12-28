@@ -4773,12 +4773,10 @@ function navigateToSearchResult(index) {
   result.mark.style.outline = '2px solid #f97316';
   document.getElementById('searchResults').style.display = 'none';
   const overlay = document.getElementById('searchOverlay');
-  overlay.style.background = 'transparent';
-  overlay.style.pointerEvents = 'none';
-  overlay.style.backdropFilter = 'none';
+  overlay.classList.add('search-navigating');
   document.getElementById('searchContainer').style.paddingBottom = '0';
   updateMessengerSearchCount();
-  result.mark.scrollIntoView({behavior:'smooth', block:'center', inline:'nearest'});
+  requestAnimationFrame(() => result.mark.scrollIntoView({behavior:'smooth', block:'center', inline:'nearest'}));
 }
 
 // Fetch link preview data
@@ -12592,7 +12590,7 @@ async function populateRecentChatsList() {
 
   // Search GUI: keep the search bar visible while navigating matches.
   const searchNav = document.createElement('div');
-  searchNav.style.cssText = 'display:flex;align-items:center;gap:4px;flex-shrink:0;';
+  searchNav.className = 'messenger-search-nav';
   const searchCount = document.createElement('span');
   searchCount.id = 'messengerSearchCount';
   searchCount.style.cssText = 'font-size:12px;color:var(--text-secondary);white-space:nowrap;';
@@ -12604,13 +12602,14 @@ async function populateRecentChatsList() {
     button.title = label;
     button.setAttribute('aria-label', label);
     button.textContent = icon;
-    button.style.cssText = 'background:transparent;border:0;color:var(--text-primary);font-size:20px;cursor:pointer;padding:4px 8px;';
+    button.className = 'messenger-search-nav-button';
     button.addEventListener('click', () => navigateToSearchResult(currentSearchIndex < 0 ? 0 : currentSearchIndex + step));
     searchNav.append(button);
   });
   searchInput.parentElement.append(searchNav);
   searchBtn.addEventListener('click', () => {
     searchOverlay.style.display = 'block';
+    searchOverlay.classList.remove('search-navigating');
     searchOverlay.style.background = '';
     searchOverlay.style.pointerEvents = '';
     searchOverlay.style.backdropFilter = '';
@@ -12622,12 +12621,14 @@ async function populateRecentChatsList() {
   });
   searchBackBtn.addEventListener('click', () => {
     searchContainer.classList.remove('show');
+    searchOverlay.classList.remove('search-navigating');
     searchOverlay.style.display = 'none';
     searchInput.value = '';
     searchMessages('');
   });
   searchInput.addEventListener('input', () => {
     searchResultsContainer.style.display = '';
+    searchOverlay.classList.remove('search-navigating');
     searchOverlay.style.background = '';
     searchOverlay.style.pointerEvents = '';
     searchOverlay.style.backdropFilter = '';
