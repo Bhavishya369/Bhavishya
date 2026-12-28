@@ -6473,3 +6473,75 @@ button,
 
 
 
+
+
+/* Keep the chat readable after selecting a search match. */
+#searchOverlay.search-navigating {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
+}
+#searchContainer {
+  box-sizing: border-box;
+  max-height: 100dvh;
+}
+#searchContainer .search-header {
+  margin-bottom: 0;
+}
+#searchContainer:has(#searchResults:not([style*="display: none"])) .search-header {
+  margin-bottom: 12px;
+}
+#searchContainer .search-input-wrapper {
+  min-width: 0;
+  gap: 4px;
+}
+#searchContainer .search-input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+}
+.messenger-search-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+#searchContainer .messenger-search-nav-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 50%;
+  background: var(--secondary-bg);
+  color: var(--text-primary);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+#searchContainer .messenger-search-nav-button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+#searchContainer .messenger-search-nav-button:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+#searchContainer .search-header,
+#searchContainer .search-input-wrapper {
+  box-sizing: border-box;
+}
+#searchContainer .search-back {
+  flex: 0 0 40px;
+}
+@media (max-width: 480px) {
+  #searchContainer { padding: 8px; }
+  #searchContainer .search-header { gap: 4px; }
+  #searchContainer .search-input-wrapper { padding: 0 5px; }
+  #searchContainer .messenger-search-nav-button { width: 28px; height: 28px; }
+  #searchContainer .search-back { flex-basis: 32px; width: 32px; }
+}
