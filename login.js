@@ -290,10 +290,10 @@ function playUiMotion(element, direction, kind, onFinish) {
       : [{ opacity: 1, scale: 1, translate: '0px 0px' }, { opacity: 0, scale: 0.04, translate: '0px 5px' }];
   } else if (kind === 'sheet') {
     const fullHeightSheet = element.matches('#menuContainer, #exportMenuContainer');
-    const sheetOffset = fullHeightSheet ? '0px 24px' : '0px 32px';
+    const sheetOffset = fullHeightSheet ? '0px 100%' : '0px 24px';
     frames = opening
-      ? [{ opacity: 0, scale: 0.98, translate: sheetOffset }, { opacity: 1, scale: 1, translate: '0px 0px' }]
-      : [{ opacity: 1, scale: 1, translate: '0px 0px' }, { opacity: 0, scale: 0.97, translate: sheetOffset }];
+      ? [{ opacity: 0, scale: fullHeightSheet ? 1 : 0.98, translate: sheetOffset }, { opacity: 1, scale: 1, translate: '0px 0px' }]
+      : [{ opacity: 1, scale: 1, translate: '0px 0px' }, { opacity: 0, scale: fullHeightSheet ? 1 : 0.97, translate: sheetOffset }];
   } else if (kind === 'search') {
     frames = opening
       ? [{ opacity: 0, translate: '0px -28px' }, { opacity: 1, translate: '0px 0px' }]
