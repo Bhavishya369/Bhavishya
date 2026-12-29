@@ -12122,30 +12122,61 @@ async function populateRecentChatsList() {
   });
 
   // Open media viewer - UPDATED WITH BACK BUTTON
+  let completeMediaGallery = [];
+  let mediaGalleryRequest = 0;
+
   function getChatMediaGallery() {
     const gallery = [];
     messagesDiv.querySelectorAll('.media-message, .file-message').forEach(element => {
-      let itemType;
-      let itemUrl;
-
+      let itemType, itemUrl;
       if (element.classList.contains('media-message')) {
         itemType = element.dataset.mediaType;
         itemUrl = element.dataset.mediaUrl;
       } else {
-        const fileName = element.dataset.fileName || '';
-        itemType = isImageFile(fileName) ? 'image' : (isVideoFile(fileName) ? 'video' : null);
+        const name = element.dataset.fileName || '';
+        itemType = isImageFile(name) ? 'image' : (isVideoFile(name) ? 'video' : null);
         itemUrl = element.dataset.fileUrl;
       }
-
-      if ((itemType === 'image' || itemType === 'video') && itemUrl) {
+      if ((itemType === 'image' || itemType === 'video') && itemUrl)
         gallery.push({ element, url: itemUrl, type: itemType });
-      }
     });
     return gallery;
   }
 
-  function renderMediaGallery() {
-    const items = getChatMediaGallery();
+  function mediaItemFromMessage(message, key) {
+    if (!message) return null;
+    let type = message.mediaType, url = message.mediaUrl;
+    if (message.fileData) {
+      const name = message.fileData.name || '';
+      type = isImageFile(name) ? 'image' : (isVideoFile(name) ? 'video' : null);
+      url = message.fileData.url;
+    }
+    if (!url || (type !== 'image' && type !== 'video')) return null;
+    return { element: { key }, url, type };
+  }
+
+  async function fetchCompleteMediaGallery() {
+    if (isPrivateChannel) {
+      const result = await privateApi('/private-channels/messages?channelId=' +
+        encodeURIComponent(userChannel) + '&after=&afterId=');
+      const items = [];
+      for (const record of result.messages || []) {
+        if (!record.message_id) continue;
+        const message = await decryptPrivateRecord(record);
+        if (!mediaItemFromMessage(message, record.message_id)) continue;
+        const hydrated = await hydratePrivateMessage(message);
+        const item = mediaItemFromMessage(hydrated, record.message_id);
+        if (item) items.push(item);
+      }
+      return items;
+    }
+    const snapshot = await query.once('value');
+    const entries = await sortChatEntries(getOrderedChatEntries(snapshot));
+    return entries.filter(([, message]) => isMessageInCurrentChannel(message))
+      .map(([key, message]) => mediaItemFromMessage(message, key)).filter(Boolean);
+  }
+
+  function renderMediaGallery(items = completeMediaGallery) {
     mediaGalleryTitle.textContent = `Media (${items.length})`;
     if (mediaGalleryObserver) {
       mediaGalleryObserver.disconnect();
@@ -12191,7 +12222,7 @@ async function populateRecentChatsList() {
       button.appendChild(typeLabel);
       button.addEventListener('click', () => {
         mediaGalleryModal.classList.remove('show');
-        openMediaViewer(item.url, item.type, item.element, true);
+        openMediaViewer(item.url, item.type, item.element, true, items);
       });
       fragment.appendChild(button);
     });
@@ -12221,11 +12252,11 @@ async function populateRecentChatsList() {
     }
   }
 
-  function openMediaViewer(url, type, sourceElement = null, returnToGallery = false) {
+  function openMediaViewer(url, type, sourceElement = null, returnToGallery = false, gallery = null) {
     mediaViewerReturnToGallery = returnToGallery;
-    mediaViewerGallery = sourceElement && (type === 'image' || type === 'video')
+    mediaViewerGallery = gallery || (sourceElement && (type === 'image' || type === 'video')
       ? getChatMediaGallery()
-      : [];
+      : []);
     mediaViewerIndex = mediaViewerGallery.findIndex(item => item.element === sourceElement);
     if (mediaViewerIndex < 0) {
       mediaViewerGallery = [{ element: sourceElement, url, type }];
@@ -12584,10 +12615,22 @@ async function populateRecentChatsList() {
     setMediaViewerZoom(mediaViewerZoomScale + 0.25);
   });
 
-  menuMediaGallery.addEventListener('click', () => {
+  menuMediaGallery.addEventListener('click', async () => {
     closeOpenMenus();
-    renderMediaGallery();
+    const request = ++mediaGalleryRequest;
     mediaGalleryModal.classList.add('show');
+    mediaGalleryTitle.textContent = 'Media';
+    mediaGalleryGrid.textContent = 'Loading all chat media…';
+    try {
+      const items = await fetchCompleteMediaGallery();
+      if (request !== mediaGalleryRequest || !mediaGalleryModal.classList.contains('show')) return;
+      completeMediaGallery = items;
+      renderMediaGallery(items);
+    } catch (error) {
+      if (request !== mediaGalleryRequest || !mediaGalleryModal.classList.contains('show')) return;
+      mediaGalleryGrid.textContent = 'Could not load all media. Close and reopen to retry.';
+      console.error('Media gallery load failed:', error);
+    }
   });
 
   mediaGalleryCloseBtn.addEventListener('click', () => {
