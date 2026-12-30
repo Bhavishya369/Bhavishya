@@ -3134,26 +3134,28 @@ function cachedMessagesMatchSnapshot(cachedMessages, entries, isRelevantMessage)
   );
 }
 
-// Only locally controlled, family-safe house promotions are displayed.
-// Third-party Adsterra creatives cannot be inspected across origins before display.
-// Enable paid inventory only after the provider confirms appropriate restrictions.
+// Compact publisher banners only. Never use the large/native image placement.
+// Third-party creatives are not inspectable across origins; publisher category
+// restrictions must still be configured in Adsterra.
 const MESSENGER_ADS_FAMILY_SAFE = true;
 function createMessengerAd(placement) {
   const slot = document.createElement(placement === 'recent' ? 'li' : 'div');
   slot.className = placement === 'recent' ? 'messenger-ad-slot user-item' : 'conversation-ad-slot';
   slot.dataset.adPlacement = placement;
-  slot.dataset.adProvider = 'house';
-  slot.setAttribute('aria-label', 'Sponsored message from Bhavishya');
-  slot.style.cssText = 'box-sizing:border-box;max-width:100%;flex-shrink:0;margin:10px 0;padding:12px;border:1px solid rgba(128,128,128,.28);border-radius:16px;background:rgba(128,128,128,.08);overflow:hidden;list-style:none;display:flex;flex-direction:column;gap:6px;cursor:default;';
+  slot.dataset.adProvider = 'adsterra';
+  slot.setAttribute('aria-label', 'Sponsored advertisement');
+  slot.style.cssText = 'box-sizing:border-box;flex-shrink:0;width:100%;max-width:344px;margin:8px auto;padding:6px;border:1px solid rgba(128,128,128,.25);border-radius:12px;overflow:hidden;list-style:none;display:flex;flex-direction:column;align-items:center;gap:4px;';
   const label = document.createElement('small');
-  label.textContent = 'Sponsored • Bhavishya';
-  label.style.cssText = 'font-size:11px;opacity:.75;';
-  const title = document.createElement('strong');
-  title.textContent = 'Explore Bhavishya';
-  const description = document.createElement('span');
-  description.textContent = 'Discover the features in your messenger.';
-  description.style.cssText = 'font-size:13px;opacity:.85;';
-  slot.append(label, title, description);
+  label.textContent = 'Sponsored';
+  label.style.cssText = 'font-size:10px;opacity:.7;align-self:flex-start;';
+  slot.appendChild(label);
+  const frame = document.createElement('iframe');
+  frame.title = 'Sponsored advertisement';
+  frame.width = '320';
+  frame.height = '50';
+  frame.style.cssText = 'border:0;width:320px;max-width:100%;height:50px;display:block;overflow:hidden;';
+  frame.src = 'messenger-banner.html?size=320';
+  slot.appendChild(frame);
   return slot;
 }
 
