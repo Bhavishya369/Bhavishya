@@ -406,11 +406,15 @@ async function handleSeenUpdates(request, env) {
   for (let offset = 0; offset < uniqueKeys.length; offset += batchSize) {
     const messageKeys = uniqueKeys.slice(offset, offset + batchSize);
     const placeholders = messageKeys.map(() => '?').join(',');
-    const rows = await env.DB.prepare(`SELECT message_id,channel,payload_json FROM chat_messages
+    const rows = await env.DB.prepare(`SELECT message_id,channel,audience,payload_json FROM chat_messages
       WHERE message_id IN (${placeholders})`).bind(...messageKeys).all();
     const writes = [];
     for (const row of rows.results) {
-      if (claims.admin !== true && String(row.channel || 'general') !== String(claims.channel || 'general')) continue;
+      if (claims.admin !== true) {
+        if (String(row.channel || 'general') !== String(claims.channel || 'general')) continue;
+        const audience = await resolveChannelAudience(env, claims);
+        if (audience !== 'all' && row.audience !== audience) continue;
+      }
       let message;
       try { message = JSON.parse(row.payload_json); } catch (_) { continue; }
       const receipt = { name: String(claims.username || '').slice(0, 100), seenAt: Date.now() };
@@ -455,13 +459,15 @@ async function handleReactionRead(request, env) {
   const reactions = Object.fromEntries(messageKeys.map(key => [key, {}]));
   const placeholders = messageKeys.map(() => '?').join(',');
   const channelFilter = claims.admin === true ? '' : ' AND chat.channel = ?';
+  const audience = claims.admin === true ? 'all' : await resolveChannelAudience(env, claims);
+  const audienceFilter = audience === 'all' ? '' : ' AND chat.audience = ?';
   const params = claims.admin === true
     ? messageKeys
-    : [...messageKeys, String(claims.channel || 'general')];
+    : [...messageKeys, String(claims.channel || 'general'), ...(audience === 'all' ? [] : [audience])];
   const rows = await env.DB.prepare(`SELECT reaction.message_id,reaction.emoji,reaction.reactor_key
       FROM message_reactions AS reaction
       JOIN chat_messages AS chat ON chat.message_id = reaction.message_id
-      WHERE reaction.is_active = 1 AND reaction.message_id IN (${placeholders})${channelFilter}
+      WHERE reaction.is_active = 1 AND reaction.message_id IN (${placeholders})${channelFilter}${audienceFilter}
       ORDER BY reaction.message_id,reaction.emoji,reaction.reactor_key`)
     .bind(...params).all();
   for (const row of rows.results) {
@@ -484,10 +490,14 @@ async function handleReaction(request, env) {
   if (!await limitBucket(env, `reaction:${claims.userKey}:${messageKey}`, 30, 10)) {
     return json({ error: 'You are reacting too quickly. Please wait a moment.' }, 429);
   }
-  const message = await env.DB.prepare('SELECT channel FROM chat_messages WHERE message_id = ?').bind(messageKey).first();
+  const message = await env.DB.prepare('SELECT channel,audience FROM chat_messages WHERE message_id = ?').bind(messageKey).first();
   if (!message) return json({ error: 'Message not found.' }, 404);
-  if (claims.admin !== true && String(message.channel || 'general') !== String(claims.channel || 'general')) {
-    return json({ error: 'You cannot react to a message in another channel.' }, 403);
+  if (claims.admin !== true) {
+    if (String(message.channel || 'general') !== String(claims.channel || 'general')) {
+      return json({ error: 'You cannot react to a message in another channel.' }, 403);
+    }
+    const audience = await resolveChannelAudience(env, claims);
+    if (audience !== 'all' && message.audience !== audience) return json({ error: 'You cannot react to a message outside your channel audience.' }, 403);
   }
   const reactionUser = `${String(claims.username || '')}:${String(claims.deviceUserId || claims.uid || '')}`;
   const now = Math.floor(Date.now() / 1000);
