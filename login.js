@@ -13391,7 +13391,7 @@ async function populateRecentChatsList() {
     changeUsernameModal.style.display = 'flex';
   });
 
-  if (window.WhitelistUI) window.WhitelistUI.bind(() => userChannel);
+  if (window.WhitelistUI) window.WhitelistUI.bind(() => userChannel, () => messengerAuth.currentUser?.getIdToken(), CLOUDFLARE_API_BASE);
 
   menuAdminPanel.addEventListener('click', () => {
     closeOpenMenus();
