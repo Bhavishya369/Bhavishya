@@ -1,0 +1,5 @@
+/* Channel whitelist preview */
+.wl-overlay{position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.65);padding:12px}
+.wl-panel{box-sizing:border-box;width:min(440px,100%);max-height:90vh;overflow:auto;background:var(--panel-bg,#20252b);color:#f5f5f5;border:1px solid #64707c;border-radius:16px;padding:18px;box-shadow:0 12px 40px #0006;font:inherit}
+.wl-head,.wl-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.wl-head strong{font-size:1.2rem}.wl-panel h3{font-size:1rem;margin:14px 0 6px}.wl-panel p{margin:8px 0}.wl-note{font-size:.85rem;color:#cbd5e1}.wl-panel input:not([type=checkbox]){box-sizing:border-box;width:100%;padding:9px;margin:5px 0;background:#fff;color:#17202a;border:1px solid #88939d;border-radius:7px}.wl-list{max-height:170px;overflow:auto}.wl-row{padding:5px 0;border-bottom:1px solid #ffffff22;overflow-wrap:anywhere}.wl-button{cursor:pointer;border:1px solid #778491;background:#344454;color:white;border-radius:7px;padding:7px 10px;margin:3px}.wl-button:disabled{opacity:.5;cursor:default}
