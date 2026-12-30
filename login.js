@@ -3186,24 +3186,16 @@ function createMessengerAd(placement) {
     script.onerror = () => { slot.hidden = true; slot.style.display = 'none'; };
     adBody.appendChild(script);
   } else {
-    // Adsterra's invoke script can use document.write. Give each placement
-    // its own document so asynchronous loads cannot overwrite the messenger
-    // or another placement's atOptions.
+    // Use a real same-origin document so the provider receives the site URL,
+    // while keeping document.write and banner options isolated from Messenger.
     const wide = (recentChatsList?.clientWidth || 0) >= 760;
-    const key = wide ? '3a5ba4f0af6487305a9f165e5fca933c' : '98c71ebdcdf540ed748488b98903b2e9';
-    const width = wide ? 728 : 320;
-    const height = wide ? 90 : 50;
     const frame = document.createElement('iframe');
     frame.title = 'Sponsored advertisement';
-    frame.width = String(width);
-    frame.height = String(height);
+    frame.width = String(wide ? 728 : 320);
+    frame.height = String(wide ? 90 : 50);
     frame.style.cssText = 'border:0;max-width:100%;display:block;';
-    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox');
-    frame.srcdoc = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;overflow:hidden">' +
-      '<script>var atOptions=' + JSON.stringify({key, format:'iframe', height, width, params:{}}) + ';</script>' +
-      '<script src="https://bicea.org/22/' + key + '"></script></body></html>';
+    frame.src = 'messenger-banner.html?size=' + (wide ? '728' : '320');
     adBody.appendChild(frame);
-
   }
   return slot;
 }
