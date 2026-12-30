@@ -3202,6 +3202,7 @@ function createMessengerAd(placement) {
     frame.style.cssText = 'border:0;max-width:100%;display:block;';
     frame.src = 'messenger-banner.html?size=' + (wide ? '728' : '320');
     adBody.appendChild(frame);
+  }
   return slot;
 }
 
