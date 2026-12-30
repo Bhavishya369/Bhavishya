@@ -6876,3 +6876,20 @@ button,
   letter-spacing: .08em;
   text-transform: uppercase;
 }
+
+
+/* Reserved conversation ad slots remain invisible until a compliant provider is configured. */
+#messages .conversation-ad-slot[hidden] {
+  display: none !important;
+}
+#messages .conversation-ad-slot:not([hidden]) {
+  box-sizing: border-box;
+  width: min(100%, 560px);
+  margin: 12px auto;
+  padding: 12px 14px;
+  border: 1px solid var(--better-ui-surface-border, rgba(255,255,255,.14));
+  border-radius: 14px;
+  background: var(--better-ui-soft-background, rgba(255,255,255,.05));
+  color: var(--text-secondary, inherit);
+  font-size: .82rem;
+}
