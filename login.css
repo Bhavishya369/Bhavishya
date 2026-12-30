@@ -6923,3 +6923,9 @@ button,
     animation: none !important;
   }
 }
+
+/* Sponsored labels are rendered in the DOM by the ad integration. */
+#recentChats > .messenger-ad-slot::before,
+#messages .conversation-ad-slot::before { content: none !important; display: none !important; }
+#recentChats > .messenger-ad-slot:not([hidden]),
+#messages .conversation-ad-slot:not([hidden]) { max-width: 100%; }
