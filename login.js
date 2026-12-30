@@ -3184,15 +3184,13 @@ function createMessengerAd(placement) {
     if (!hasAd()) slot.style.display = 'none';
   }, 30000);
   if (placement === 'conversation') {
-    const container = document.createElement('div');
-    container.id = 'container-0757f42b99bda7eeb97c8a1ff764864c';
-    adBody.appendChild(container);
-    const script = document.createElement('script');
-    script.async = true;
-    script.setAttribute('data-cfasync', 'false');
-    script.src = 'https://bicea.org/21/0757f42b99bda7eeb97c8a1ff764864c';
-    script.onerror = () => { slot.hidden = true; slot.style.display = 'none'; };
-    adBody.appendChild(script);
+    // A separate publisher-issued banner key is required for this placement.
+    // Do not reuse the recent-users key or load the native unit here.
+    slot.hidden = true;
+    slot.style.display = 'none';
+    clearTimeout(adWaitTimer);
+    observer.disconnect();
+    return slot;
   } else {
     // Use a real same-origin document so the provider receives the site URL,
     // while keeping document.write and banner options isolated from Messenger.
