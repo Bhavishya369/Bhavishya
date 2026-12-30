@@ -373,7 +373,8 @@ async function syncChatRecord(env, path, value, claims) {
   const timestamp = Number.isFinite(Number(value.timestamp)) ? Math.trunc(Number(value.timestamp))
     : Number.isFinite(Date.parse(value.time || '')) ? Date.parse(value.time) : 0;
   const existing = await env.DB.prepare('SELECT audience FROM chat_messages WHERE message_id = ?').bind(messageId).first();
-  const audience = existing?.audience || await channelAudience(env, claims || {}, String(value.channel || 'general'));
+  const resolvedAudience = await channelAudience(env, claims || {}, String(value.channel || 'general'));
+  const audience = existing?.audience || (resolvedAudience === 'open' ? 'open' : 'main');
   await env.DB.prepare(`INSERT INTO chat_messages (message_id,channel,user_id,username,message_timestamp,payload_json,audience)
     VALUES (?,?,?,?,?,?,?) ON CONFLICT(message_id) DO UPDATE SET channel=excluded.channel,user_id=excluded.user_id,
     username=excluded.username,message_timestamp=excluded.message_timestamp,payload_json=excluded.payload_json,updated_at=unixepoch()`)
