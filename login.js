@@ -3209,6 +3209,47 @@ setInterval(() => {
 }, 15000);
 document.addEventListener('visibilitychange', () => { adUsageTick = Date.now(); });
 
+// The shared revision lets every account reset its local placement history once.
+let adResetSyncAccount = '';
+let adResetSyncAt = 0;
+let adResetSyncPending = null;
+async function syncConversationAdReset() {
+  const account = conversationAdAccount();
+  if (!USE_CLOUDFLARE_MESSENGER || !account) return;
+  if (adResetSyncPending) return adResetSyncPending;
+  adResetSyncPending = (async () => {
+    try {
+      const token = await messengerAuth.currentUser?.getIdToken();
+      if (!token) return;
+      const response = await fetch(`${CLOUDFLARE_API_BASE}/messenger-ad-limit`, {
+        headers: { Authorization: `Bearer ${token}` }, cache: 'no-store'
+      });
+      if (!response.ok) return;
+      const { revision } = await response.json();
+      if (!Number.isSafeInteger(revision) || revision < 0 || account !== conversationAdAccount()) return;
+      const key = conversationAdKey('ad_reset_revision', account);
+      const previous = Number(localStorage.getItem(key) || 0);
+      if (revision > previous) {
+        localStorage.removeItem(conversationAdKey('conversation_ads', account));
+        localStorage.removeItem(conversationAdKey('ad_usage', account));
+        localStorage.setItem(key, String(revision));
+        adUsageTick = Date.now();
+        adUsageAccount = account;
+        messagesDiv?.querySelector('.conversation-ad-slot')?.remove();
+      }
+      adResetSyncAccount = account;
+      adResetSyncAt = Date.now();
+    } catch (error) {
+      console.warn('Unable to sync ad limit reset:', error);
+    } finally { adResetSyncPending = null; }
+  })();
+  return adResetSyncPending;
+}
+setInterval(async () => {
+  if (!messagesDiv || document.hidden || !conversationAdAccount()) return;
+  await syncConversationAdReset();
+  refreshConversationAdSlots();
+}, 60000);
 let conversationAdInitialLoadComplete = false;
 function positionConversationAd(slot, anchor) {
   const messages = Array.from(messagesDiv.querySelectorAll('.message'))
@@ -3228,6 +3269,17 @@ function refreshConversationAdSlots() {
   if (!messagesDiv || !conversationAdInitialLoadComplete) return;
   const account = conversationAdAccount();
   if (!account) return;
+  if (USE_CLOUDFLARE_MESSENGER && adResetSyncAccount !== account) {
+    syncConversationAdReset().then(() => {
+      if (adResetSyncAccount === account) refreshConversationAdSlots();
+      else if (messagesDiv && conversationAdInitialLoadComplete) {
+        // Keep ads available if the reset service is temporarily offline.
+        adResetSyncAccount = account;
+        refreshConversationAdSlots();
+      }
+    });
+    return;
+  }
   const existing = messagesDiv.querySelector('.conversation-ad-slot');
   if (existing && existing.dataset.adAccount === account && existing.dataset.anchorPosition) {
     positionConversationAd(existing, JSON.parse(existing.dataset.anchorPosition));
@@ -14034,6 +14086,29 @@ async function populateRecentChatsList() {
   const toggleSecurePassword = document.getElementById('toggleSecurePassword');
   const toggleSecurePasswordConfirm = document.getElementById('toggleSecurePasswordConfirm');
   const closeSecurePasswordBtn = document.getElementById('closeSecurePasswordBtn');
+  const resetAllAdLimitsBtn = document.getElementById('resetAllAdLimitsBtn');
+  if (resetAllAdLimitsBtn) {
+    resetAllAdLimitsBtn.hidden = !isAdmin;
+    resetAllAdLimitsBtn.addEventListener('click', async () => {
+      if (!isAdmin || resetAllAdLimitsBtn.disabled) return;
+      if (!confirm("Reset daily ad limits and cooldowns for everyone?")) return;
+      resetAllAdLimitsBtn.disabled = true;
+      try {
+        const token = await messengerAuth.currentUser?.getIdToken();
+        if (!token) throw new Error('Sign in again.');
+        const response = await fetch(`${CLOUDFLARE_API_BASE}/messenger-ad-limit`, {
+          method: 'POST', headers: { Authorization: `Bearer ${token}` }
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Reset failed.');
+        await syncConversationAdReset();
+        refreshConversationAdSlots();
+        showNotification('Ad limits reset for everyone. Devices will sync when online.');
+      } catch (error) {
+        showNotification('Could not reset ad limits: ' + error.message, true);
+      } finally { resetAllAdLimitsBtn.disabled = false; }
+    });
+  }
   const adminUsersModal = document.getElementById('adminUsersModal');
   const closeAdminUsersBtn = document.getElementById('closeAdminUsersBtn');
   const adminUserList = document.getElementById('adminUserList');
