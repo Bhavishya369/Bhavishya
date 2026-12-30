@@ -3135,21 +3135,49 @@ function cachedMessagesMatchSnapshot(cachedMessages, entries, isRelevantMessage)
 }
 
 // Reserved conversation ad placements. Kept hidden until a compliant publisher integration is configured.
+// Adsterra placements. Keep third-party scripts isolated from the Messenger DOM.
+function createMessengerAd(placement) {
+  const slot = document.createElement(placement === 'recent' ? 'li' : 'div');
+  slot.className = placement === 'recent' ? 'messenger-ad-slot' : 'conversation-ad-slot';
+  slot.dataset.adPlacement = placement;
+  slot.dataset.adProvider = 'adsterra';
+  slot.setAttribute('aria-label', 'Sponsored advertisement');
+  slot.style.cssText = 'list-style:none;box-sizing:border-box;text-align:center;overflow:hidden;max-width:100%;margin:8px auto;';
+  const label = document.createElement('small');
+  label.textContent = 'Sponsored';
+  label.style.cssText = 'display:block;opacity:.7;font-size:11px;margin:3px 0;';
+  slot.appendChild(label);
+  const frame = document.createElement('iframe');
+  frame.title = 'Sponsored advertisement';
+  frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
+  frame.referrerPolicy = 'strict-origin-when-cross-origin';
+  const wide = placement === 'recent' && (recentChatsList?.clientWidth || 0) >= 728;
+  const width = wide ? 728 : 320;
+  const height = wide ? 90 : 50;
+  frame.style.cssText = 'display:block;border:0;margin:auto;max-width:100%;width:' + width + 'px;height:' + height + 'px;';
+  const closeScript = '<' + '/script>';
+  if (placement === 'conversation') {
+    frame.srcdoc = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;text-align:center"><script async fetchpriority="high" data-cfasync="false" src="https://bicea.org/21/0757f42b99bda7eeb97c8a1ff764864c">' + closeScript + '<div id="container-0757f42b99bda7eeb97c8a1ff764864c"></div></body></html>';
+  } else {
+    const key = wide ? '3a5ba4f0af6487305a9f165e5fca933c' : '98c71ebdcdf540ed748488b98903b2e9';
+    frame.srcdoc = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;text-align:center"><script>var atOptions=' + JSON.stringify({key,format:'iframe',height,width,params:{}}) + ';' + closeScript + '<script data-cfasync="false" src="https://bicea.org/22/' + key + '">' + closeScript + '</body></html>';
+  }
+  slot.appendChild(frame);
+  return slot;
+}
+
 function refreshConversationAdSlots() {
-  if (!messagesDiv) return;
-  messagesDiv.querySelectorAll('.conversation-ad-slot').forEach(slot => slot.remove());
+  if (!messagesDiv || messagesDiv.querySelector('.conversation-ad-slot')) return;
   const messageElements = Array.from(messagesDiv.querySelectorAll('.message'))
     .filter(element => !element.classList.contains('welcome'));
-  messageElements.forEach((messageElement, index) => {
-    if ((index + 1) % 3 !== 0) return;
-    const slot = document.createElement('div');
-    slot.className = 'conversation-ad-slot';
-    slot.dataset.adPlacement = 'conversation';
-    slot.dataset.adProvider = 'pending-approval';
-    slot.setAttribute('aria-label', 'Sponsored content placement');
-    slot.hidden = true;
-    messageElement.insertAdjacentElement('afterend', slot);
-  });
+  if (messageElements.length < 3) return;
+  const now = Date.now();
+  try {
+    const last = Number(localStorage.getItem('bhavishya_conversation_ad_at') || 0);
+    if (now - last < 3600000) return;
+    localStorage.setItem('bhavishya_conversation_ad_at', String(now));
+  } catch (e) { return; }
+  messageElements[2].insertAdjacentElement('afterend', createMessengerAd('conversation'));
 }
 
 function insertMessageByFirebaseOrder(messageDiv, msg, prevChildKey, refreshLayout = true) {
@@ -7926,14 +7954,7 @@ async function initializeChatApp() {
   }
 
 function appendRecentChatsAdSlot() {
-  // Reserved placement only: stays hidden until an eligible, approved ad integration is supplied.
-  const slot = document.createElement('li');
-  slot.className = 'messenger-ad-slot';
-  slot.dataset.adPlacement = 'recent-chats';
-  slot.dataset.adProvider = 'pending-approval';
-  slot.setAttribute('aria-label', 'Sponsored placement');
-  slot.hidden = true;
-  recentChatsList.appendChild(slot);
+  if (recentChatsList) recentChatsList.appendChild(createMessengerAd('recent'));
 }
 
 async function populateRecentChatsList() {
