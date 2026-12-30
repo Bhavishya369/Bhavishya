@@ -3247,16 +3247,34 @@ function refreshConversationAdSlots() {
   let anchor = state.anchors.find(a => a.channel === channel);
   if (!anchor) {
     const usage = getConversationAdUsage(day, account);
-    if (state.count >= 3 || (state.lastUsage != null && usage - state.lastUsage < 3600000)) return;
-    const visibleMessages = Array.from(messagesDiv.querySelectorAll('.message'))
-      .filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
-    const last = visibleMessages[visibleMessages.length - 1];
-    anchor = { channel, key: 'conversation-open', timestamp: last ? Number(last.dataset.timestamp || now) : now, messageKey: last ? String(last.dataset.key || '') : '' };
-    state.anchors.push(anchor);
-    state.count += 1;
-    state.lastAt = now;
-    state.lastUsage = usage;
-    try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
+    // Limits govern new placements, not redisplaying an existing ad.
+    // Reuse the most recent saved placement when the daily quota or cooldown applies.
+    if (state.count >= 3 || (state.lastUsage != null && usage - state.lastUsage < 3600000)) {
+      const lastAnchor = state.anchors[state.anchors.length - 1];
+      if (!lastAnchor) {
+        // Older stored state may contain a count but no recoverable anchor.
+        // Restore one placement without consuming a new daily slot.
+        const messages = Array.from(messagesDiv.querySelectorAll('.message'))
+          .filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
+        const last = messages[messages.length - 1];
+        anchor = { channel, key: 'conversation-open', timestamp: last ? Number(last.dataset.timestamp || Date.now()) : Date.now(), messageKey: last ? String(last.dataset.key || '') : '' };
+      } else {
+        anchor = { ...lastAnchor, channel };
+      }
+      state.anchors.push(anchor);
+      try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
+    }
+    if (!anchor) {
+      const visibleMessages = Array.from(messagesDiv.querySelectorAll('.message'))
+        .filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
+      const last = visibleMessages[visibleMessages.length - 1];
+      anchor = { channel, key: 'conversation-open', timestamp: last ? Number(last.dataset.timestamp || now) : now, messageKey: last ? String(last.dataset.key || '') : '' };
+      state.anchors.push(anchor);
+      state.count += 1;
+      state.lastAt = now;
+      state.lastUsage = usage;
+      try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
+    }
   }
   // Upgrade older anchors once, then retain the same position across reloads.
   if (!Number.isFinite(anchor.timestamp)) {
