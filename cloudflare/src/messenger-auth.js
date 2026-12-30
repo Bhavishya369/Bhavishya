@@ -160,6 +160,15 @@ async function writeUpgradedCredential(env, userKey, messengerUid, credential) {
   ]);
 }
 
+async function resolveChannelAudience(env, claims) {
+  if (claims.admin === true) return 'all';
+  const channel = String(claims.channel || 'general');
+  const setting = await env.DB.prepare('SELECT enabled FROM channel_whitelist_settings WHERE channel = ?').bind(channel).first();
+  if (Number(setting?.enabled) !== 1) return 'all';
+  const member = await env.DB.prepare('SELECT 1 AS allowed FROM channel_whitelist_members WHERE channel = ? AND normalized_username = ? LIMIT 1')
+    .bind(channel, String(claims.username || '').trim().toLowerCase()).first();
+  return member ? 'main' : 'open';
+}
 async function sessionClaims(request, env) {
   const claims = await verifyWorkerSession(getBearer(request), env);
   return claims?.messenger === true && typeof claims.userKey === 'string' ? claims : null;
@@ -570,7 +579,8 @@ export async function handleMessengerAuth(request, env) {
         channel: claims.channel,
         admin: claims.admin === true,
         deviceUserId: claims.deviceUserId || '',
-        previousUsername: claims.previousUsername || ''
+        previousUsername: claims.previousUsername || '',
+        audience: await resolveChannelAudience(env, claims)
       }
     });
   }
