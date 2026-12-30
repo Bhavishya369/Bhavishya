@@ -3135,6 +3135,8 @@ function cachedMessagesMatchSnapshot(cachedMessages, entries, isRelevantMessage)
 }
 
 // Reserved conversation ad placements. Kept hidden until a compliant publisher integration is configured.
+// Enable only after the ad provider confirms adult inventory is excluded.
+const MESSENGER_ADS_FAMILY_SAFE = false;
 // Adsterra placements. Keep third-party scripts isolated from the Messenger DOM.
 let messengerBannerQueue = Promise.resolve();
 function queueMessengerBanner(load) {
@@ -3264,6 +3266,8 @@ setInterval(() => {
 document.addEventListener('visibilitychange', () => { adUsageTick = Date.now(); });
 
 function refreshConversationAdSlots() {
+  // Pause third-party ads until the provider confirms a family-safe inventory.
+  if (!MESSENGER_ADS_FAMILY_SAFE) return;
   if (!messagesDiv) return;
   const account = conversationAdAccount();
   if (!account) return;
@@ -8075,6 +8079,7 @@ async function initializeChatApp() {
   }
 
 function appendRecentChatsAdSlot() {
+  if (!MESSENGER_ADS_FAMILY_SAFE) return;
   if (recentChatsList) recentChatsList.appendChild(createMessengerAd('recent'));
 }
 
