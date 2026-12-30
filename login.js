@@ -3235,9 +3235,6 @@ document.addEventListener('visibilitychange', () => { adUsageTick = Date.now(); 
 
 function refreshConversationAdSlots() {
   if (!messagesDiv) return;
-  const messages = Array.from(messagesDiv.querySelectorAll('.message'))
-    .filter(el => !el.classList.contains('welcome'));
-  if (messages.length < 3) return;
   const now = Date.now();
   const date = new Date(now);
   const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].join('-');
@@ -3245,46 +3242,29 @@ function refreshConversationAdSlots() {
   let state;
   try {
     state = JSON.parse(localStorage.getItem(storageKey) || 'null');
-    if (!state || state.day !== day || !Array.isArray(state.anchors)) {
-      state = { day, count: 0, lastAt: 0, anchors: [] };
-    }
-  } catch (_) { return; }
-  const channel = String(userChannel || 'general');
-  const anchors = state.anchors.filter(a => a.channel === channel).slice(0, 1);
-  for (const anchor of anchors) {
-    const target = messages.find(el => el.dataset.key === anchor.key);
-    if (!target) continue;
-    const exists = Array.from(messagesDiv.querySelectorAll('.conversation-ad-slot'))
-      .some(el => el.dataset.anchorKey === anchor.key);
-    if (!exists) {
-      const slot = createMessengerAd('conversation');
-      slot.dataset.anchorKey = anchor.key;
-      target.insertAdjacentElement('afterend', slot);
-    }
+  } catch (_) { state = null; }
+  if (!state || state.day !== day || !Array.isArray(state.anchors)) {
+    state = { day, count: 0, lastAt: 0, anchors: [] };
   }
-  // Measure visible site usage, rather than time spent away from the site.
-  // The clock is persisted across reloads; daily counts reset independently.
-  const usage = getConversationAdUsage(day);
-  if (state.count >= 3 || (state.lastUsage != null && usage - state.lastUsage < 3600000)) return;
-  // Only one native placement per conversation view; never duplicate its unit.
-  if (anchors.length || messagesDiv.querySelector('.conversation-ad-slot')) return;
-  // At least three real messages since the previous ad in this channel.
-  const lastAnchor = anchors[anchors.length - 1];
-  const lastIndex = lastAnchor ? messages.findIndex(el => el.dataset.key === lastAnchor.key) : -1;
-  const index = lastIndex < 0 ? 2 : lastIndex + 3;
-  const target = messages[index];
-  if (!target || !target.dataset.key) return;
-  // Avoid placing ads next to each other, including after message deletion.
-  if (target.nextElementSibling?.classList.contains('conversation-ad-slot')) return;
-  const anchor = { channel, key: target.dataset.key };
-  state.anchors.push(anchor);
-  state.count += 1;
-  state.lastAt = now;
-  state.lastUsage = usage;
-  try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) { return; }
+  const channel = String(userChannel || 'general');
+  // One dedicated native placement per open conversation. It is not a
+  // recent-users banner and must not share that placement's publisher key.
+  if (messagesDiv.querySelector('.conversation-ad-slot')) return;
+  let anchor = state.anchors.find(a => a.channel === channel);
+  if (!anchor) {
+    const usage = getConversationAdUsage(day);
+    if (state.count >= 3 || (state.lastUsage != null && usage - state.lastUsage < 3600000)) return;
+    anchor = { channel, key: 'conversation-open' };
+    state.anchors.push(anchor);
+    state.count += 1;
+    state.lastAt = now;
+    state.lastUsage = usage;
+    try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
+  }
   const slot = createMessengerAd('conversation');
   slot.dataset.anchorKey = anchor.key;
-  target.insertAdjacentElement('afterend', slot);
+  // Insert before the timeline, so even an empty conversation can load it.
+  messagesDiv.prepend(slot);
 }
 
 function insertMessageByFirebaseOrder(messageDiv, msg, prevChildKey, refreshLayout = true) {
@@ -10780,6 +10760,7 @@ async function populateRecentChatsList() {
   let loaderAnimationDone = false;
   let backgroundHistoryRenderTask = null;
   const finishInitialChatLoading = () => {
+    refreshConversationAdSlots();
     inputRow?.removeAttribute('inert');
     document.getElementById('chat-app')?.removeAttribute('aria-busy');
   };
