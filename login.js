@@ -7985,8 +7985,8 @@ async function populateRecentChatsList() {
 
   if (sortedUsers.length === 0) {
     if (isAdmin && Object.keys(onlineUsers).length > 0) {
+      let renderedRecentUserCount = 0;
       for (const onlineUser of Object.values(onlineUsers)) {
-        let renderedRecentUserCount = 0;
         const displayName = onlineUser.name || onlineUser.username || onlineUser.userName || onlineUser.sender || onlineUser.user || 'Unknown';
         const li = document.createElement('li');
         li.className = 'user-item';
@@ -8055,8 +8055,8 @@ async function populateRecentChatsList() {
     return;
   }
 
+  let renderedRecentUserCount = 0;
   for (const user of sortedUsers) {
-    let renderedRecentUserCount = 0;
     const displayName = user.name || user.username || user.userName || user.sender || user.user || 'Unknown';
     const li = document.createElement('li');
     li.className = 'user-item';
