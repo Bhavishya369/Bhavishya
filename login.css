@@ -6852,44 +6852,74 @@ button,
 }
 
 
-/* Reserved ad placements are scoped exclusively to the Recent Chats list.
-   They remain hidden until a separately approved provider integration is added. */
-#recentChats > .messenger-ad-slot[hidden] {
-  display: none !important;
-}
-#recentChats > .messenger-ad-slot:not([hidden]) {
-  display: block;
-  list-style: none;
-  margin: 10px 0;
-  padding: 12px;
-  border-radius: 16px;
-  border: 1px solid var(--better-ui-surface-border, rgba(255,255,255,.12));
-  background: var(--better-ui-soft-background, rgba(255,255,255,.04));
-  cursor: default;
-}
-#recentChats > .messenger-ad-slot .messenger-ad-label {
-  display: block;
-  margin-bottom: 8px;
-  color: var(--text-secondary);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
-
-
-/* Reserved conversation ad slots remain invisible until a compliant provider is configured. */
+/* Subtle, theme-aware sponsored cards. No motion, glow, or attention-grabbing effects. */
+#recentChats > .messenger-ad-slot[hidden],
 #messages .conversation-ad-slot[hidden] {
   display: none !important;
 }
+
+#recentChats > .messenger-ad-slot:not([hidden]),
 #messages .conversation-ad-slot:not([hidden]) {
   box-sizing: border-box;
+  display: block;
+  list-style: none;
   width: min(100%, 560px);
-  margin: 12px auto;
-  padding: 12px 14px;
-  border: 1px solid var(--better-ui-surface-border, rgba(255,255,255,.14));
+  margin: 10px auto;
+  padding: 11px 13px;
+  border: 1px solid var(--better-ui-surface-border, rgba(255,255,255,.12));
   border-radius: 14px;
-  background: var(--better-ui-soft-background, rgba(255,255,255,.05));
+  background: var(--better-ui-soft-background, rgba(255,255,255,.035));
   color: var(--text-secondary, inherit);
   font-size: .82rem;
+  line-height: 1.45;
+  text-align: left;
+  box-shadow: none;
+  cursor: default;
+  overflow-wrap: anywhere;
+}
+
+#recentChats > .messenger-ad-slot:not([hidden])::before,
+#messages .conversation-ad-slot:not([hidden])::before {
+  content: "Sponsored";
+  display: block;
+  width: fit-content;
+  margin: 0 0 7px;
+  padding: 2px 7px;
+  border: 1px solid var(--better-ui-surface-border, rgba(255,255,255,.12));
+  border-radius: 999px;
+  color: var(--text-secondary, inherit);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: .045em;
+  line-height: 1.5;
+  text-transform: uppercase;
+  opacity: .82;
+}
+
+#recentChats > .messenger-ad-slot:not([hidden]) {
+  margin: 9px 0;
+}
+
+#messages .conversation-ad-slot:not([hidden]) {
+  margin: 14px auto;
+}
+
+@media (max-width: 600px) {
+  #recentChats > .messenger-ad-slot:not([hidden]),
+  #messages .conversation-ad-slot:not([hidden]) {
+    width: calc(100% - 12px);
+    margin-top: 8px;
+    margin-bottom: 8px;
+    padding: 10px 11px;
+    border-radius: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #recentChats > .messenger-ad-slot,
+  #messages .conversation-ad-slot {
+    scroll-behavior: auto;
+    transition: none !important;
+    animation: none !important;
+  }
 }
