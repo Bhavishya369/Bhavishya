@@ -3141,12 +3141,21 @@ function createMessengerAd(placement) {
   slot.className = placement === 'recent' ? 'messenger-ad-slot' : 'conversation-ad-slot';
   slot.dataset.adPlacement = placement;
   slot.dataset.adProvider = 'adsterra';
-  slot.setAttribute('aria-label', 'Sponsored advertisement');
-  slot.style.cssText = 'list-style:none;box-sizing:border-box;text-align:center;overflow:hidden;max-width:100%;margin:8px auto;';
+  slot.setAttribute('aria-label', 'Sponsored advertisement by Adsterra');
+  slot.style.cssText = 'box-sizing:border-box;max-width:100%;margin:10px 0;padding:10px 12px;border:1px solid rgba(128,128,128,.28);border-radius:14px;background:rgba(128,128,128,.08);overflow:hidden;list-style:none;';
+  const header = document.createElement('div');
+  header.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;';
+  const logo = document.createElement('span');
+  logo.textContent = 'A';
+  logo.setAttribute('aria-hidden', 'true');
+  logo.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:7px;background:#ef6b21;color:white;font-weight:800;font-size:17px;';
+  const name = document.createElement('strong');
+  name.textContent = 'Adsterra';
   const label = document.createElement('small');
   label.textContent = 'Sponsored';
-  label.style.cssText = 'display:block;opacity:.7;font-size:11px;margin:3px 0;';
-  slot.appendChild(label);
+  label.style.cssText = 'margin-left:auto;opacity:.75;font-size:11px;';
+  header.append(logo, name, label);
+  slot.appendChild(header);
   const frame = document.createElement('iframe');
   frame.title = 'Sponsored advertisement';
   frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
@@ -3166,18 +3175,54 @@ function createMessengerAd(placement) {
   return slot;
 }
 
+// Daily cap is shared across channels in this browser. Keep anchors so a
+// refresh does not count the same placement again or stack duplicate ads.
 function refreshConversationAdSlots() {
-  if (!messagesDiv || messagesDiv.querySelector('.conversation-ad-slot')) return;
-  const messageElements = Array.from(messagesDiv.querySelectorAll('.message'))
-    .filter(element => !element.classList.contains('welcome'));
-  if (messageElements.length < 3) return;
+  if (!messagesDiv) return;
+  const messages = Array.from(messagesDiv.querySelectorAll('.message'))
+    .filter(el => !el.classList.contains('welcome'));
+  if (messages.length < 3) return;
   const now = Date.now();
+  const date = new Date(now);
+  const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].join('-');
+  const storageKey = 'bhavishya_conversation_ads_v2';
+  let state;
   try {
-    const last = Number(localStorage.getItem('bhavishya_conversation_ad_at') || 0);
-    if (now - last < 3600000) return;
-    localStorage.setItem('bhavishya_conversation_ad_at', String(now));
-  } catch (e) { return; }
-  messageElements[2].insertAdjacentElement('afterend', createMessengerAd('conversation'));
+    state = JSON.parse(localStorage.getItem(storageKey) || 'null');
+    if (!state || state.day !== day || !Array.isArray(state.anchors)) {
+      state = { day, count: 0, lastAt: 0, anchors: [] };
+    }
+  } catch (_) { return; }
+  const channel = String(userChannel || 'general');
+  const anchors = state.anchors.filter(a => a.channel === channel);
+  for (const anchor of anchors) {
+    const target = messages.find(el => el.dataset.key === anchor.key);
+    if (!target) continue;
+    const exists = Array.from(messagesDiv.querySelectorAll('.conversation-ad-slot'))
+      .some(el => el.dataset.anchorKey === anchor.key);
+    if (!exists) {
+      const slot = createMessengerAd('conversation');
+      slot.dataset.anchorKey = anchor.key;
+      target.insertAdjacentElement('afterend', slot);
+    }
+  }
+  if (state.count >= 3 || (state.lastAt && now - state.lastAt < 3600000)) return;
+  // At least three real messages since the previous ad in this channel.
+  const lastAnchor = anchors[anchors.length - 1];
+  const lastIndex = lastAnchor ? messages.findIndex(el => el.dataset.key === lastAnchor.key) : -1;
+  const index = lastIndex < 0 ? 2 : lastIndex + 3;
+  const target = messages[index];
+  if (!target || !target.dataset.key) return;
+  // Avoid placing ads next to each other, including after message deletion.
+  if (target.nextElementSibling?.classList.contains('conversation-ad-slot')) return;
+  const anchor = { channel, key: target.dataset.key };
+  state.anchors.push(anchor);
+  state.count += 1;
+  state.lastAt = now;
+  try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) { return; }
+  const slot = createMessengerAd('conversation');
+  slot.dataset.anchorKey = anchor.key;
+  target.insertAdjacentElement('afterend', slot);
 }
 
 function insertMessageByFirebaseOrder(messageDiv, msg, prevChildKey, refreshLayout = true) {
