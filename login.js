@@ -3139,10 +3139,11 @@ function cachedMessagesMatchSnapshot(cachedMessages, entries, isRelevantMessage)
 function createMessengerAd(placement) {
   const slot = document.createElement(placement === 'recent' ? 'li' : 'div');
   slot.className = placement === 'recent' ? 'messenger-ad-slot' : 'conversation-ad-slot';
+  if (placement === 'recent') slot.classList.add('user-item');
   slot.dataset.adPlacement = placement;
   slot.dataset.adProvider = 'adsterra';
   slot.setAttribute('aria-label', 'Sponsored advertisement by Adsterra');
-  slot.style.cssText = 'box-sizing:border-box;max-width:100%;margin:10px 0;padding:10px 12px;border:1px solid rgba(128,128,128,.28);border-radius:14px;background:rgba(128,128,128,.08);overflow:hidden;list-style:none;';
+  slot.style.cssText = 'box-sizing:border-box;max-width:100%;margin:10px 0;padding:12px;border:1px solid rgba(128,128,128,.28);border-radius:16px;background:rgba(128,128,128,.08);overflow:hidden;list-style:none;display:flex;flex-direction:column;align-items:stretch;cursor:default;';
   const header = document.createElement('div');
   header.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;';
   const logo = document.createElement('span');
