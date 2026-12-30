@@ -160,6 +160,15 @@ async function writeUpgradedCredential(env, userKey, messengerUid, credential) {
   ]);
 }
 
+async function resolveChannelAudience(env, claims) {
+  if (claims.admin === true) return 'all';
+  const channel = String(claims.channel || 'general');
+  const setting = await env.DB.prepare('SELECT enabled FROM channel_whitelist_settings WHERE channel = ?').bind(channel).first();
+  if (Number(setting?.enabled) !== 1) return 'all';
+  const member = await env.DB.prepare('SELECT 1 AS allowed FROM channel_whitelist_members WHERE channel = ? AND normalized_username = ? LIMIT 1')
+    .bind(channel, String(claims.username || '').trim().toLowerCase()).first();
+  return member ? 'main' : 'open';
+}
 async function sessionClaims(request, env) {
   const claims = await verifyWorkerSession(getBearer(request), env);
   return claims?.messenger === true && typeof claims.userKey === 'string' ? claims : null;
@@ -397,11 +406,15 @@ async function handleSeenUpdates(request, env) {
   for (let offset = 0; offset < uniqueKeys.length; offset += batchSize) {
     const messageKeys = uniqueKeys.slice(offset, offset + batchSize);
     const placeholders = messageKeys.map(() => '?').join(',');
-    const rows = await env.DB.prepare(`SELECT message_id,channel,payload_json FROM chat_messages
+    const rows = await env.DB.prepare(`SELECT message_id,channel,audience,payload_json FROM chat_messages
       WHERE message_id IN (${placeholders})`).bind(...messageKeys).all();
     const writes = [];
     for (const row of rows.results) {
-      if (claims.admin !== true && String(row.channel || 'general') !== String(claims.channel || 'general')) continue;
+      if (claims.admin !== true) {
+        if (String(row.channel || 'general') !== String(claims.channel || 'general')) continue;
+        const audience = await resolveChannelAudience(env, claims);
+        if (audience !== 'all' && row.audience !== audience) continue;
+      }
       let message;
       try { message = JSON.parse(row.payload_json); } catch (_) { continue; }
       const receipt = { name: String(claims.username || '').slice(0, 100), seenAt: Date.now() };
@@ -446,13 +459,15 @@ async function handleReactionRead(request, env) {
   const reactions = Object.fromEntries(messageKeys.map(key => [key, {}]));
   const placeholders = messageKeys.map(() => '?').join(',');
   const channelFilter = claims.admin === true ? '' : ' AND chat.channel = ?';
+  const audience = claims.admin === true ? 'all' : await resolveChannelAudience(env, claims);
+  const audienceFilter = audience === 'all' ? '' : ' AND chat.audience = ?';
   const params = claims.admin === true
     ? messageKeys
-    : [...messageKeys, String(claims.channel || 'general')];
+    : [...messageKeys, String(claims.channel || 'general'), ...(audience === 'all' ? [] : [audience])];
   const rows = await env.DB.prepare(`SELECT reaction.message_id,reaction.emoji,reaction.reactor_key
       FROM message_reactions AS reaction
       JOIN chat_messages AS chat ON chat.message_id = reaction.message_id
-      WHERE reaction.is_active = 1 AND reaction.message_id IN (${placeholders})${channelFilter}
+      WHERE reaction.is_active = 1 AND reaction.message_id IN (${placeholders})${channelFilter}${audienceFilter}
       ORDER BY reaction.message_id,reaction.emoji,reaction.reactor_key`)
     .bind(...params).all();
   for (const row of rows.results) {
@@ -475,10 +490,14 @@ async function handleReaction(request, env) {
   if (!await limitBucket(env, `reaction:${claims.userKey}:${messageKey}`, 30, 10)) {
     return json({ error: 'You are reacting too quickly. Please wait a moment.' }, 429);
   }
-  const message = await env.DB.prepare('SELECT channel FROM chat_messages WHERE message_id = ?').bind(messageKey).first();
+  const message = await env.DB.prepare('SELECT channel,audience FROM chat_messages WHERE message_id = ?').bind(messageKey).first();
   if (!message) return json({ error: 'Message not found.' }, 404);
-  if (claims.admin !== true && String(message.channel || 'general') !== String(claims.channel || 'general')) {
-    return json({ error: 'You cannot react to a message in another channel.' }, 403);
+  if (claims.admin !== true) {
+    if (String(message.channel || 'general') !== String(claims.channel || 'general')) {
+      return json({ error: 'You cannot react to a message in another channel.' }, 403);
+    }
+    const audience = await resolveChannelAudience(env, claims);
+    if (audience !== 'all' && message.audience !== audience) return json({ error: 'You cannot react to a message outside your channel audience.' }, 403);
   }
   const reactionUser = `${String(claims.username || '')}:${String(claims.deviceUserId || claims.uid || '')}`;
   const now = Math.floor(Date.now() / 1000);
@@ -555,6 +574,69 @@ async function handleLogin(request, env) {
   }
 }
 
+async function handleChannelWhitelist(request, env) {
+  const claims = await sessionClaims(request, env);
+  if (!claims) return json({ error: 'Sign in again to manage channel whitelist.' }, 401);
+  if (claims.admin !== true) return json({ error: 'Only an admin can manage channel whitelists.' }, 403);
+  const validChannel = value => typeof value === 'string' &&
+    (value === 'general' || /^\d{3}$/.test(value) || /^p-\d{3}$/.test(value));
+  let body = {};
+  if (request.method === 'POST') {
+    try { body = await readBody(request); } catch (_) { return json({ error: 'Invalid whitelist request.' }, 400); }
+  }
+  const channel = String(request.method === 'GET'
+    ? new URL(request.url).searchParams.get('channel') || ''
+    : body.channel || '').trim().toLowerCase();
+  if (!validChannel(channel)) return json({ error: 'Choose a valid channel.' }, 400);
+  const now = Math.floor(Date.now() / 1000);
+  if (request.method === 'POST') {
+    const action = String(body.action || '');
+    if (action === 'enable' || action === 'disable') {
+      if (action === 'enable') {
+        const count = await env.DB.prepare('SELECT COUNT(*) AS count FROM channel_whitelist_members WHERE channel = ?').bind(channel).first();
+        if (Number(count?.count || 0) < 1) return json({ error: 'Add at least one whitelist member before enabling.' }, 400);
+      }
+      await env.DB.prepare(`INSERT INTO channel_whitelist_settings (channel,enabled,updated_by,updated_at)
+        VALUES (?,?,?,?) ON CONFLICT(channel) DO UPDATE SET enabled=excluded.enabled,
+        updated_by=excluded.updated_by,updated_at=excluded.updated_at`)
+        .bind(channel, action === 'enable' ? 1 : 0, claims.username || claims.userKey, now).run();
+    } else if (action === 'add' || action === 'remove') {
+      const username = typeof body.username === 'string' ? body.username.trim().slice(0,100) : '';
+      if (!username || username.includes('/') || username.includes('\\')) return json({ error: 'Enter a valid username.' }, 400);
+      const normalized = username.toLowerCase();
+      if (action === 'remove') {
+        await env.DB.prepare('DELETE FROM channel_whitelist_members WHERE channel = ? AND normalized_username = ?')
+          .bind(channel, normalized).run();
+      } else {
+        const registered = await env.DB.prepare('SELECT user_key,username FROM app_users WHERE lower(username) = ? LIMIT 1').bind(normalized).first();
+        await env.DB.prepare(`INSERT INTO channel_whitelist_members
+          (channel,username,normalized_username,user_key,registered,added_by,created_at)
+          VALUES (?,?,?,?,?,?,?) ON CONFLICT(channel,normalized_username) DO UPDATE SET
+          username=excluded.username,user_key=excluded.user_key,registered=excluded.registered,added_by=excluded.added_by`)
+          .bind(channel, registered?.username || username, normalized, registered?.user_key || null,
+            registered ? 1 : 0, claims.username || claims.userKey, now).run();
+      }
+    } else if (action === 'addParticipants') {
+      await env.DB.prepare(`INSERT OR IGNORE INTO channel_whitelist_members
+        (channel,username,normalized_username,user_key,registered,added_by,created_at)
+        SELECT ?, chat.username, lower(trim(chat.username)), users.user_key, CASE WHEN users.user_key IS NULL THEN 0 ELSE 1 END, ?, ?
+        FROM (SELECT DISTINCT username FROM chat_messages WHERE channel = ? AND username IS NOT NULL AND trim(username) <> '') AS chat
+        LEFT JOIN app_users AS users ON lower(users.username) = lower(trim(chat.username))`)
+        .bind(channel, claims.username || claims.userKey, now, channel).run();
+    } else return json({ error: 'Unknown whitelist action.' }, 400);
+  } else if (request.method !== 'GET') {
+    return json({ error: 'Method not allowed.' }, 405);
+  }
+  const [setting, members, users, participants] = await Promise.all([
+    env.DB.prepare('SELECT enabled,updated_by,updated_at FROM channel_whitelist_settings WHERE channel = ?').bind(channel).first(),
+    env.DB.prepare('SELECT username,user_key,registered,created_at FROM channel_whitelist_members WHERE channel = ? ORDER BY lower(username)').bind(channel).all(),
+    env.DB.prepare('SELECT username,user_key FROM app_users ORDER BY lower(username) LIMIT 2000').all(),
+    env.DB.prepare('SELECT DISTINCT username FROM chat_messages WHERE channel = ? AND username IS NOT NULL AND trim(username) <> \'\' ORDER BY lower(username)').bind(channel).all()
+  ]);
+  return json({ ok: true, channel, enabled: Number(setting?.enabled) === 1,
+    members: members.results, users: users.results, participants: participants.results.map(row => row.username) });
+}
+
 export async function handleMessengerAuth(request, env) {
   const url = new URL(request.url);
   if (url.pathname === '/messenger/login' && request.method === 'POST') return handleLogin(request, env);
@@ -570,10 +652,12 @@ export async function handleMessengerAuth(request, env) {
         channel: claims.channel,
         admin: claims.admin === true,
         deviceUserId: claims.deviceUserId || '',
-        previousUsername: claims.previousUsername || ''
+        previousUsername: claims.previousUsername || '',
+        audience: await resolveChannelAudience(env, claims)
       }
     });
   }
+  if (url.pathname === '/messenger/channel-whitelist' && (request.method === 'GET' || request.method === 'POST')) return handleChannelWhitelist(request, env);
   if (url.pathname === '/messenger/switch-channel' && request.method === 'POST') return handleSwitchChannel(request, env);
   if (url.pathname === '/messenger/admin/switch-user' && request.method === 'POST') return handleAdminSwitchUser(request, env);
   if (url.pathname === '/messenger/rename' && request.method === 'POST') return handleRename(request, env);

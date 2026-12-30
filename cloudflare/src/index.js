@@ -140,8 +140,15 @@ export class MessengerRoom {
       return json({ error: 'A valid Messenger session is required.' }, 401);
     }
     const roomId = new URL(request.url).pathname.split('/').filter(Boolean).at(-1);
-    if (claims.admin !== true && roomId !== `channel-${claims.channel}`) {
-      return json({ error: 'Permission denied.' }, 403);
+    if (claims.admin !== true) {
+      const setting = await this.env.DB.prepare('SELECT enabled FROM channel_whitelist_settings WHERE channel = ?').bind(String(claims.channel || 'general')).first();
+      let audience = 'all';
+      if (Number(setting?.enabled) === 1) {
+        const member = await this.env.DB.prepare('SELECT 1 AS allowed FROM channel_whitelist_members WHERE channel = ? AND normalized_username = ? LIMIT 1')
+          .bind(String(claims.channel || 'general'), String(claims.username || '').trim().toLowerCase()).first();
+        audience = member ? 'main' : 'open';
+      }
+      if (roomId !== `channel-${claims.channel}-${audience}`) return json({ error: 'Permission denied.' }, 403);
     }
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];

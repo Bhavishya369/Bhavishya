@@ -1697,11 +1697,14 @@ function begin(){
         <i class="fas fa-photo-video"></i>
         <span>Media</span>
       </div>
-      <div class="menu-item" id="menuWhitelist" style="display:none">
-        <i class="fas fa-list"></i><span>Whitelist preview</span>
+      <div class="menu-item" id="menuWhitelist">
+        <i class="fas fa-user-shield" aria-hidden="true"></i><span>Whitelist</span>
         <div class="menu-item-switch">
-          <button type="button" class="menu-better-ui-settings-btn" id="menuWhitelistManage" title="Manage whitelist" aria-label="Manage whitelist"><i class="fas fa-bars"></i></button>
-          <label class="toggle-switch"><input type="checkbox" id="menuWhitelistToggle" aria-label="Whitelist preview"><span class="toggle-slider"></span></label>
+          <button type="button" class="menu-better-ui-settings-btn" id="menuWhitelistManage" title="Manage channel whitelist" aria-label="Manage channel whitelist"><i class="fas fa-bars" aria-hidden="true"></i></button>
+          <label class="toggle-switch">
+            <input type="checkbox" id="menuWhitelistToggle" aria-label="Enable channel whitelist" title="Add at least one member before enabling">
+            <span class="toggle-slider"></span>
+          </label>
         </div>
       </div>
       <div class="menu-item" id="menuClearChat">

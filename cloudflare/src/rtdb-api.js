@@ -215,15 +215,25 @@ async function readPath(env, parts, query, claims) {
   return { value, revision };
 }
 
+async function channelAudience(env, claims, channel = claims.channel || 'general') {
+  if (claims.admin === true) return 'all';
+  const setting = await env.DB.prepare('SELECT enabled FROM channel_whitelist_settings WHERE channel = ?').bind(String(channel)).first();
+  if (Number(setting?.enabled) !== 1) return 'all';
+  const member = await env.DB.prepare('SELECT 1 AS allowed FROM channel_whitelist_members WHERE channel = ? AND normalized_username = ? LIMIT 1')
+    .bind(String(channel), String(claims.username || '').trim().toLowerCase()).first();
+  return member ? 'main' : 'open';
+}
+
 async function readChatPath(env, parts, query, claims) {
   if (parts.length > 1) {
     const messageId = parts[1];
-    const row = await env.DB.prepare('SELECT payload_json FROM chat_messages WHERE message_id = ?').bind(messageId).first();
+    const row = await env.DB.prepare('SELECT payload_json,channel,audience FROM chat_messages WHERE message_id = ?').bind(messageId).first();
+    const audience = await channelAudience(env, claims, row?.channel || claims.channel || 'general');
+    const visible = row && (claims.admin === true || audience === 'all' || row.audience === audience);
     const revisionRow = await env.DB.prepare('SELECT revision FROM rtdb_records WHERE path = ?').bind(`chat/${messageId}`).first();
-    const value = row ? getNested(JSON.parse(row.payload_json), parts.slice(2)) : null;
+    const value = visible ? getNested(JSON.parse(row.payload_json), parts.slice(2)) : null;
     return { value, revision: Number(revisionRow?.revision) || 0 };
   }
-
   const fieldMap = {
     key: 'message_id', channel: 'channel', timestamp: 'message_timestamp', time: 'message_timestamp',
     userId: 'user_id', name: 'username'
@@ -231,7 +241,12 @@ async function readChatPath(env, parts, query, claims) {
   const orderField = fieldMap[query.orderByChild] || 'message_id';
   const conditions = [];
   const params = [];
-  if (claims.admin !== true) { conditions.push('channel = ?'); params.push(String(claims.channel || 'general')); }
+  if (claims.admin !== true) {
+    conditions.push('channel = ?');
+    params.push(String(claims.channel || 'general'));
+    const audience = await channelAudience(env, claims);
+    if (audience !== 'all') { conditions.push('audience = ?'); params.push(audience); }
+  }
   if (query.equalTo !== undefined) {
     conditions.push(`${orderField} = ?`);
     params.push(orderField === 'message_timestamp' ? Number(query.equalTo) : String(query.equalTo));
@@ -347,7 +362,7 @@ async function nearestRecord(env, parts) {
   return null;
 }
 
-async function syncChatRecord(env, path, value) {
+async function syncChatRecord(env, path, value, claims) {
   const parts = path.split('/').filter(Boolean);
   if (parts[0] !== 'chat' || parts.length !== 2) return;
   const messageId = parts[1];
@@ -355,15 +370,16 @@ async function syncChatRecord(env, path, value) {
     await env.DB.prepare('DELETE FROM chat_messages WHERE message_id = ?').bind(messageId).run();
     return;
   }
-  const timestamp = Number.isFinite(Number(value.timestamp))
-    ? Math.trunc(Number(value.timestamp))
+  const timestamp = Number.isFinite(Number(value.timestamp)) ? Math.trunc(Number(value.timestamp))
     : Number.isFinite(Date.parse(value.time || '')) ? Date.parse(value.time) : 0;
-  await env.DB.prepare(`INSERT INTO chat_messages (message_id,channel,user_id,username,message_timestamp,payload_json)
-      VALUES (?,?,?,?,?,?) ON CONFLICT(message_id) DO UPDATE SET channel=excluded.channel,
-      user_id=excluded.user_id, username=excluded.username, message_timestamp=excluded.message_timestamp,
-      payload_json=excluded.payload_json, updated_at=unixepoch()`)
-    .bind(messageId, String(value.channel || 'general'), value.userId == null ? null : String(value.userId),
-      value.name == null ? null : String(value.name), timestamp, JSON.stringify(value)).run();
+  const existing = await env.DB.prepare('SELECT audience FROM chat_messages WHERE message_id = ?').bind(messageId).first();
+  const resolvedAudience = await channelAudience(env, claims || {}, String(value.channel || 'general'));
+  const audience = existing?.audience || (resolvedAudience === 'open' ? 'open' : 'main');
+  await env.DB.prepare(`INSERT INTO chat_messages (message_id,channel,user_id,username,message_timestamp,payload_json,audience)
+    VALUES (?,?,?,?,?,?,?) ON CONFLICT(message_id) DO UPDATE SET channel=excluded.channel,user_id=excluded.user_id,
+    username=excluded.username,message_timestamp=excluded.message_timestamp,payload_json=excluded.payload_json,updated_at=unixepoch()`)
+    .bind(messageId,String(value.channel || 'general'),value.userId == null ? null : String(value.userId),
+      value.name == null ? null : String(value.name),timestamp,JSON.stringify(value),audience).run();
 }
 
 function writeAllowed(parts, oldValue, newValue, claims) {
@@ -428,18 +444,18 @@ async function authorizeWrite(env, parts, currentValue, nextValue, claims) {
   return writeAllowed(parts, currentValue, nextValue, claims);
 }
 
-async function persistAt(env, parts, value) {
+async function persistAt(env, parts, value, claims) {
   const parent = await nearestRecord(env, parts);
   if (parent) {
     const nextValue = parent.rest.length ? setNested(parent.value, parent.rest, value) : value;
     if (nextValue === null || nextValue === undefined || (typeof nextValue === 'object' && !Array.isArray(nextValue) && Object.keys(nextValue).length === 0)) {
       const update = await env.DB.prepare('DELETE FROM rtdb_records WHERE path = ? AND revision = ?').bind(parent.path, parent.revision).run();
-      if (Number(update.meta?.changes) > 0) await syncChatRecord(env, parent.path, null);
+      if (Number(update.meta?.changes) > 0) await syncChatRecord(env, parent.path, null, claims);
       return Number(update.meta?.changes) > 0;
     }
     const update = await env.DB.prepare('UPDATE rtdb_records SET value_json = ?, revision = revision + 1, updated_at = ? WHERE path = ? AND revision = ?')
       .bind(JSON.stringify(nextValue), Date.now(), parent.path, parent.revision).run();
-    if (Number(update.meta?.changes) > 0) await syncChatRecord(env, parent.path, nextValue);
+    if (Number(update.meta?.changes) > 0) await syncChatRecord(env, parent.path, nextValue, claims);
     return Number(update.meta?.changes) > 0;
   }
   if (value === null || value === undefined) {
@@ -453,13 +469,13 @@ async function persistAt(env, parts, value) {
     }
     if (parts[0] === 'chat') {
       if (parts.length === 1) await env.DB.prepare('DELETE FROM chat_messages').run();
-      else if (parts.length === 2) await syncChatRecord(env, path, null);
+      else if (parts.length === 2) await syncChatRecord(env, path, null, claims);
     }
     return true;
   }
   const row = await env.DB.prepare('INSERT INTO rtdb_records (path,value_json,revision,updated_at) VALUES (?,?,1,?) ON CONFLICT(path) DO NOTHING')
     .bind(parts.join('/'), JSON.stringify(value), Date.now()).run();
-  if (Number(row.meta?.changes) > 0) await syncChatRecord(env, parts.join('/'), value);
+  if (Number(row.meta?.changes) > 0) await syncChatRecord(env, parts.join('/'), value, claims);
   return Number(row.meta?.changes) > 0;
 }
 
@@ -473,7 +489,7 @@ async function writePath(env, parts, value, claims, { expectedRevision, operatio
     }
     if (!(await authorizeWrite(env, parts, current.value, next, claims))) return { ok: false, status: 403 };
     if (expectedRevision !== undefined && current.revision !== expectedRevision) return { ok: false, status: 409, current };
-    if (await persistAt(env, parts, next)) return { ok: true, snapshot: await readPath(env, parts, {}, claims) };
+    if (await persistAt(env, parts, next, claims)) return { ok: true, snapshot: await readPath(env, parts, {}, claims) };
   }
   return { ok: false, status: 409 };
 }
