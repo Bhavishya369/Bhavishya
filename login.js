@@ -13391,6 +13391,8 @@ async function populateRecentChatsList() {
     changeUsernameModal.style.display = 'flex';
   });
 
+  if (window.WhitelistUI) window.WhitelistUI.bind(() => userChannel);
+
   menuAdminPanel.addEventListener('click', () => {
     closeOpenMenus();
     if (userChannel === 'admin') {
