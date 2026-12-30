@@ -577,7 +577,6 @@ async function handleLogin(request, env) {
 async function handleChannelWhitelist(request, env) {
   const claims = await sessionClaims(request, env);
   if (!claims) return json({ error: 'Sign in again to manage channel whitelist.' }, 401);
-  if (claims.admin !== true) return json({ error: 'Only an admin can manage channel whitelists.' }, 403);
   const validChannel = value => typeof value === 'string' &&
     (value === 'general' || /^\d{3}$/.test(value) || /^p-\d{3}$/.test(value));
   let body = {};
@@ -585,58 +584,64 @@ async function handleChannelWhitelist(request, env) {
     try { body = await readBody(request); } catch (_) { return json({ error: 'Invalid whitelist request.' }, 400); }
   }
   const channel = String(request.method === 'GET'
-    ? new URL(request.url).searchParams.get('channel') || ''
-    : body.channel || '').trim().toLowerCase();
+    ? new URL(request.url).searchParams.get('channel') || claims.channel || ''
+    : body.channel || claims.channel || '').trim().toLowerCase();
   if (!validChannel(channel)) return json({ error: 'Choose a valid channel.' }, 400);
+  if (claims.admin !== true && channel !== String(claims.channel || '').toLowerCase()) {
+    return json({ error: 'You can only manage the channel you are currently in.' }, 403);
+  }
   const now = Math.floor(Date.now() / 1000);
+  const actor = String(claims.username || '').trim();
+  const normalizedActor = actor.toLowerCase();
+  if (!actor || !normalizedActor) return json({ error: 'Your account username could not be verified.' }, 403);
+  const settingBefore = await env.DB.prepare('SELECT enabled FROM channel_whitelist_settings WHERE channel = ?').bind(channel).first();
+  const enabledBefore = Number(settingBefore?.enabled) === 1;
+  const membership = await env.DB.prepare('SELECT 1 AS member FROM channel_whitelist_members WHERE channel = ? AND normalized_username = ?').bind(channel, normalizedActor).first();
+  const canManage = claims.admin === true || !enabledBefore || !!membership;
+
   if (request.method === 'POST') {
     const action = String(body.action || '');
-    if (action === 'enable' || action === 'disable') {
-      if (action === 'enable') {
-        const count = await env.DB.prepare('SELECT COUNT(*) AS count FROM channel_whitelist_members WHERE channel = ?').bind(channel).first();
-        if (Number(count?.count || 0) < 1) return json({ error: 'Add at least one whitelist member before enabling.' }, 400);
-      }
-      await env.DB.prepare(`INSERT INTO channel_whitelist_settings (channel,enabled,updated_by,updated_at)
-        VALUES (?,?,?,?) ON CONFLICT(channel) DO UPDATE SET enabled=excluded.enabled,
-        updated_by=excluded.updated_by,updated_at=excluded.updated_at`)
-        .bind(channel, action === 'enable' ? 1 : 0, claims.username || claims.userKey, now).run();
+    if (!canManage) return json({ error: 'Only members of this channel whitelist can manage it.' }, 403);
+    if (action === 'enable') {
+      const registered = await env.DB.prepare('SELECT user_key,username FROM app_users WHERE lower(username) = ? LIMIT 1').bind(normalizedActor).first();
+      await env.DB.prepare("INSERT INTO channel_whitelist_members (channel,username,normalized_username,user_key,registered,added_by,created_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(channel,normalized_username) DO NOTHING")
+        .bind(channel, registered?.username || actor, normalizedActor, registered?.user_key || claims.userKey || null, registered ? 1 : 0, actor, now).run();
+      await env.DB.prepare("INSERT INTO channel_whitelist_settings (channel,enabled,updated_by,updated_at) VALUES (?,1,?,?) ON CONFLICT(channel) DO UPDATE SET enabled=1,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
+        .bind(channel, actor, now).run();
+    } else if (action === 'disable') {
+      await env.DB.prepare("INSERT INTO channel_whitelist_settings (channel,enabled,updated_by,updated_at) VALUES (?,0,?,?) ON CONFLICT(channel) DO UPDATE SET enabled=0,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
+        .bind(channel, actor, now).run();
     } else if (action === 'add' || action === 'remove') {
       const username = typeof body.username === 'string' ? body.username.trim().slice(0,100) : '';
       if (!username || username.includes('/') || username.includes('\\')) return json({ error: 'Enter a valid username.' }, 400);
       const normalized = username.toLowerCase();
       if (action === 'remove') {
-        await env.DB.prepare('DELETE FROM channel_whitelist_members WHERE channel = ? AND normalized_username = ?')
-          .bind(channel, normalized).run();
+        const count = await env.DB.prepare('SELECT COUNT(*) AS count FROM channel_whitelist_members WHERE channel = ?').bind(channel).first();
+        const exists = await env.DB.prepare('SELECT 1 AS member FROM channel_whitelist_members WHERE channel = ? AND normalized_username = ?').bind(channel, normalized).first();
+        if (enabledBefore && exists && Number(count?.count || 0) <= 1) return json({ error: 'Add another member or disable whitelist mode before removing the last member.' }, 400);
+        await env.DB.prepare('DELETE FROM channel_whitelist_members WHERE channel = ? AND normalized_username = ?').bind(channel, normalized).run();
       } else {
         const registered = await env.DB.prepare('SELECT user_key,username FROM app_users WHERE lower(username) = ? LIMIT 1').bind(normalized).first();
-        await env.DB.prepare(`INSERT INTO channel_whitelist_members
-          (channel,username,normalized_username,user_key,registered,added_by,created_at)
-          VALUES (?,?,?,?,?,?,?) ON CONFLICT(channel,normalized_username) DO UPDATE SET
-          username=excluded.username,user_key=excluded.user_key,registered=excluded.registered,added_by=excluded.added_by`)
-          .bind(channel, registered?.username || username, normalized, registered?.user_key || null,
-            registered ? 1 : 0, claims.username || claims.userKey, now).run();
+        await env.DB.prepare("INSERT INTO channel_whitelist_members (channel,username,normalized_username,user_key,registered,added_by,created_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(channel,normalized_username) DO UPDATE SET username=excluded.username,user_key=excluded.user_key,registered=excluded.registered,added_by=excluded.added_by")
+          .bind(channel, registered?.username || username, normalized, registered?.user_key || null, registered ? 1 : 0, actor, now).run();
       }
     } else if (action === 'addParticipants') {
-      await env.DB.prepare(`INSERT OR IGNORE INTO channel_whitelist_members
-        (channel,username,normalized_username,user_key,registered,added_by,created_at)
-        SELECT ?, chat.username, lower(trim(chat.username)), users.user_key, CASE WHEN users.user_key IS NULL THEN 0 ELSE 1 END, ?, ?
-        FROM (SELECT DISTINCT username FROM chat_messages WHERE channel = ? AND username IS NOT NULL AND trim(username) <> '') AS chat
-        LEFT JOIN app_users AS users ON lower(users.username) = lower(trim(chat.username))`)
-        .bind(channel, claims.username || claims.userKey, now, channel).run();
+      await env.DB.prepare("INSERT OR IGNORE INTO channel_whitelist_members (channel,username,normalized_username,user_key,registered,added_by,created_at) SELECT ?, chat.username, lower(trim(chat.username)), users.user_key, CASE WHEN users.user_key IS NULL THEN 0 ELSE 1 END, ?, ? FROM (SELECT DISTINCT username FROM chat_messages WHERE channel = ? AND username IS NOT NULL AND trim(username) <> '') AS chat LEFT JOIN app_users AS users ON lower(users.username) = lower(trim(chat.username))")
+        .bind(channel, actor, now, channel).run();
     } else return json({ error: 'Unknown whitelist action.' }, 400);
   } else if (request.method !== 'GET') {
     return json({ error: 'Method not allowed.' }, 405);
   }
+
   const [setting, members, users, participants] = await Promise.all([
     env.DB.prepare('SELECT enabled,updated_by,updated_at FROM channel_whitelist_settings WHERE channel = ?').bind(channel).first(),
-    env.DB.prepare('SELECT username,user_key,registered,created_at FROM channel_whitelist_members WHERE channel = ? ORDER BY lower(username)').bind(channel).all(),
-    env.DB.prepare('SELECT username,user_key FROM app_users ORDER BY lower(username) LIMIT 2000').all(),
-    env.DB.prepare('SELECT DISTINCT username FROM chat_messages WHERE channel = ? AND username IS NOT NULL AND trim(username) <> \'\' ORDER BY lower(username)').bind(channel).all()
+    canManage ? env.DB.prepare('SELECT username,user_key,registered,created_at FROM channel_whitelist_members WHERE channel = ? ORDER BY lower(username)').bind(channel).all() : Promise.resolve({ results: [] }),
+    canManage ? env.DB.prepare('SELECT username,user_key FROM app_users ORDER BY lower(username) LIMIT 2000').all() : Promise.resolve({ results: [] }),
+    canManage ? env.DB.prepare("SELECT DISTINCT username FROM chat_messages WHERE channel = ? AND username IS NOT NULL AND trim(username) <> '' ORDER BY lower(username)").bind(channel).all() : Promise.resolve({ results: [] })
   ]);
-  return json({ ok: true, channel, enabled: Number(setting?.enabled) === 1,
+  return json({ ok: true, channel, enabled: Number(setting?.enabled) === 1, canManage,
     members: members.results, users: users.results, participants: participants.results.map(row => row.username) });
 }
-
 export async function handleMessengerAuth(request, env) {
   const url = new URL(request.url);
   if (url.pathname === '/messenger/login' && request.method === 'POST') return handleLogin(request, env);
