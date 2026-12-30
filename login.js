@@ -3184,7 +3184,6 @@ function createMessengerAd(placement) {
     if (!hasAd()) slot.style.display = 'none';
   }, 30000);
   if (placement === 'conversation') {
-    // Dedicated native unit, distinct from the recent-users banner units.
     const container = document.createElement('div');
     container.id = 'container-0757f42b99bda7eeb97c8a1ff764864c';
     adBody.appendChild(container);
@@ -3192,8 +3191,27 @@ function createMessengerAd(placement) {
     script.async = true;
     script.setAttribute('data-cfasync', 'false');
     script.src = 'https://bicea.org/21/0757f42b99bda7eeb97c8a1ff764864c';
-    script.onerror = () => { slot.style.display = 'none'; };
+    let fallbackUsed = false;
+    const fallback = () => {
+      if (fallbackUsed || hasAd()) return;
+      fallbackUsed = true;
+      clearTimeout(adWaitTimer);
+      observer.disconnect();
+      script.remove();
+      container.remove();
+      const frame = document.createElement('iframe');
+      const wide = (messagesDiv?.clientWidth || 0) >= 760;
+      frame.title = 'Sponsored advertisement';
+      frame.width = String(wide ? 728 : 320);
+      frame.height = String(wide ? 90 : 50);
+      frame.style.cssText = 'border:0;max-width:100%;display:block;';
+      frame.src = 'messenger-banner.html?size=' + (wide ? '728' : '320');
+      adBody.appendChild(frame);
+      slot.style.display = 'flex';
+    };
+    script.onerror = fallback;
     adBody.appendChild(script);
+    setTimeout(fallback, 12000);
   } else {
     // Use a real same-origin document so the provider receives the site URL,
     // while keeping document.write and banner options isolated from Messenger.
@@ -3250,7 +3268,11 @@ function refreshConversationAdSlots() {
   const account = conversationAdAccount();
   if (!account) return;
   const existing = messagesDiv.querySelector('.conversation-ad-slot');
-  if (existing && existing.dataset.adAccount === account) return;
+  if (existing && existing.dataset.adAccount === account) {
+    // Keep the sponsored card beside the latest messages, not above history.
+    if (messagesDiv.lastElementChild !== existing) messagesDiv.appendChild(existing);
+    return;
+  }
   if (existing) existing.remove();
   const now = Date.now();
   const date = new Date(now);
@@ -3276,7 +3298,7 @@ function refreshConversationAdSlots() {
   const slot = createMessengerAd('conversation');
   slot.dataset.anchorKey = anchor.key;
   slot.dataset.adAccount = account;
-  messagesDiv.prepend(slot);
+  messagesDiv.appendChild(slot);
 }
 
 function insertMessageByFirebaseOrder(messageDiv, msg, prevChildKey, refreshLayout = true) {
