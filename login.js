@@ -3137,7 +3137,7 @@ function cachedMessagesMatchSnapshot(cachedMessages, entries, isRelevantMessage)
 // Compact publisher banners only. Never use the large/native image placement.
 // Third-party creatives are not inspectable across origins; publisher category
 // restrictions must still be configured in Adsterra.
-const MESSENGER_ADS_FAMILY_SAFE = false;
+const MESSENGER_ADS_FAMILY_SAFE = true;
 function createMessengerAd(placement) {
   const slot = document.createElement(placement === 'recent' ? 'li' : 'div');
   slot.className = placement === 'recent' ? 'messenger-ad-slot user-item' : 'conversation-ad-slot';
@@ -3223,7 +3223,7 @@ function positionConversationAd(slot, anchor) {
   }
 }
 function refreshConversationAdSlots() {
-  // Pause third-party ads until the provider confirms a family-safe inventory.
+  // Display compact publisher ads when enabled; category filtering is managed by the provider.
   if (!MESSENGER_ADS_FAMILY_SAFE) return;
   if (!messagesDiv || !conversationAdInitialLoadComplete) return;
   const account = conversationAdAccount();
