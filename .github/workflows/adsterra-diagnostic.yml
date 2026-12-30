@@ -24,3 +24,5 @@ jobs:
               echo "Body bytes: $(wc -c < /tmp/ad-body)"
             done
           done
+
+# Recheck delivery after the latest loader update.
