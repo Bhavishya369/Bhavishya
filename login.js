@@ -3168,6 +3168,13 @@ function createMessengerAd(placement) {
   const adBody = document.createElement('div');
   adBody.style.cssText = 'display:flex;justify-content:center;max-width:100%;overflow:hidden;';
   slot.appendChild(adBody);
+  // Hide slots that never receive an ad element. Cross-origin iframe contents
+  // cannot be inspected, so a provider-served empty iframe may still appear.
+  setTimeout(() => {
+    if (!adBody.querySelector('iframe, img, ins, video')) {
+      slot.style.display = 'none';
+    }
+  }, 12000);
   if (placement === 'conversation') {
     const container = document.createElement('div');
     container.id = 'container-0757f42b99bda7eeb97c8a1ff764864c';
