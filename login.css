@@ -6937,3 +6937,21 @@ button,
 #messages .conversation-ad-slot::before { content: none !important; display: none !important; }
 #recentChats > .messenger-ad-slot:not([hidden]),
 #messages .conversation-ad-slot:not([hidden]) { max-width: 100%; }
+
+/* Keep sponsored cards at their intrinsic height in the scrolling message list.
+   The chat list is a flex column; shrinking cards can clip their ad content. */
+#messages > .conversation-ad-slot:not([hidden]) {
+  flex: 0 0 auto !important;
+  min-height: min-content;
+  position: relative;
+  box-sizing: border-box;
+  overflow: visible !important;
+  isolation: isolate;
+}
+#messages > .conversation-ad-slot > div {
+  flex-shrink: 0;
+}
+#messages > .conversation-ad-slot iframe {
+  flex-shrink: 0;
+  max-width: 100%;
+}
