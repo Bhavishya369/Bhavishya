@@ -465,7 +465,7 @@
         this._authExpired = false;
         const userKey = String(session.claims.userKey || '');
         if (this._socketUserKey && this._socketUserKey !== userKey) this._disconnectActions.clear();
-        const room = `channel-${String(session.claims.channel || 'general')}`;
+        const room = `channel-${String(session.claims.channel || 'general')}-${String(session.claims.audience || 'all')}`;
         const socketUrl = new URL(`${this.apiBase}/rooms/${encodeURIComponent(room)}`);
         socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:';
         const socket = new WebSocket(socketUrl.toString(), ['bearer', token]);
