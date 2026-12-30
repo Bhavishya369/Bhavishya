@@ -3177,6 +3177,28 @@ function createMessengerAd(placement) {
 
 // Daily cap is shared across channels in this browser. Keep anchors so a
 // refresh does not count the same placement again or stack duplicate ads.
+// Accumulate visible chat time. A new local calendar day starts a fresh clock.
+let adUsageTick = Date.now();
+function getConversationAdUsage(day) {
+  const now = Date.now();
+  const key = 'bhavishya_ad_usage_v2';
+  try {
+    let clock = JSON.parse(localStorage.getItem(key) || 'null');
+    if (!clock || clock.day !== day) clock = { day, ms: 0 };
+    const elapsed = Math.max(0, now - adUsageTick);
+    if (!document.hidden) clock.ms += Math.min(elapsed, 60000);
+    adUsageTick = now;
+    localStorage.setItem(key, JSON.stringify(clock));
+    return clock.ms;
+  } catch (_) { return 0; }
+}
+setInterval(() => {
+  if (!messagesDiv || document.hidden) { adUsageTick = Date.now(); return; }
+  const d = new Date();
+  getConversationAdUsage([d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-'));
+}, 15000);
+document.addEventListener('visibilitychange', () => { adUsageTick = Date.now(); });
+
 function refreshConversationAdSlots() {
   if (!messagesDiv) return;
   const messages = Array.from(messagesDiv.querySelectorAll('.message'))
@@ -3206,7 +3228,10 @@ function refreshConversationAdSlots() {
       target.insertAdjacentElement('afterend', slot);
     }
   }
-  if (state.count >= 3 || (state.lastAt && now - state.lastAt < 3600000)) return;
+  // Measure visible site usage, rather than time spent away from the site.
+  // The clock is persisted across reloads; daily counts reset independently.
+  const usage = getConversationAdUsage(day);
+  if (state.count >= 3 || (state.lastUsage != null && usage - state.lastUsage < 3600000)) return;
   // At least three real messages since the previous ad in this channel.
   const lastAnchor = anchors[anchors.length - 1];
   const lastIndex = lastAnchor ? messages.findIndex(el => el.dataset.key === lastAnchor.key) : -1;
@@ -3219,6 +3244,7 @@ function refreshConversationAdSlots() {
   state.anchors.push(anchor);
   state.count += 1;
   state.lastAt = now;
+  state.lastUsage = usage;
   try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) { return; }
   const slot = createMessengerAd('conversation');
   slot.dataset.anchorKey = anchor.key;
