@@ -6850,3 +6850,29 @@ button,
     100% { scale: 1; rotate: 0deg; }
   }
 }
+
+
+/* Reserved ad placements are scoped exclusively to the Recent Chats list.
+   They remain hidden until a separately approved provider integration is added. */
+#recentChats > .messenger-ad-slot[hidden] {
+  display: none !important;
+}
+#recentChats > .messenger-ad-slot:not([hidden]) {
+  display: block;
+  list-style: none;
+  margin: 10px 0;
+  padding: 12px;
+  border-radius: 16px;
+  border: 1px solid var(--better-ui-surface-border, rgba(255,255,255,.12));
+  background: var(--better-ui-soft-background, rgba(255,255,255,.04));
+  cursor: default;
+}
+#recentChats > .messenger-ad-slot .messenger-ad-label {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
