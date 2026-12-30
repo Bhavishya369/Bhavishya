@@ -3137,7 +3137,7 @@ function cachedMessagesMatchSnapshot(cachedMessages, entries, isRelevantMessage)
 // Compact publisher banners only. Never use the large/native image placement.
 // Third-party creatives are not inspectable across origins; publisher category
 // restrictions must still be configured in Adsterra.
-const MESSENGER_ADS_FAMILY_SAFE = true;
+const MESSENGER_ADS_FAMILY_SAFE = false;
 function createMessengerAd(placement) {
   const slot = document.createElement(placement === 'recent' ? 'li' : 'div');
   slot.className = placement === 'recent' ? 'messenger-ad-slot user-item' : 'conversation-ad-slot';
