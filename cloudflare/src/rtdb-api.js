@@ -117,7 +117,11 @@ async function canRead(parts, query, claims, env) {
   }
   if (root === 'reactions') {
     if (parts.length !== 2) return false;
-    return claims.admin === true || (await messageChannel(env, key)) === claims.channel;
+    if (claims.admin === true) return true;
+    const message = await env.DB.prepare('SELECT channel,audience FROM chat_messages WHERE message_id = ?').bind(key).first();
+    if (!message || message.channel !== claims.channel) return false;
+    const audience = await channelAudience(env, claims, message.channel);
+    return audience === 'all' || message.audience === audience;
   }
   if (root === 'crazyMode' && key === 'users') return claims.admin === true || (parts.length === 3 && parts[2] === claims.userKey);
   return false;
