@@ -124,6 +124,7 @@
           row.append(add); usersBox.append(row);
         });
         status.textContent = current.enabled ? 'Whitelist is enabled.' : 'Whitelist is disabled.';
+        if (channel === String(getChannel())) await refreshToggle();
       } catch (error) { status.textContent = error.message; }
     };
     search.addEventListener('input', () => {
