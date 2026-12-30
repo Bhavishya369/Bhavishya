@@ -36,8 +36,15 @@
     try {
       const data = await request(getChannel());
       toggle.checked = data.enabled;
-      toggle.disabled = !data.members.length;
-      toggle.title = data.members.length ? 'Enable or disable whitelist mode' : 'Add at least one member first';
+      toggle.disabled = !data.canManage;
+      toggle.title = data.canManage
+        ? (data.enabled ? 'Whitelist is enabled. Members can manage it.' : 'Anyone in this channel can enable whitelist mode.')
+        : 'Only members of this whitelist can manage it.';
+      const manage = document.getElementById('menuWhitelistManage');
+      if (manage) {
+        manage.disabled = !data.canManage;
+        manage.title = data.canManage ? 'Manage channel whitelist' : 'Only whitelist members can manage this list';
+      }
       toggle.dataset.ready = 'true';
     } catch (error) {
       toggle.checked = false;
@@ -155,16 +162,8 @@
       const admin = document.getElementById('adminWhitelistManage');
       if (!menu || !toggle || !manage) return;
       const sessionToken = await getToken();
-      let isAdmin = false;
-      if (sessionToken) {
-        try {
-          const response = await fetch(apiBase + '/messenger/session', { headers: { Authorization: 'Bearer ' + sessionToken }, cache: 'no-store' });
-          const session = await response.json();
-          isAdmin = response.ok && session.claims?.admin === true;
-        } catch (_) {}
-      }
-      menu.style.display = isAdmin ? 'flex' : 'none';
-      if (!isAdmin) return;
+      menu.style.display = sessionToken ? 'flex' : 'none';
+      if (!sessionToken) return;
       manage.addEventListener('click', event => { event.stopPropagation(); open(); });
       admin?.addEventListener('click', () => open('admin'));
       toggle.addEventListener('change', async () => {
