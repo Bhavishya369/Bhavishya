@@ -51,7 +51,7 @@
         save.disabled = true;
         try { await opts.onSave(data); drafts.delete(channel); close(); }
         catch (e) { status.textContent = 'Could not save changes.'; save.disabled = false; }
-      } else { drafts.set(channel, data); status.textContent = 'Preview saved for this session only; not enforced.'; }
+      } else { drafts.set(channel, data); document.dispatchEvent(new CustomEvent('whitelist-preview-change')); status.textContent = 'Preview saved for this session only; not enforced.'; }
     });
     function render() {
       toggle.checked = enabled; toggle.disabled = !members.length;
@@ -77,6 +77,33 @@
   }
   window.WhitelistUI = {
     open,
-    getDraft(channel) { return drafts.get(String(channel)) || {members: [], enabled: false}; }
+    getDraft(channel) { return drafts.get(String(channel)) || {members: [], enabled: false}; },
+    bind(getChannel) {
+      const menu = document.getElementById('menuWhitelist');
+      const toggle = document.getElementById('menuWhitelistToggle');
+      const manage = document.getElementById('menuWhitelistManage');
+      const admin = document.getElementById('adminWhitelistManage');
+      if (!menu || !toggle || !manage || !admin) return;
+      const refresh = () => {
+        const d = this.getDraft(getChannel());
+        toggle.checked = d.enabled; toggle.disabled = !d.members.length;
+        toggle.title = d.members.length ? 'Preview only' : 'Add a member first';
+      };
+      const show = () => {
+        const channel = getChannel(), d = this.getDraft(channel);
+        open({channel, members:d.members, enabled:d.enabled});
+      };
+      menu.style.display = 'flex';
+      manage.addEventListener('click', e => { e.stopPropagation(); show(); });
+      admin.addEventListener('click', show);
+      toggle.addEventListener('change', () => {
+        const channel = String(getChannel()), d = this.getDraft(channel);
+        if (d.members.length) drafts.set(channel, {...d, enabled:toggle.checked});
+        refresh();
+      });
+      document.addEventListener('click', refresh, true);
+      document.addEventListener('whitelist-preview-change', refresh);
+      refresh();
+    }
   };
 })();
