@@ -3200,8 +3200,8 @@ function createMessengerAd(placement) {
     frame.style.cssText = 'border:0;max-width:100%;display:block;';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox');
     frame.srcdoc = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;overflow:hidden">' +
-      '<script>var atOptions=' + JSON.stringify({key, format:'iframe', height, width, params:{}}) + ';<\\/script>' +
-      '<script src="https://bicea.org/22/' + key + '"><\\/script></body></html>';
+      '<script>var atOptions=' + JSON.stringify({key, format:'iframe', height, width, params:{}}) + ';</script>' +
+      '<script src="https://bicea.org/22/' + key + '"></script></body></html>';
     adBody.appendChild(frame);
 
   }
