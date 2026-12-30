@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:0;overflow:hidden}</style></head><body>
+<script>
+const wide = new URLSearchParams(location.search).get('size') === '728';
+var atOptions = wide
+  ? {key:'3a5ba4f0af6487305a9f165e5fca933c',format:'iframe',height:90,width:728,params:{}}
+  : {key:'98c71ebdcdf540ed748488b98903b2e9',format:'iframe',height:50,width:320,params:{}};
+// Parser-inserted script supports the provider's document.write embed.
+document.write('<script data-cfasync="false" src="https://bicea.org/22/'+atOptions.key+'"><'+'/script>');
+</script></body></html>
