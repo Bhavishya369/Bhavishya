@@ -94,6 +94,23 @@ export default {
       for (const [key, value] of Object.entries(cors)) headers.set(key, value);
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
     }
+    if (url.pathname === '/messenger-ad-limit') {
+      try {
+        const claims = await verifyWorkerSession((request.headers.get('Authorization') || '').replace(/^Bearer /, ''), env);
+        if (!claims?.messenger) return json({ error: 'Sign in again.' }, 401, cors);
+        if (request.method === 'GET') {
+          const row = await env.DB.prepare('SELECT revision FROM messenger_ad_limit_reset WHERE id = 1').first();
+          return json({ revision: Number(row?.revision || 0) }, 200, cors);
+        }
+        if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405, cors);
+        if (claims.admin !== true) return json({ error: 'Admin required.' }, 403, cors);
+        const row = await env.DB.prepare('INSERT INTO messenger_ad_limit_reset (id, revision) VALUES (1, 1) ON CONFLICT(id) DO UPDATE SET revision = revision + 1 RETURNING revision').first();
+        return json({ revision: Number(row.revision) }, 200, cors);
+      } catch (error) {
+        console.error('Ad limit reset request failed:', error);
+        return json({ error: 'Ad limit service unavailable.' }, 503, cors);
+      }
+    }
     if (url.pathname === '/admin/cloudflare-monitor') {
       const response = await handleCloudflareMonitor(request, env);
       const headers = new Headers(response.headers);
