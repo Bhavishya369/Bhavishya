@@ -153,7 +153,17 @@
       const manage = document.getElementById('menuWhitelistManage');
       const admin = document.getElementById('adminWhitelistManage');
       if (!menu || !toggle || !manage) return;
-      menu.style.display = 'flex';
+      const sessionToken = await getToken();
+      let isAdmin = false;
+      if (sessionToken) {
+        try {
+          const response = await fetch(apiBase + '/messenger/session', { headers: { Authorization: 'Bearer ' + sessionToken }, cache: 'no-store' });
+          const session = await response.json();
+          isAdmin = response.ok && session.claims?.admin === true;
+        } catch (_) {}
+      }
+      menu.style.display = isAdmin ? 'flex' : 'none';
+      if (!isAdmin) return;
       manage.addEventListener('click', event => { event.stopPropagation(); open(); });
       admin?.addEventListener('click', () => open('admin'));
       toggle.addEventListener('change', async () => {
