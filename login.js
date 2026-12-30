@@ -3168,13 +3168,21 @@ function createMessengerAd(placement) {
   const adBody = document.createElement('div');
   adBody.style.cssText = 'display:flex;justify-content:center;max-width:100%;overflow:hidden;';
   slot.appendChild(adBody);
-  // Hide slots that never receive an ad element. Cross-origin iframe contents
-  // cannot be inspected, so a provider-served empty iframe may still appear.
-  setTimeout(() => {
-    if (!adBody.querySelector('iframe, img, ins, video')) {
-      slot.style.display = 'none';
+  // A slow native ad can arrive after the initial timeout. Restore the slot
+  // when the provider inserts content instead of permanently hiding it.
+  let adWaitTimer;
+  const hasAd = () => !!adBody.querySelector('iframe, img, ins, video');
+  const updateAdVisibility = () => {
+    if (hasAd()) {
+      clearTimeout(adWaitTimer);
+      slot.style.display = 'flex';
     }
-  }, 12000);
+  };
+  const observer = new MutationObserver(updateAdVisibility);
+  observer.observe(adBody, { childList: true, subtree: true });
+  adWaitTimer = setTimeout(() => {
+    if (!hasAd()) slot.style.display = 'none';
+  }, 30000);
   if (placement === 'conversation') {
     const container = document.createElement('div');
     container.id = 'container-0757f42b99bda7eeb97c8a1ff764864c';
