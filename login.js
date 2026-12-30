@@ -3186,22 +3186,24 @@ function createMessengerAd(placement) {
     script.onerror = () => { slot.hidden = true; slot.style.display = 'none'; };
     adBody.appendChild(script);
   } else {
-    // Each banner needs its own atOptions while its script executes.
-    // Queue loads so multiple slots cannot overwrite one another's options.
+    // Adsterra's invoke script can use document.write. Give each placement
+    // its own document so asynchronous loads cannot overwrite the messenger
+    // or another placement's atOptions.
     const wide = (recentChatsList?.clientWidth || 0) >= 760;
     const key = wide ? '3a5ba4f0af6487305a9f165e5fca933c' : '98c71ebdcdf540ed748488b98903b2e9';
     const width = wide ? 728 : 320;
     const height = wide ? 90 : 50;
-    queueMessengerBanner(() => new Promise(resolve => {
-      if (!slot.isConnected) { resolve(); return; }
-      window.atOptions = { key, format: 'iframe', height, width, params: {} };
-      const script = document.createElement('script');
-      script.setAttribute('data-cfasync', 'false');
-      script.src = 'https://bicea.org/22/' + key;
-      script.onload = resolve;
-      script.onerror = () => { slot.style.display = 'none'; resolve(); };
-      adBody.appendChild(script);
-    }));
+    const frame = document.createElement('iframe');
+    frame.title = 'Sponsored advertisement';
+    frame.width = String(width);
+    frame.height = String(height);
+    frame.style.cssText = 'border:0;max-width:100%;display:block;';
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox');
+    frame.srcdoc = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;overflow:hidden">' +
+      '<script>var atOptions=' + JSON.stringify({key, format:'iframe', height, width, params:{}}) + ';<\\/script>' +
+      '<script src="https://bicea.org/22/' + key + '"><\\/script></body></html>';
+    adBody.appendChild(frame);
+
   }
   return slot;
 }
@@ -8166,7 +8168,7 @@ async function populateRecentChatsList() {
 
         recentChatsList.appendChild(li);
         renderedRecentUserCount += 1;
-        if (renderedRecentUserCount % 3 === 0) appendRecentChatsAdSlot();
+        if (renderedRecentUserCount === 1 || renderedRecentUserCount % 3 === 0) appendRecentChatsAdSlot();
       }
       return;
     }
@@ -8303,7 +8305,7 @@ async function populateRecentChatsList() {
 
     recentChatsList.appendChild(li);
     renderedRecentUserCount += 1;
-    if (renderedRecentUserCount % 3 === 0) appendRecentChatsAdSlot();
+    if (renderedRecentUserCount === 1 || renderedRecentUserCount % 3 === 0) appendRecentChatsAdSlot();
   }
 }
 
