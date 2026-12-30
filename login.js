@@ -3183,6 +3183,17 @@ function createMessengerAd(placement) {
   adWaitTimer = setTimeout(() => {
     if (!hasAd()) slot.style.display = 'none';
   }, 30000);
+  if (placement === 'conversation') {
+    const container = document.createElement('div');
+    container.id = 'container-0757f42b99bda7eeb97c8a1ff764864c';
+    adBody.appendChild(container);
+    const script = document.createElement('script');
+    script.async = true;
+    script.setAttribute('data-cfasync', 'false');
+    script.src = 'https://bicea.org/21/0757f42b99bda7eeb97c8a1ff764864c';
+    script.onerror = () => { slot.hidden = true; slot.style.display = 'none'; };
+    adBody.appendChild(script);
+  } else {
     // Use a real same-origin document so the provider receives the site URL,
     // while keeping document.write and banner options isolated from Messenger.
     const wide = (placement === 'recent' ? (recentChatsList?.clientWidth || 0) : (messagesDiv?.clientWidth || 0)) >= 760;
@@ -3237,7 +3248,7 @@ function refreshConversationAdSlots() {
     }
   } catch (_) { return; }
   const channel = String(userChannel || 'general');
-  const anchors = state.anchors.filter(a => a.channel === channel);
+  const anchors = state.anchors.filter(a => a.channel === channel).slice(0, 1);
   for (const anchor of anchors) {
     const target = messages.find(el => el.dataset.key === anchor.key);
     if (!target) continue;
@@ -3253,6 +3264,8 @@ function refreshConversationAdSlots() {
   // The clock is persisted across reloads; daily counts reset independently.
   const usage = getConversationAdUsage(day);
   if (state.count >= 3 || (state.lastUsage != null && usage - state.lastUsage < 3600000)) return;
+  // Only one native placement per conversation view; never duplicate its unit.
+  if (anchors.length || messagesDiv.querySelector('.conversation-ad-slot')) return;
   // At least three real messages since the previous ad in this channel.
   const lastAnchor = anchors[anchors.length - 1];
   const lastIndex = lastAnchor ? messages.findIndex(el => el.dataset.key === lastAnchor.key) : -1;
