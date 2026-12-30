@@ -3209,17 +3209,73 @@ function createMessengerAd(placement) {
   return slot;
 }
 
-// Daily cap is shared across channels in this browser. Keep anchors so a
-// refresh does not count the same placement again or stack duplicate ads.
-// Accumulate visible chat time. A new local calendar day starts a fresh clock.
+// Ad history and visible usage time are scoped to the signed-in account.
 let adUsageTick = Date.now();
+let adUsageAccount = '';
+function conversationAdAccount() {
+  return String(messengerAuth.currentUser?.uid || '');
+}
+function conversationAdKey(kind, account) {
+  return 'bhavishya_' + kind + '_v2:' + encodeURIComponent(account);
+}
+function getConversationAdUsage(day, account) {
+  const now = Date.now();
+  if (!account) return 0;
+  try {
+    const key = conversationAdKey('ad_usage', account);
+    let clock = JSON.parse(localStorage.getItem(key) || 'null');
+    if (!clock || clock.day !== day) clock = { day, ms: 0 };
+    const elapsed = adUsageAccount === account ? Math.max(0, now - adUsageTick) : 0;
+    if (!document.hidden && messagesDiv) clock.ms += Math.min(elapsed, 60000);
+    adUsageTick = now;
+    adUsageAccount = account;
+    localStorage.setItem(key, JSON.stringify(clock));
+    return clock.ms;
+  } catch (_) { return 0; }
+}
+setInterval(() => {
+  const account = conversationAdAccount();
+  if (!messagesDiv || document.hidden || !account) {
+    adUsageTick = Date.now();
+    adUsageAccount = account;
+    return;
+  }
+  const d = new Date();
+  getConversationAdUsage([d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-'), account);
+}, 15000);
+document.addEventListener('visibilitychange', () => { adUsageTick = Date.now(); });
+
 function refreshConversationAdSlots() {
   if (!messagesDiv) return;
-  // One dedicated native placement per open chat, independent of other
-  // accounts' local history and of the recent-users banner placement.
-  if (messagesDiv.querySelector('.conversation-ad-slot')) return;
+  const account = conversationAdAccount();
+  if (!account) return;
+  const existing = messagesDiv.querySelector('.conversation-ad-slot');
+  if (existing && existing.dataset.adAccount === account) return;
+  if (existing) existing.remove();
+  const now = Date.now();
+  const date = new Date(now);
+  const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].join('-');
+  const storageKey = conversationAdKey('conversation_ads', account);
+  let state;
+  try { state = JSON.parse(localStorage.getItem(storageKey) || 'null'); } catch (_) { state = null; }
+  if (!state || state.day !== day || !Array.isArray(state.anchors)) {
+    state = { day, count: 0, lastAt: 0, anchors: [] };
+  }
+  const channel = String(userChannel || 'general');
+  let anchor = state.anchors.find(a => a.channel === channel);
+  if (!anchor) {
+    const usage = getConversationAdUsage(day, account);
+    if (state.count >= 3 || (state.lastUsage != null && usage - state.lastUsage < 3600000)) return;
+    anchor = { channel, key: 'conversation-open' };
+    state.anchors.push(anchor);
+    state.count += 1;
+    state.lastAt = now;
+    state.lastUsage = usage;
+    try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
+  }
   const slot = createMessengerAd('conversation');
-  slot.dataset.anchorKey = 'conversation-open';
+  slot.dataset.anchorKey = anchor.key;
+  slot.dataset.adAccount = account;
   messagesDiv.prepend(slot);
 }
 
