@@ -3136,6 +3136,12 @@ function cachedMessagesMatchSnapshot(cachedMessages, entries, isRelevantMessage)
 
 // Reserved conversation ad placements. Kept hidden until a compliant publisher integration is configured.
 // Adsterra placements. Keep third-party scripts isolated from the Messenger DOM.
+let messengerBannerQueue = Promise.resolve();
+function queueMessengerBanner(load) {
+  // Slots are attached synchronously by their callers before this microtask.
+  messengerBannerQueue = messengerBannerQueue.then(load, load);
+}
+
 function createMessengerAd(placement) {
   const slot = document.createElement(placement === 'recent' ? 'li' : 'div');
   slot.className = placement === 'recent' ? 'messenger-ad-slot' : 'conversation-ad-slot';
@@ -3157,22 +3163,39 @@ function createMessengerAd(placement) {
   label.style.cssText = 'margin-left:auto;opacity:.75;font-size:11px;';
   header.append(logo, name, label);
   slot.appendChild(header);
-  const frame = document.createElement('iframe');
-  frame.title = 'Sponsored advertisement';
-  frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
-  frame.referrerPolicy = 'strict-origin-when-cross-origin';
-  const wide = placement === 'recent' && (recentChatsList?.clientWidth || 0) >= 728;
-  const width = wide ? 728 : 320;
-  const height = wide ? 90 : 50;
-  frame.style.cssText = 'display:block;border:0;margin:auto;max-width:100%;width:' + width + 'px;height:' + height + 'px;';
-  const closeScript = '<' + '/script>';
+  // Use the publisher's normal page embed rather than an opaque sandboxed
+  // srcdoc frame. The publisher may still return no fill or be blocked.
+  const adBody = document.createElement('div');
+  adBody.style.cssText = 'display:flex;justify-content:center;max-width:100%;overflow:hidden;';
+  slot.appendChild(adBody);
   if (placement === 'conversation') {
-    frame.srcdoc = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;text-align:center"><script async fetchpriority="high" data-cfasync="false" src="https://bicea.org/21/0757f42b99bda7eeb97c8a1ff764864c">' + closeScript + '<div id="container-0757f42b99bda7eeb97c8a1ff764864c"></div></body></html>';
+    const container = document.createElement('div');
+    container.id = 'container-0757f42b99bda7eeb97c8a1ff764864c';
+    adBody.appendChild(container);
+    const script = document.createElement('script');
+    script.async = true;
+    script.setAttribute('data-cfasync', 'false');
+    script.src = 'https://bicea.org/21/0757f42b99bda7eeb97c8a1ff764864c';
+    script.onerror = () => { slot.hidden = true; slot.style.display = 'none'; };
+    adBody.appendChild(script);
   } else {
+    // Each banner needs its own atOptions while its script executes.
+    // Queue loads so multiple slots cannot overwrite one another's options.
+    const wide = (recentChatsList?.clientWidth || 0) >= 760;
     const key = wide ? '3a5ba4f0af6487305a9f165e5fca933c' : '98c71ebdcdf540ed748488b98903b2e9';
-    frame.srcdoc = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;text-align:center"><script>var atOptions=' + JSON.stringify({key,format:'iframe',height,width,params:{}}) + ';' + closeScript + '<script data-cfasync="false" src="https://bicea.org/22/' + key + '">' + closeScript + '</body></html>';
+    const width = wide ? 728 : 320;
+    const height = wide ? 90 : 50;
+    queueMessengerBanner(() => new Promise(resolve => {
+      if (!slot.isConnected) { resolve(); return; }
+      window.atOptions = { key, format: 'iframe', height, width, params: {} };
+      const script = document.createElement('script');
+      script.setAttribute('data-cfasync', 'false');
+      script.src = 'https://bicea.org/22/' + key;
+      script.onload = resolve;
+      script.onerror = () => { slot.style.display = 'none'; resolve(); };
+      adBody.appendChild(script);
+    }));
   }
-  slot.appendChild(frame);
   return slot;
 }
 
