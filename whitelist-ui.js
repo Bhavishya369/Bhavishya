@@ -75,5 +75,8 @@
     panel.append(head,info,note,label,el('h3','Current whitelist'),selected,el('h3','Find users'),search,results,name,addName,addAll,status,save);
     overlay.append(panel); document.body.append(overlay); render(); search.focus();
   }
-  window.WhitelistUI = {open};
+  window.WhitelistUI = {
+    open,
+    getDraft(channel) { return drafts.get(String(channel)) || {members: [], enabled: false}; }
+  };
 })();
