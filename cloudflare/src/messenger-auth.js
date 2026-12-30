@@ -579,7 +579,7 @@ async function handleChannelWhitelist(request, env) {
   if (!claims) return json({ error: 'Sign in again to manage channel whitelist.' }, 401);
   if (claims.admin !== true) return json({ error: 'Only an admin can manage channel whitelists.' }, 403);
   const validChannel = value => typeof value === 'string' &&
-    (value === 'general' || /^\\d{3}$/.test(value) || /^p-\\d{3}$/.test(value));
+    (value === 'general' || /^\d{3}$/.test(value) || /^p-\d{3}$/.test(value));
   let body = {};
   if (request.method === 'POST') {
     try { body = await readBody(request); } catch (_) { return json({ error: 'Invalid whitelist request.' }, 400); }
@@ -602,7 +602,7 @@ async function handleChannelWhitelist(request, env) {
         .bind(channel, action === 'enable' ? 1 : 0, claims.username || claims.userKey, now).run();
     } else if (action === 'add' || action === 'remove') {
       const username = typeof body.username === 'string' ? body.username.trim().slice(0,100) : '';
-      if (!username || username.includes('/') || username.includes('\\\\')) return json({ error: 'Enter a valid username.' }, 400);
+      if (!username || username.includes('/') || username.includes('\\')) return json({ error: 'Enter a valid username.' }, 400);
       const normalized = username.toLowerCase();
       if (action === 'remove') {
         await env.DB.prepare('DELETE FROM channel_whitelist_members WHERE channel = ? AND normalized_username = ?')
@@ -631,7 +631,7 @@ async function handleChannelWhitelist(request, env) {
     env.DB.prepare('SELECT enabled,updated_by,updated_at FROM channel_whitelist_settings WHERE channel = ?').bind(channel).first(),
     env.DB.prepare('SELECT username,user_key,registered,created_at FROM channel_whitelist_members WHERE channel = ? ORDER BY lower(username)').bind(channel).all(),
     env.DB.prepare('SELECT username,user_key FROM app_users ORDER BY lower(username) LIMIT 2000').all(),
-    env.DB.prepare('SELECT DISTINCT username FROM chat_messages WHERE channel = ? AND username IS NOT NULL AND trim(username) <> '' ORDER BY lower(username)').bind(channel).all()
+    env.DB.prepare('SELECT DISTINCT username FROM chat_messages WHERE channel = ? AND username IS NOT NULL AND trim(username) <> \'\' ORDER BY lower(username)').bind(channel).all()
   ]);
   return json({ ok: true, channel, enabled: Number(setting?.enabled) === 1,
     members: members.results, users: users.results, participants: participants.results.map(row => row.username) });
