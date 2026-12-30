@@ -500,12 +500,20 @@ input[type="submit"] {
   -webkit-backdrop-filter: var(--better-ui-glass-filter) !important;
 }
 
-:root.better-ui #onlineUsers > .user-item,
-:root.better-ui #recentChats > .user-item {
+:root.better-ui #onlineUsers > .user-item {
   background: var(--better-ui-theme-surface-background) !important;
   border: 1px solid var(--better-ui-surface-border) !important;
   backdrop-filter: var(--better-ui-lens-backdrop-filter, blur(var(--better-ui-blur))) !important;
   -webkit-backdrop-filter: var(--better-ui-lens-backdrop-filter, blur(var(--better-ui-blur))) !important;
+}
+
+/* Keep recent-chat rows crisp while their list is scrolling.
+   The translucent surface remains; only per-row backdrop filtering is removed. */
+:root.better-ui #recentChats > .user-item {
+  background: var(--better-ui-theme-surface-background) !important;
+  border: 1px solid var(--better-ui-surface-border) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 :root.better-ui .user-item:hover,
