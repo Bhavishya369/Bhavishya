@@ -3134,98 +3134,26 @@ function cachedMessagesMatchSnapshot(cachedMessages, entries, isRelevantMessage)
   );
 }
 
-// Reserved conversation ad placements. Kept hidden until a compliant publisher integration is configured.
-// Enable only after the ad provider confirms adult inventory is excluded.
-const MESSENGER_ADS_FAMILY_SAFE = false;
-// Adsterra placements. Keep third-party scripts isolated from the Messenger DOM.
-let messengerBannerQueue = Promise.resolve();
-function queueMessengerBanner(load) {
-  // Slots are attached synchronously by their callers before this microtask.
-  messengerBannerQueue = messengerBannerQueue.then(load, load);
-}
-
+// Only locally controlled, family-safe house promotions are displayed.
+// Third-party Adsterra creatives cannot be inspected across origins before display.
+// Enable paid inventory only after the provider confirms appropriate restrictions.
+const MESSENGER_ADS_FAMILY_SAFE = true;
 function createMessengerAd(placement) {
   const slot = document.createElement(placement === 'recent' ? 'li' : 'div');
-  slot.className = placement === 'recent' ? 'messenger-ad-slot' : 'conversation-ad-slot';
-  if (placement === 'recent') slot.classList.add('user-item');
+  slot.className = placement === 'recent' ? 'messenger-ad-slot user-item' : 'conversation-ad-slot';
   slot.dataset.adPlacement = placement;
-  slot.dataset.adProvider = 'adsterra';
-  slot.setAttribute('aria-label', 'Sponsored advertisement by Adsterra');
-  slot.style.cssText = 'box-sizing:border-box;max-width:100%;margin:10px 0;padding:12px;border:1px solid rgba(128,128,128,.28);border-radius:16px;background:rgba(128,128,128,.08);overflow:hidden;list-style:none;display:flex;flex-direction:column;align-items:stretch;cursor:default;';
-  const header = document.createElement('div');
-  header.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;';
-  const logo = document.createElement('span');
-  logo.textContent = 'A';
-  logo.setAttribute('aria-hidden', 'true');
-  logo.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:7px;background:#ef6b21;color:white;font-weight:800;font-size:17px;';
-  const name = document.createElement('strong');
-  name.textContent = 'Adsterra';
+  slot.dataset.adProvider = 'house';
+  slot.setAttribute('aria-label', 'Sponsored message from Bhavishya');
+  slot.style.cssText = 'box-sizing:border-box;max-width:100%;flex-shrink:0;margin:10px 0;padding:12px;border:1px solid rgba(128,128,128,.28);border-radius:16px;background:rgba(128,128,128,.08);overflow:hidden;list-style:none;display:flex;flex-direction:column;gap:6px;cursor:default;';
   const label = document.createElement('small');
-  label.textContent = 'Sponsored';
-  label.style.cssText = 'margin-left:auto;opacity:.75;font-size:11px;';
-  header.append(logo, name, label);
-  slot.appendChild(header);
-  // Use the publisher's normal page embed rather than an opaque sandboxed
-  // srcdoc frame. The publisher may still return no fill or be blocked.
-  const adBody = document.createElement('div');
-  adBody.style.cssText = 'display:flex;justify-content:center;max-width:100%;overflow:hidden;';
-  slot.appendChild(adBody);
-  // A slow native ad can arrive after the initial timeout. Restore the slot
-  // when the provider inserts content instead of permanently hiding it.
-  let adWaitTimer;
-  const hasAd = () => !!adBody.querySelector('iframe, img, ins, video');
-  const updateAdVisibility = () => {
-    if (hasAd()) {
-      clearTimeout(adWaitTimer);
-      slot.style.display = 'flex';
-    }
-  };
-  const observer = new MutationObserver(updateAdVisibility);
-  observer.observe(adBody, { childList: true, subtree: true });
-  adWaitTimer = setTimeout(() => {
-    if (!hasAd()) slot.style.display = 'none';
-  }, 30000);
-  if (placement === 'conversation') {
-    const container = document.createElement('div');
-    container.id = 'container-0757f42b99bda7eeb97c8a1ff764864c';
-    adBody.appendChild(container);
-    const script = document.createElement('script');
-    script.async = true;
-    script.setAttribute('data-cfasync', 'false');
-    script.src = 'https://bicea.org/21/0757f42b99bda7eeb97c8a1ff764864c';
-    let fallbackUsed = false;
-    const fallback = () => {
-      if (fallbackUsed || hasAd()) return;
-      fallbackUsed = true;
-      clearTimeout(adWaitTimer);
-      observer.disconnect();
-      script.remove();
-      container.remove();
-      const frame = document.createElement('iframe');
-      const wide = (messagesDiv?.clientWidth || 0) >= 760;
-      frame.title = 'Sponsored advertisement';
-      frame.width = String(wide ? 728 : 320);
-      frame.height = String(wide ? 90 : 50);
-      frame.style.cssText = 'border:0;max-width:100%;display:block;';
-      frame.src = 'messenger-banner.html?size=' + (wide ? '728' : '320');
-      adBody.appendChild(frame);
-      slot.style.display = 'flex';
-    };
-    script.onerror = fallback;
-    adBody.appendChild(script);
-    setTimeout(fallback, 12000);
-  } else {
-    // Use a real same-origin document so the provider receives the site URL,
-    // while keeping document.write and banner options isolated from Messenger.
-    const wide = (placement === 'recent' ? (recentChatsList?.clientWidth || 0) : (messagesDiv?.clientWidth || 0)) >= 760;
-    const frame = document.createElement('iframe');
-    frame.title = 'Sponsored advertisement';
-    frame.width = String(wide ? 728 : 320);
-    frame.height = String(wide ? 90 : 50);
-    frame.style.cssText = 'border:0;max-width:100%;display:block;';
-    frame.src = 'messenger-banner.html?size=' + (wide ? '728' : '320');
-    adBody.appendChild(frame);
-  }
+  label.textContent = 'Sponsored • Bhavishya';
+  label.style.cssText = 'font-size:11px;opacity:.75;';
+  const title = document.createElement('strong');
+  title.textContent = 'Explore Bhavishya';
+  const description = document.createElement('span');
+  description.textContent = 'Discover the features in your messenger.';
+  description.style.cssText = 'font-size:13px;opacity:.85;';
+  slot.append(label, title, description);
   return slot;
 }
 
