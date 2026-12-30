@@ -3213,26 +3213,6 @@ function createMessengerAd(placement) {
 // refresh does not count the same placement again or stack duplicate ads.
 // Accumulate visible chat time. A new local calendar day starts a fresh clock.
 let adUsageTick = Date.now();
-function getConversationAdUsage(day) {
-  const now = Date.now();
-  const key = 'bhavishya_ad_usage_v2';
-  try {
-    let clock = JSON.parse(localStorage.getItem(key) || 'null');
-    if (!clock || clock.day !== day) clock = { day, ms: 0 };
-    const elapsed = Math.max(0, now - adUsageTick);
-    if (!document.hidden) clock.ms += Math.min(elapsed, 60000);
-    adUsageTick = now;
-    localStorage.setItem(key, JSON.stringify(clock));
-    return clock.ms;
-  } catch (_) { return 0; }
-}
-setInterval(() => {
-  if (!messagesDiv || document.hidden) { adUsageTick = Date.now(); return; }
-  const d = new Date();
-  getConversationAdUsage([d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-'));
-}, 15000);
-document.addEventListener('visibilitychange', () => { adUsageTick = Date.now(); });
-
 function refreshConversationAdSlots() {
   if (!messagesDiv) return;
   // One dedicated native placement per open chat, independent of other
