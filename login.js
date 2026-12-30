@@ -3209,16 +3209,28 @@ setInterval(() => {
 }, 15000);
 document.addEventListener('visibilitychange', () => { adUsageTick = Date.now(); });
 
+let conversationAdInitialLoadComplete = false;
+function positionConversationAd(slot, anchor) {
+  const messages = Array.from(messagesDiv.querySelectorAll('.message'))
+    .filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
+  const next = messages.find(node => {
+    const time = Number(node.dataset.timestamp || 0);
+    return time > anchor.timestamp || (time === anchor.timestamp && String(node.dataset.key || '') > String(anchor.messageKey || ''));
+  });
+  const before = next || null;
+  if (slot.parentNode !== messagesDiv || slot.nextElementSibling !== before) {
+    messagesDiv.insertBefore(slot, before);
+  }
+}
 function refreshConversationAdSlots() {
   // Pause third-party ads until the provider confirms a family-safe inventory.
   if (!MESSENGER_ADS_FAMILY_SAFE) return;
-  if (!messagesDiv) return;
+  if (!messagesDiv || !conversationAdInitialLoadComplete) return;
   const account = conversationAdAccount();
   if (!account) return;
   const existing = messagesDiv.querySelector('.conversation-ad-slot');
-  if (existing && existing.dataset.adAccount === account) {
-    // Keep the sponsored card beside the latest messages, not above history.
-    if (messagesDiv.lastElementChild !== existing) messagesDiv.appendChild(existing);
+  if (existing && existing.dataset.adAccount === account && existing.dataset.anchorPosition) {
+    positionConversationAd(existing, JSON.parse(existing.dataset.anchorPosition));
     return;
   }
   if (existing) existing.remove();
@@ -3236,17 +3248,29 @@ function refreshConversationAdSlots() {
   if (!anchor) {
     const usage = getConversationAdUsage(day, account);
     if (state.count >= 3 || (state.lastUsage != null && usage - state.lastUsage < 3600000)) return;
-    anchor = { channel, key: 'conversation-open' };
+    const visibleMessages = Array.from(messagesDiv.querySelectorAll('.message'))
+      .filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
+    const last = visibleMessages[visibleMessages.length - 1];
+    anchor = { channel, key: 'conversation-open', timestamp: last ? Number(last.dataset.timestamp || now) : now, messageKey: last ? String(last.dataset.key || '') : '' };
     state.anchors.push(anchor);
     state.count += 1;
     state.lastAt = now;
     state.lastUsage = usage;
     try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
   }
+  // Upgrade older anchors once, then retain the same position across reloads.
+  if (!Number.isFinite(anchor.timestamp)) {
+    const visible = Array.from(messagesDiv.querySelectorAll('.message')).filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
+    const last = visible[visible.length - 1];
+    anchor.timestamp = last ? Number(last.dataset.timestamp || now) : now;
+    anchor.messageKey = last ? String(last.dataset.key || '') : '';
+    try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
+  }
   const slot = createMessengerAd('conversation');
   slot.dataset.anchorKey = anchor.key;
   slot.dataset.adAccount = account;
-  messagesDiv.appendChild(slot);
+  slot.dataset.anchorPosition = JSON.stringify(anchor);
+  positionConversationAd(slot, anchor);
 }
 
 function insertMessageByFirebaseOrder(messageDiv, msg, prevChildKey, refreshLayout = true) {
@@ -10743,6 +10767,7 @@ async function populateRecentChatsList() {
   let loaderAnimationDone = false;
   let backgroundHistoryRenderTask = null;
   const finishInitialChatLoading = () => {
+    conversationAdInitialLoadComplete = true;
     refreshConversationAdSlots();
     inputRow?.removeAttribute('inert');
     document.getElementById('chat-app')?.removeAttribute('aria-busy');
