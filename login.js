@@ -3235,6 +3235,7 @@ async function syncConversationAdReset() {
         localStorage.setItem(key, String(revision));
         adUsageTick = Date.now();
         adUsageAccount = account;
+        conversationAdOpenedChannel = '';
         messagesDiv?.querySelector('.conversation-ad-slot')?.remove();
       }
       adResetSyncAccount = account;
@@ -3251,6 +3252,8 @@ setInterval(async () => {
   refreshConversationAdSlots();
 }, 60000);
 let conversationAdInitialLoadComplete = false;
+// Position an existing placement at the end of history once per chat opening.
+let conversationAdOpenedChannel = '';
 function positionConversationAd(slot, anchor) {
   const messages = Array.from(messagesDiv.querySelectorAll('.message'))
     .filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
@@ -3327,6 +3330,20 @@ function refreshConversationAdSlots() {
       state.lastUsage = usage;
       try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
     }
+  }
+  // A saved anchor can be far above the latest messages in an existing chat.
+  // Re-anchor once after initial history loads, without consuming another slot.
+  const openingKey = account + ':' + channel;
+  if (conversationAdOpenedChannel !== openingKey) {
+    const visible = Array.from(messagesDiv.querySelectorAll('.message'))
+      .filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
+    const last = visible[visible.length - 1];
+    if (last) {
+      anchor.timestamp = Number(last.dataset.timestamp || now);
+      anchor.messageKey = String(last.dataset.key || '');
+      try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
+    }
+    conversationAdOpenedChannel = openingKey;
   }
   // Upgrade older anchors once, then retain the same position across reloads.
   if (!Number.isFinite(anchor.timestamp)) {
