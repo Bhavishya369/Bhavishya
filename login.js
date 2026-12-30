@@ -3235,35 +3235,11 @@ document.addEventListener('visibilitychange', () => { adUsageTick = Date.now(); 
 
 function refreshConversationAdSlots() {
   if (!messagesDiv) return;
-  const now = Date.now();
-  const date = new Date(now);
-  const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].join('-');
-  const storageKey = 'bhavishya_conversation_ads_v2';
-  let state;
-  try {
-    state = JSON.parse(localStorage.getItem(storageKey) || 'null');
-  } catch (_) { state = null; }
-  if (!state || state.day !== day || !Array.isArray(state.anchors)) {
-    state = { day, count: 0, lastAt: 0, anchors: [] };
-  }
-  const channel = String(userChannel || 'general');
-  // One dedicated native placement per open conversation. It is not a
-  // recent-users banner and must not share that placement's publisher key.
+  // One dedicated native placement per open chat, independent of other
+  // accounts' local history and of the recent-users banner placement.
   if (messagesDiv.querySelector('.conversation-ad-slot')) return;
-  let anchor = state.anchors.find(a => a.channel === channel);
-  if (!anchor) {
-    const usage = getConversationAdUsage(day);
-    if (state.count >= 3 || (state.lastUsage != null && usage - state.lastUsage < 3600000)) return;
-    anchor = { channel, key: 'conversation-open' };
-    state.anchors.push(anchor);
-    state.count += 1;
-    state.lastAt = now;
-    state.lastUsage = usage;
-    try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
-  }
   const slot = createMessengerAd('conversation');
-  slot.dataset.anchorKey = anchor.key;
-  // Insert before the timeline, so even an empty conversation can load it.
+  slot.dataset.anchorKey = 'conversation-open';
   messagesDiv.prepend(slot);
 }
 
