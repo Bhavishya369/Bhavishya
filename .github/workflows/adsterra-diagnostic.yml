@@ -1,0 +1,21 @@
+name: Adsterra delivery diagnostic
+on:
+  push:
+    paths:
+      - '.github/workflows/adsterra-diagnostic.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check publisher script responses
+        shell: bash
+        run: |
+          set +e
+          for url in 'https://bicea.org/22/98c71ebdcdf540ed748488b98903b2e9' 'https://bicea.org/22/3a5ba4f0af6487305a9f165e5fca933c' 'https://bicea.org/21/0757f42b99bda7eeb97c8a1ff764864c'; do
+            echo "Checking $url"
+            curl -L --max-time 30 -sS -o /tmp/ad-response -w 'HTTP=%{http_code} type=%{content_type} bytes=%{size_download} final=%{url_effective}\\n' "$url"
+            echo "Response size: $(wc -c < /tmp/ad-response 2>/dev/null)"
+          done
