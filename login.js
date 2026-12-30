@@ -7905,6 +7905,17 @@ async function initializeChatApp() {
     return populateRecentChatsList();
   }
 
+function appendRecentChatsAdSlot() {
+  // Reserved placement only: stays hidden until an eligible, approved ad integration is supplied.
+  const slot = document.createElement('li');
+  slot.className = 'messenger-ad-slot';
+  slot.dataset.adPlacement = 'recent-chats';
+  slot.dataset.adProvider = 'pending-approval';
+  slot.setAttribute('aria-label', 'Sponsored placement');
+  slot.hidden = true;
+  recentChatsList.appendChild(slot);
+}
+
 async function populateRecentChatsList() {
   if (!recentChatsList) return;
   recentChatsList.innerHTML = '';
@@ -7955,6 +7966,7 @@ async function populateRecentChatsList() {
   if (sortedUsers.length === 0) {
     if (isAdmin && Object.keys(onlineUsers).length > 0) {
       for (const onlineUser of Object.values(onlineUsers)) {
+        let renderedRecentUserCount = 0;
         const displayName = onlineUser.name || onlineUser.username || onlineUser.userName || onlineUser.sender || onlineUser.user || 'Unknown';
         const li = document.createElement('li');
         li.className = 'user-item';
@@ -8010,6 +8022,8 @@ async function populateRecentChatsList() {
         }
 
         recentChatsList.appendChild(li);
+        renderedRecentUserCount += 1;
+        if (renderedRecentUserCount % 3 === 0) appendRecentChatsAdSlot();
       }
       return;
     }
@@ -8022,6 +8036,7 @@ async function populateRecentChatsList() {
   }
 
   for (const user of sortedUsers) {
+    let renderedRecentUserCount = 0;
     const displayName = user.name || user.username || user.userName || user.sender || user.user || 'Unknown';
     const li = document.createElement('li');
     li.className = 'user-item';
@@ -8144,6 +8159,8 @@ async function populateRecentChatsList() {
     }
 
     recentChatsList.appendChild(li);
+    renderedRecentUserCount += 1;
+    if (renderedRecentUserCount % 3 === 0) appendRecentChatsAdSlot();
   }
 }
 
