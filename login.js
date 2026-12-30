@@ -3183,20 +3183,9 @@ function createMessengerAd(placement) {
   adWaitTimer = setTimeout(() => {
     if (!hasAd()) slot.style.display = 'none';
   }, 30000);
-  if (placement === 'conversation') {
-    const container = document.createElement('div');
-    container.id = 'container-0757f42b99bda7eeb97c8a1ff764864c';
-    adBody.appendChild(container);
-    const script = document.createElement('script');
-    script.async = true;
-    script.setAttribute('data-cfasync', 'false');
-    script.src = 'https://bicea.org/21/0757f42b99bda7eeb97c8a1ff764864c';
-    script.onerror = () => { slot.hidden = true; slot.style.display = 'none'; };
-    adBody.appendChild(script);
-  } else {
     // Use a real same-origin document so the provider receives the site URL,
     // while keeping document.write and banner options isolated from Messenger.
-    const wide = (recentChatsList?.clientWidth || 0) >= 760;
+    const wide = (placement === 'recent' ? (recentChatsList?.clientWidth || 0) : (messagesDiv?.clientWidth || 0)) >= 760;
     const frame = document.createElement('iframe');
     frame.title = 'Sponsored advertisement';
     frame.width = String(wide ? 728 : 320);
@@ -3204,7 +3193,6 @@ function createMessengerAd(placement) {
     frame.style.cssText = 'border:0;max-width:100%;display:block;';
     frame.src = 'messenger-banner.html?size=' + (wide ? '728' : '320');
     adBody.appendChild(frame);
-  }
   return slot;
 }
 
