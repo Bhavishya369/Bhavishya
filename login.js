@@ -3134,6 +3134,24 @@ function cachedMessagesMatchSnapshot(cachedMessages, entries, isRelevantMessage)
   );
 }
 
+// Reserved conversation ad placements. Kept hidden until a compliant publisher integration is configured.
+function refreshConversationAdSlots() {
+  if (!messagesDiv) return;
+  messagesDiv.querySelectorAll('.conversation-ad-slot').forEach(slot => slot.remove());
+  const messageElements = Array.from(messagesDiv.querySelectorAll('.message'))
+    .filter(element => !element.classList.contains('welcome'));
+  messageElements.forEach((messageElement, index) => {
+    if ((index + 1) % 3 !== 0) return;
+    const slot = document.createElement('div');
+    slot.className = 'conversation-ad-slot';
+    slot.dataset.adPlacement = 'conversation';
+    slot.dataset.adProvider = 'pending-approval';
+    slot.setAttribute('aria-label', 'Sponsored content placement');
+    slot.hidden = true;
+    messageElement.insertAdjacentElement('afterend', slot);
+  });
+}
+
 function insertMessageByFirebaseOrder(messageDiv, msg, prevChildKey, refreshLayout = true) {
   const timestamp = Number(msg.timestamp || Date.now());
   const messageDate = formatDateSeparator(timestamp);
@@ -3176,6 +3194,8 @@ function insertMessageByFirebaseOrder(messageDiv, msg, prevChildKey, refreshLayo
       }
     }
   }
+
+  refreshConversationAdSlots();
 
   // The insertion logic already places the message in order.
   // Avoid resorting the entire message list on every insert to keep initial load fast.
