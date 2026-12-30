@@ -188,7 +188,6 @@ let tusClientPromise = null;
 let emailJsClientPromise = null;
 
 const UI_MOTION_SELECTOR = [
-  '.chat__sidebar',
   '#backgroundHistoryProgress',
   '#scrollToBottomBtn',
   '#menuOverlay',
@@ -6530,6 +6529,7 @@ async function initializeChatApp() {
 
   function setMobileSidebarOpen(open) {
     if (open) {
+      if (chatSidebar.classList.contains('mobile-open') && !sidebarClosing) return;
       sidebarClosing = false;
       chatSidebar.classList.add('mobile-open');
       playUiMotion(chatSidebar, 'enter', 'drawer');
