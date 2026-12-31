@@ -10957,6 +10957,7 @@ async function populateRecentChatsList() {
   let backgroundHistoryNodes = [];
   let backgroundHistoryRendered = false;
   let historyCursorKey = null;
+  let historyCursorTimestamp = null;
   let historyPageRequestInFlight = false;
   let olderHistoryExhausted = false;
   let backgroundHistoryRenderPending = false;
@@ -11111,7 +11112,10 @@ async function populateRecentChatsList() {
       }
       backgroundHistoryNodes = renderedNodes;
       backgroundHistoryRendered = true;
-      historyCursorKey = getOldestMessageKey(deferredHistoryEntries) || historyCursorKey;
+      if (deferredHistoryEntries.length) {
+        historyCursorKey = deferredHistoryEntries[0][0];
+        historyCursorTimestamp = Number(deferredHistoryEntries[0][1].timestamp || 0);
+      }
       deferredHistoryEntries = [];
       refreshDateSeparators();
       refreshMessageGroups();
@@ -11197,20 +11201,21 @@ async function populateRecentChatsList() {
   async function loadOlderChatHistoryPage() {
     const cursor = historyCursorKey;
     let olderQuery;
-    if (userChannel === 'admin') {
-      olderQuery = db.ref('chat').orderByKey().endAt(cursor)
-        .limitToLast(CHAT_HISTORY_PAGE_SIZE + 1);
-    } else {
-      olderQuery = db.ref('chat').orderByChild('channel')
-        .startAt(userChannel)
-        .endAt(userChannel, cursor)
-        .limitToLast(CHAT_HISTORY_PAGE_SIZE + 1);
-    }
+    // Use the same ordering as the initial query. A key-only cursor can
+    // repeatedly return the same page when message IDs and timestamps differ.
+    const cursorTimestamp = Number(historyCursorTimestamp);
+    if (!Number.isFinite(cursorTimestamp)) { olderHistoryExhausted = true; return false; }
+    olderQuery = db.ref('chat').orderByChild('timestamp')
+      .endAt(cursorTimestamp, cursor).limitToLast(CHAT_HISTORY_PAGE_SIZE + 1);
 
     const snapshot = await olderQuery.once('value');
     const messages = snapshot.val() || {};
-    const entries = getOrderedChatEntries(snapshot)
-      .filter(([key, message]) => String(key) < cursor && isMessageInCurrentChannel(message));
+    const rawEntries = getOrderedChatEntries(snapshot);
+    const entries = rawEntries.filter(([key, message]) => {
+      const timestamp = Number(message?.timestamp || 0);
+      return (timestamp < cursorTimestamp || (timestamp === cursorTimestamp && String(key) < cursor)) &&
+        isMessageInCurrentChannel(message);
+    });
     if (!entries.length) {
       olderHistoryExhausted = true;
       return false;
@@ -11230,8 +11235,14 @@ async function populateRecentChatsList() {
 
     backgroundHistoryNodes.push(...renderedNodes);
     backgroundHistoryRendered = backgroundHistoryRendered || renderedNodes.length > 0;
-    historyCursorKey = getOldestMessageKey(pageEntries) || cursor;
-    if (pageEntries.length < CHAT_HISTORY_PAGE_SIZE) olderHistoryExhausted = true;
+    const oldest = pageEntries[0];
+    if (!oldest || (oldest[0] === cursor && Number(oldest[1].timestamp || 0) === cursorTimestamp)) {
+      olderHistoryExhausted = true;
+    } else {
+      historyCursorKey = oldest[0];
+      historyCursorTimestamp = Number(oldest[1].timestamp || 0);
+    }
+    if (rawEntries.length < CHAT_HISTORY_PAGE_SIZE + 1) olderHistoryExhausted = true;
     cachedMessageValues = getLatestChatCacheMessages({ ...(cachedMessageValues || {}), ...messages });
     saveEncryptedChatCache(cachedMessageValues);
     refreshDateSeparators();
@@ -11515,7 +11526,8 @@ async function populateRecentChatsList() {
       lastLoadedTimestamp = Number(lastMsg.timestamp || 0);
       lastLoadedKey = lastKey;
     }
-    historyCursorKey = getOldestMessageKey(initialPage.entries) || null;
+    historyCursorKey = initialPage.entries[0]?.[0] || null;
+    historyCursorTimestamp = initialPage.entries.length ? Number(initialPage.entries[0][1].timestamp || 0) : null;
 
     initialLoadComplete = true;
     finishInitialChatLoading();
