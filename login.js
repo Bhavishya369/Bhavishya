@@ -3185,8 +3185,9 @@ function createMessengerAd(placement) {
   loading.setAttribute('role', 'status');
   loading.textContent = 'Ad loading…';
   loading.style.cssText = 'font-size:12px;opacity:.75;min-height:32px;display:flex;align-items:center;justify-content:center;';
-  frame.style.height = '0';
-  frame.style.visibility = 'hidden';
+  // Keep the provider frame laid out while loading; some creatives require dimensions.
+  frame.style.height = '50px';
+  frame.style.visibility = 'visible';
   slot.append(loading, frame);
   console.debug('[Messenger ads] Placement created', { placement });
   const timeout = setTimeout(() => {
@@ -3307,7 +3308,7 @@ function positionConversationAd(slot, anchor) {
 function refreshConversationAdSlots() {
   // Display compact publisher ads when enabled; category filtering is managed by the provider.
   if (!MESSENGER_ADS_FAMILY_SAFE) { console.debug('[Messenger ads] Disabled'); return; }
-  if (!messagesDiv || !conversationAdInitialLoadComplete) { console.debug('[Messenger ads] Waiting for conversation timeline', { timeline: !!messagesDiv, initialLoadComplete: conversationAdInitialLoadComplete }); return; }
+  if (!messagesDiv) { console.debug('[Messenger ads] Waiting for conversation timeline'); return; }
   const account = conversationAdAccount();
   if (!account) { console.debug('[Messenger ads] Waiting for signed-in account'); return; }
   // Rendering a local placement must not wait for the remote reset service.
@@ -3423,7 +3424,7 @@ window.addEventListener('message', event => {
 // Authentication can finish after the initial chat render (especially on new
 // devices). Reconcile on sign-in instead of waiting for the periodic timer.
 messengerAuth.onAuthStateChanged(user => {
-  if (user && conversationAdInitialLoadComplete && messagesDiv?.isConnected) {
+  if (user && messagesDiv?.isConnected) {
     refreshConversationAdSlots();
   }
 });
@@ -5989,6 +5990,8 @@ async function initializeChatApp() {
   let clipboardPasteOperations = 0;
   const sendBtn = document.getElementById('sendBtn');
   messagesDiv = document.getElementById('messages');
+  // Mount the sponsored placeholder independently of the history/network load.
+  refreshConversationAdSlots();
   chatDiv = document.getElementById('chat');
   const inputRow = document.querySelector('.chat__input-row');
   const emojiBtn = document.getElementById('emojiBtn');
