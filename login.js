@@ -11295,9 +11295,34 @@ async function populateRecentChatsList() {
     // A timestamp-indexed query can stop at legacy records with missing or
     // nonnumeric timestamps. Read the channel history as a fallback rather
     // than treating an empty filtered page as the end of the conversation.
-    const snapshot = await db.ref('chat').once('value');
-    if (viewport !== messagesDiv || !viewport.isConnected) return false;
-    const candidates = getOrderedChatEntries(snapshot).filter(([key, msg]) => {
+    // Page backwards from the visible boundary. An unbounded read can be
+    // capped by the backend adapter, so do not rely on it for older history.
+    let candidates = [];
+    let cursorTime = boundary.time;
+    let cursorKey = boundary.key;
+    const seenCursors = new Set();
+    let reachedEnd = false;
+    while (candidates.length < CHAT_HISTORY_PAGE_SIZE) {
+      const cursor = JSON.stringify([cursorTime, cursorKey]);
+      if (seenCursors.has(cursor)) throw new Error('History cursor did not advance');
+      seenCursors.add(cursor);
+      const snapshot = await db.ref('chat').orderByChild('timestamp')
+        .endAt(cursorTime, cursorKey).limitToLast(101).once('value');
+      if (viewport !== messagesDiv || !viewport.isConnected) return false;
+      const raw = getOrderedChatEntries(snapshot);
+      const preceding = raw.filter(([key, msg]) => {
+        const time = Number(msg?.timestamp || 0);
+        return Number.isFinite(time) && (time < cursorTime ||
+          (time === cursorTime && String(key) < cursorKey));
+      });
+      if (!preceding.length) { reachedEnd = true; break; }
+      candidates.push(...preceding);
+      const first = preceding[0];
+      cursorTime = Number(first[1]?.timestamp || 0);
+      cursorKey = String(first[0]);
+      if (raw.length < 101) { reachedEnd = true; break; }
+    }
+    candidates = candidates.filter(([key, msg]) => {
       if (!msg || !isMessageInCurrentChannel(msg) || currentMessages[key]) return false;
       const time = Number(msg.timestamp || 0);
       return Number.isFinite(time) && (time < boundary.time ||
@@ -11317,11 +11342,11 @@ async function populateRecentChatsList() {
     backgroundHistoryNodes.push(...renderedNodes);
     historyCursorKey = String(page[0][0]);
     historyCursorTimestamp = Number(page[0][1].timestamp || 0);
-    olderHistoryExhausted = ordered.length <= page.length;
+    olderHistoryExhausted = reachedEnd && ordered.length <= page.length;
     backgroundHistoryRendered = true;
     refreshDateSeparators();
     refreshMessageGroups();
-    viewport.scrollTop = previousTop + Math.max(0, viewport.scrollHeight - previousHeight);
+    // appendInitialMessages already preserves the viewport when prepending.
     return true;
   }
 
