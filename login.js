@@ -3309,6 +3309,8 @@ function refreshConversationAdSlots() {
   // Display compact publisher ads when enabled; category filtering is managed by the provider.
   if (!MESSENGER_ADS_FAMILY_SAFE) { console.debug('[Messenger ads] Disabled'); return; }
   if (!messagesDiv) { console.debug('[Messenger ads] Waiting for conversation timeline'); return; }
+  // Do not anchor against an empty or partially restored history.
+  if (!conversationAdInitialLoadComplete) return;
   const account = conversationAdAccount();
   if (!account) { console.debug('[Messenger ads] Waiting for signed-in account'); return; }
   // Rendering a local placement must not wait for the remote reset service.
