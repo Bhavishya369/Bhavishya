@@ -276,13 +276,21 @@ async function readChatPath(env, parts, query, claims) {
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const limit = Number.isInteger(query.limitToLast) && query.limitToLast > 0 ? Math.min(query.limitToLast, 1000) : 0;
   const direction = limit ? 'DESC' : 'ASC';
-  const selection = 'message_id,payload_json';
+  const selection = 'message_id,payload_json,message_timestamp';
   const sql = limit
     ? `SELECT ${selection} FROM (SELECT ${selection}, ${orderField} AS sort_value FROM chat_messages ${where} ORDER BY sort_value ${direction}, message_id ${direction} LIMIT ?) ORDER BY sort_value ASC, message_id ASC`
     : `SELECT ${selection} FROM chat_messages ${where} ORDER BY ${orderField} ASC, message_id ASC`;
   if (limit) params.push(limit);
   const rows = await env.DB.prepare(sql).bind(...params).all();
-  const value = Object.fromEntries(rows.results.map(row => [row.message_id, JSON.parse(row.payload_json)]));
+  // The SQL timestamp is the authoritative pagination key, including for
+  // migrated records whose original payload has no numeric timestamp.
+  const value = Object.fromEntries(rows.results.map(row => {
+    const message = JSON.parse(row.payload_json);
+    if (query.orderByChild === 'timestamp' || query.orderByChild === 'time') {
+      message.timestamp = Number(row.message_timestamp) || 0;
+    }
+    return [row.message_id, message];
+  }));
   return { value, revision: 0 };
 }
 
