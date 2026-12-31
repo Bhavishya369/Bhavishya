@@ -11316,7 +11316,11 @@ async function populateRecentChatsList() {
           (time === cursorTime && String(key) < cursorKey));
       });
       if (!preceding.length) { reachedEnd = true; break; }
-      candidates.push(...preceding);
+      // Count only this conversation's unseen messages. Other channels may
+      // occupy an entire backend page; keep scanning rather than declaring
+      // this conversation's history exhausted at that boundary.
+      candidates.push(...preceding.filter(([key, msg]) =>
+        msg && isMessageInCurrentChannel(msg) && !currentMessages[key]));
       const first = preceding[0];
       cursorTime = Number(first[1]?.timestamp || 0);
       cursorKey = String(first[0]);
