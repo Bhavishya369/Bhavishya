@@ -3160,6 +3160,7 @@ function createMessengerAd(placement) {
   avatar.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABABAMAAABYR2ztAAAAGFBMVEX////+///0ycjdNjXWAgHVAgLVAADUAAA1XFKjAAABkElEQVR42u2VsW7bMBRFz2O9On4y2rGyLH9Bk3QtEDR7h/xugOxF6z+wJQddbT5nD9lBsSM6YsYMQbRQgg4uLy/eleSa1y/HB/BGwCjFv3kIbR7gFqhfUfj625DROOvBeYO4q/ImG4Bd/hTiAbxmgbJb7rNAMIDYZoGJIUq0HODuQBS2VQYQoCggq1B6mM4hPmSAYOD0xGUfmIBMCiXuhwHXGlI9KIRqWKEBKTeahu3SoNWQNGyXBj2FeRp2DzgzpGhDkc7UM+Cap4AUfDWk0ID8gH+pyx4QoTCIBZgOADODKa5iDvF+AAgGrq1cUIibgameGKL1n/3No1q08QsF14LMtuv1nUvCPipIA8Xj0viLwvrXC4XSA8sGwkr6Lkd9j6HrRYTYnp0qqIHvbv3T+CWAa7p12rl77t8oaR1uUdIm/Ttu4QFkcfX5XJP+HYAZgNRXy9WXWvv9c71DSH2zhtX3WnsjcQCiIfXlDqC5qBX2JyblAhbjFiBsfgp8Ory4Pn6+iu1Rdq4cHuTjj/OOgP8Od4mrxNDBJQAAAABJRU5ErkJggg==';
   avatar.alt = 'Adsterra';
   if (placement === 'conversation') avatar.classList.add('message__avatar');
+  if (placement === 'conversation') avatar.classList.add('message__avatar');
   avatar.width = 32;
   avatar.height = 32;
   avatar.style.cssText = 'border-radius:50%;object-fit:cover;flex-shrink:0;';
@@ -3169,7 +3170,7 @@ function createMessengerAd(placement) {
   name.className = 'message__sender';
   name.textContent = 'Adsterra';
   name.style.display = 'inline';
-  name.style.cssText = 'display:block;font-size:13px;line-height:1.2;';
+  name.style.cssText = 'display:inline;font-size:13px;line-height:1.2;';
   const label = document.createElement('small');
   label.textContent = 'Sponsored';
   label.style.cssText = 'display:block;font-size:10px;opacity:.7;';
@@ -3181,6 +3182,8 @@ function createMessengerAd(placement) {
     avatar.height = 40;
     wrapper.appendChild(avatar);
     header.append(wrapper, identity);
+    slot.setAttribute('role', 'group');
+    slot.setAttribute('aria-label', 'Sponsored message from Adsterra');
     slot.style.cssText = 'box-sizing:border-box;flex-shrink:0;width:fit-content;max-width:85%;margin:16px 0 0 68px;padding:10px 14px 18px;border-radius:18px 18px 18px 0;overflow:visible;display:flex;flex-direction:column;align-items:flex-start;gap:4px;background:var(--message-bg);';
   } else {
     header.append(avatar, identity);
