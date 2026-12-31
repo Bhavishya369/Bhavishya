@@ -2974,13 +2974,10 @@ async function appendInitialMessages(snapshot, progressOptions = {}, orderedEntr
     if (insertBefore?.parentNode === messagesDiv) {
       const previousScrollTop = messagesDiv.scrollTop;
       const previousScrollHeight = messagesDiv.scrollHeight;
-      const wasAtBottom = previousScrollHeight - previousScrollTop - messagesDiv.clientHeight <= 10;
       messagesDiv.insertBefore(fragment, insertBefore);
-      if (wasAtBottom) {
-        messagesDiv.scrollTop = messagesDiv.scrollHeight;
-      } else {
-        messagesDiv.scrollTop = previousScrollTop + messagesDiv.scrollHeight - previousScrollHeight;
-      }
+      // Older history is prepended: preserve the visible message even when
+      // the timeline was previously too short to scroll.
+      messagesDiv.scrollTop = previousScrollTop + messagesDiv.scrollHeight - previousScrollHeight;
     } else {
       messagesDiv.appendChild(fragment);
     }
@@ -3424,14 +3421,8 @@ function refreshConversationAdSlots() {
   slot.dataset.anchorPosition = JSON.stringify(anchor);
   slot.dataset.adChannel = channel;
   positionConversationAd(slot, anchor);
-  afterChatLoader(() => {
-    if (!slot.isConnected || slot.parentNode !== messagesDiv) return;
-    const bounds = slot.getBoundingClientRect();
-    const viewport = messagesDiv.getBoundingClientRect();
-    if (bounds.bottom > viewport.bottom || bounds.top < viewport.top) {
-      messagesDiv.scrollTop += bounds.bottom - viewport.bottom;
-    }
-  });
+  // Never move the reader to an ad while they are browsing history.
+  // Initial conversation entry handles scrolling to the latest messages.
 }
 
 // Only accept failure notices from our own embedded ad document.
@@ -11044,11 +11035,7 @@ async function populateRecentChatsList() {
     afterChatLoader(() => {
       if (!messagesDiv?.isConnected) return;
       refreshConversationAdSlots();
-      // Make the newly mounted sponsored card visible on initial entry.
-      const slot = messagesDiv.querySelector('.conversation-ad-slot');
-      if (slot && !slot.nextElementSibling?.classList.contains('message')) {
-        messagesDiv.scrollTop = messagesDiv.scrollHeight;
-      }
+
     });
     inputRow?.removeAttribute('inert');
     document.getElementById('chat-app')?.removeAttribute('aria-busy');
