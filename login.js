@@ -11199,57 +11199,55 @@ async function populateRecentChatsList() {
   }
 
   async function loadOlderChatHistoryPage() {
-    const cursor = historyCursorKey;
-    let olderQuery;
-    // Use the same ordering as the initial query. A key-only cursor can
-    // repeatedly return the same page when message IDs and timestamps differ.
-    const cursorTimestamp = Number(historyCursorTimestamp);
-    if (!Number.isFinite(cursorTimestamp)) { olderHistoryExhausted = true; return false; }
-    olderQuery = db.ref('chat').orderByChild('timestamp')
-      .endAt(cursorTimestamp, cursor).limitToLast(CHAT_HISTORY_PAGE_SIZE + 1);
-
-    const snapshot = await olderQuery.once('value');
-    const messages = snapshot.val() || {};
-    const rawEntries = getOrderedChatEntries(snapshot);
-    const entries = rawEntries.filter(([key, message]) => {
-      const timestamp = Number(message?.timestamp || 0);
-      return (timestamp < cursorTimestamp || (timestamp === cursorTimestamp && String(key) < cursor)) &&
-        isMessageInCurrentChannel(message);
-    });
-    if (!entries.length) {
+    // The database is ordered by timestamp, not by channel or push ID.
+    // Scan past other channels without mistaking an empty filtered page for EOF.
+    let cursor = historyCursorKey;
+    let timestamp = historyCursorTimestamp;
+    if (!cursor || timestamp == null || !Number.isFinite(Number(timestamp))) {
       olderHistoryExhausted = true;
       return false;
     }
-
-    const pageEntries = await sortChatEntries(entries);
-    const previousScrollTop = messagesDiv?.scrollTop || 0;
-    const previousScrollHeight = messagesDiv?.scrollHeight || 0;
+    const found = [];
+    const messages = {};
+    let exhausted = false;
+    while (!found.length && !exhausted) {
+      const snapshot = await db.ref('chat').orderByChild('timestamp')
+        .endAt(Number(timestamp), cursor).limitToLast(CHAT_HISTORY_PAGE_SIZE + 1).once('value');
+      const raw = getOrderedChatEntries(snapshot);
+      if (!raw.length) { exhausted = true; break; }
+      const preceding = raw.filter(([key, msg]) => {
+        const t = Number(msg?.timestamp || 0);
+        return t < Number(timestamp) || (t === Number(timestamp) && String(key) < String(cursor));
+      });
+      if (!preceding.length) { exhausted = true; break; }
+      const oldest = preceding[0];
+      cursor = String(oldest[0]);
+      timestamp = Number(oldest[1]?.timestamp || 0);
+      for (const [key, msg] of preceding) {
+        if (isMessageInCurrentChannel(msg) && !currentMessages[key]) {
+          found.push([key, msg]);
+          messages[key] = msg;
+        }
+      }
+      exhausted = raw.length < CHAT_HISTORY_PAGE_SIZE + 1;
+    }
+    // Advance even if the page contained only other channels or cached messages.
+    historyCursorKey = cursor;
+    historyCursorTimestamp = timestamp;
+    olderHistoryExhausted = exhausted;
+    if (!found.length) return false;
+    const pageEntries = await sortChatEntries(found);
     const renderedNodes = [];
     await appendInitialMessages(messages, {
-      silent: true,
-      markSeen: false,
-      batchSize: 24,
-      insertBefore: ensureHistoryAnchor(),
-      collectNodes: renderedNodes
+      silent: true, markSeen: false, batchSize: 24,
+      insertBefore: ensureHistoryAnchor(), collectNodes: renderedNodes
     }, pageEntries);
-
     backgroundHistoryNodes.push(...renderedNodes);
     backgroundHistoryRendered = backgroundHistoryRendered || renderedNodes.length > 0;
-    const oldest = pageEntries[0];
-    if (!oldest || (oldest[0] === cursor && Number(oldest[1].timestamp || 0) === cursorTimestamp)) {
-      olderHistoryExhausted = true;
-    } else {
-      historyCursorKey = oldest[0];
-      historyCursorTimestamp = Number(oldest[1].timestamp || 0);
-    }
-    if (rawEntries.length < CHAT_HISTORY_PAGE_SIZE + 1) olderHistoryExhausted = true;
     cachedMessageValues = getLatestChatCacheMessages({ ...(cachedMessageValues || {}), ...messages });
     saveEncryptedChatCache(cachedMessageValues);
     refreshDateSeparators();
     refreshMessageGroups();
-    if (messagesDiv) {
-      messagesDiv.scrollTop = previousScrollTop + messagesDiv.scrollHeight - previousScrollHeight;
-    }
     return true;
   }
 
