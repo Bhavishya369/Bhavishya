@@ -3235,7 +3235,7 @@ async function syncConversationAdReset() {
         adUsageTick = Date.now();
         adUsageAccount = account;
         conversationAdOpenedChannel = '';
-        messagesDiv?.querySelector('.conversation-ad-slot')?.remove();
+        document.querySelector('#conversationAdHost .conversation-ad-slot')?.remove();
       }
       adResetSyncAccount = account;
       adResetSyncAt = Date.now();
@@ -3277,12 +3277,20 @@ function refreshConversationAdSlots() {
     adResetSyncAccount = account;
     void syncConversationAdReset();
   }
-  const existing = messagesDiv.querySelector('.conversation-ad-slot');
-  if (existing && existing.dataset.adAccount === account && existing.dataset.anchorPosition) {
-    positionConversationAd(existing, JSON.parse(existing.dataset.anchorPosition));
-    return;
+  // Keep the single sponsored placement in the visible chat viewport, not
+  // inside the asynchronously rebuilt / virtualized message history.
+  let host = document.getElementById('conversationAdHost');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'conversationAdHost';
+    host.style.cssText = 'flex:0 0 auto;min-width:0;display:flex;justify-content:center;align-items:center;max-width:100%;';
+    messagesDiv.insertAdjacentElement('afterend', host);
   }
+  const existing = host.querySelector('.conversation-ad-slot');
+  const channel = String(userChannel || 'general');
+  if (existing && existing.dataset.adAccount === account && existing.dataset.adChannel === channel) return;
   if (existing) existing.remove();
+  messagesDiv.querySelectorAll('.conversation-ad-slot').forEach(node => node.remove());
   const now = Date.now();
   const date = new Date(now);
   const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].join('-');
@@ -3292,7 +3300,6 @@ function refreshConversationAdSlots() {
   if (!state || state.day !== day || !Array.isArray(state.anchors)) {
     state = { day, count: 0, lastAt: 0, anchors: [] };
   }
-  const channel = String(userChannel || 'general');
   let anchor = state.anchors.find(a => a.channel === channel);
   if (!anchor) {
     const usage = getConversationAdUsage(day, account);
@@ -3351,7 +3358,8 @@ function refreshConversationAdSlots() {
   slot.dataset.anchorKey = anchor.key;
   slot.dataset.adAccount = account;
   slot.dataset.anchorPosition = JSON.stringify(anchor);
-  positionConversationAd(slot, anchor);
+  slot.dataset.adChannel = channel;
+  host.appendChild(slot);
 }
 
 function insertMessageByFirebaseOrder(messageDiv, msg, prevChildKey, refreshLayout = true) {
