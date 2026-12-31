@@ -3377,6 +3377,26 @@ function refreshConversationAdSlots() {
   positionConversationAd(slot, anchor);
 }
 
+// Only accept failure notices from our own embedded ad document.
+window.addEventListener('message', event => {
+  if (event.origin !== location.origin || event.data?.type !== 'bhavishya-ad-load-error') return;
+  const frame = Array.from(document.querySelectorAll('.conversation-ad-slot iframe, #recentChats .messenger-ad-slot iframe'))
+    .find(item => item.contentWindow === event.source);
+  if (!frame) return;
+  const slot = frame.parentElement;
+  if (!slot || slot.querySelector('.ad-load-retry')) return;
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'ad-load-retry';
+  retry.textContent = 'Ad could not load — retry';
+  retry.style.cssText = 'font-size:12px;cursor:pointer;background:transparent;color:inherit;border:0;text-decoration:underline;';
+  retry.addEventListener('click', () => {
+    retry.remove();
+    frame.src = 'messenger-banner.html?size=320&retry=' + Date.now();
+  });
+  slot.appendChild(retry);
+});
+
 // Authentication can finish after the initial chat render (especially on new
 // devices). Reconcile on sign-in instead of waiting for the periodic timer.
 messengerAuth.onAuthStateChanged(user => {
