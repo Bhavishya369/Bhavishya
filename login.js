@@ -2980,6 +2980,9 @@ async function appendInitialMessages(snapshot, progressOptions = {}, orderedEntr
     } else {
       messagesDiv.appendChild(fragment);
     }
+    // Bulk history rendering can append messages after the sponsored card.
+    // Reconcile once per batch, preserving its original boundary.
+    if (conversationAdInitialLoadComplete) refreshConversationAdSlots();
   };
   const yieldToBrowser = () => new Promise(resolve => {
     if (!document.hidden && typeof window.requestAnimationFrame === 'function') {
@@ -3170,6 +3173,13 @@ function createMessengerAd(placement) {
   frame.height = '50';
   frame.style.cssText = 'border:0;width:320px;max-width:100%;height:50px;display:block;overflow:hidden;';
   frame.src = 'messenger-banner.html?size=320';
+  // Reload the embedded document if the browser reports a frame load error.
+  // Provider no-fill and content blockers cannot be detected across origins.
+  frame.addEventListener('error', () => {
+    if (frame.dataset.retried) return;
+    frame.dataset.retried = '1';
+    frame.src = 'messenger-banner.html?size=320&retry=1';
+  });
   slot.appendChild(frame);
   return slot;
 }
@@ -3364,6 +3374,18 @@ function refreshConversationAdSlots() {
   slot.dataset.adChannel = channel;
   positionConversationAd(slot, anchor);
 }
+
+// Authentication can finish after the initial chat render (especially on new
+// devices). Reconcile on sign-in instead of waiting for the periodic timer.
+messengerAuth.onAuthStateChanged(user => {
+  if (user && conversationAdInitialLoadComplete && messagesDiv?.isConnected) {
+    refreshConversationAdSlots();
+  }
+});
+// A restored session or a late-mounted timeline must not leave the slot absent.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && messagesDiv?.isConnected) refreshConversationAdSlots();
+});
 
 function insertMessageByFirebaseOrder(messageDiv, msg, prevChildKey, refreshLayout = true) {
   const timestamp = Number(msg.timestamp || Date.now());
