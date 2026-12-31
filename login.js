@@ -10948,6 +10948,30 @@ async function populateRecentChatsList() {
   let backgroundHistoryRenderTask = null;
   const finishInitialChatLoading = () => {
     conversationAdInitialLoadComplete = true;
+    // The first placement may have been mounted before history arrived.
+    // Anchor it only after the initial history has finished rendering.
+    const initialSlot = messagesDiv?.querySelector('.conversation-ad-slot');
+    if (initialSlot) {
+      const messages = Array.from(messagesDiv.children).filter(node =>
+        node.classList.contains('message') && !node.classList.contains('welcome'));
+      const last = messages[messages.length - 1];
+      try {
+        const anchor = JSON.parse(initialSlot.dataset.anchorPosition || '{}');
+        anchor.timestamp = last ? Number(last.dataset.timestamp || Date.now()) : Date.now();
+        anchor.messageKey = last ? String(last.dataset.key || '') : '';
+        initialSlot.dataset.anchorPosition = JSON.stringify(anchor);
+        const account = conversationAdAccount();
+        const storageKey = conversationAdKey('conversation_ads', account);
+        const state = JSON.parse(localStorage.getItem(storageKey) || 'null');
+        if (state && Array.isArray(state.anchors)) {
+          const saved = state.anchors.find(a => a.channel === initialSlot.dataset.adChannel);
+          if (saved) { saved.timestamp = anchor.timestamp; saved.messageKey = anchor.messageKey; }
+          localStorage.setItem(storageKey, JSON.stringify(state));
+        }
+        positionConversationAd(initialSlot, anchor);
+        console.debug('[Messenger ads] Initial history boundary set', { channel: initialSlot.dataset.adChannel, messages: messages.length });
+      } catch (error) { console.warn('[Messenger ads] Could not anchor initial placement', error); }
+    }
     refreshConversationAdSlots();
     // The loader may still hide the timeline when the slot is inserted.
     // Reconcile once it becomes visible, without creating a new placement.
