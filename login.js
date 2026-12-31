@@ -3212,20 +3212,10 @@ function createMessengerAd(placement) {
   frame.style.visibility = 'visible';
   slot.append(loading, frame);
   console.debug('[Messenger ads] Placement created', { placement });
+  // A slow or cross-origin creative cannot be reliably inspected. Never
+  // cover a potentially visible ad with a false failure message.
   const timeout = setTimeout(() => {
-    if (!slot.isConnected || !loading.isConnected) return;
-    loading.textContent = 'Advertisement unavailable or still loading.';
-    const retry = document.createElement('button');
-    retry.type = 'button';
-    retry.className = 'ad-load-retry';
-    retry.textContent = 'Retry ad';
-    retry.addEventListener('click', () => {
-      retry.remove();
-      loading.textContent = 'Ad loading…';
-      frame.src = 'messenger-banner.html?size=320&v=5&retry=' + Date.now();
-    });
-    slot.appendChild(retry);
-    console.warn('[Messenger ads] Provider has not confirmed a creative after 15s', { placement, possibleCauses: 'provider delay, no fill, or blocked request' });
+    loading.remove();
   }, 15000);
   slot._adStatus = { loading, frame, timeout };
   return slot;
@@ -3447,7 +3437,7 @@ window.addEventListener('message', event => {
     return;
   }
   console.warn('[Messenger ads] Provider script failed to load', { placement: slot.dataset.adPlacement });
-  if (status) { clearTimeout(status.timeout); status.loading.textContent = 'Ad could not load'; }
+  if (status) { clearTimeout(status.timeout); status.loading.remove(); }
   if (slot.querySelector('.ad-load-retry')) return;
   const retry = document.createElement('button');
   retry.type = 'button';
