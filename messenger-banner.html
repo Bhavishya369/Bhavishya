@@ -26,6 +26,13 @@ function reportReady() {
 }
 const observer = new MutationObserver(reportReady);
 observer.observe(document.documentElement, {childList:true, subtree:true});
+// The provider script may render a visible creative without an iframe load
+// event reaching this document. Script completion is a loading signal only.
+document.addEventListener('load', function(event) {
+  if (event.target && event.target.tagName === 'SCRIPT' && event.target.src.startsWith('https://bicea.org/22/')) {
+    report('bhavishya-ad-ready');
+  }
+}, true);
 window.addEventListener('error', function(event) {
   if (event.target && event.target.tagName === 'SCRIPT' && event.target.src.startsWith('https://bicea.org/22/')) {
     report('bhavishya-ad-load-error');
