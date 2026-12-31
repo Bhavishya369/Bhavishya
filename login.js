@@ -3218,6 +3218,16 @@ function createMessengerAd(placement) {
     loading.remove();
   }, 15000);
   slot._adStatus = { loading, frame, timeout };
+  // The outer document can finish even when a provider's cross-origin
+  // creative cannot report its own load. Do not label a visible ad unavailable
+  // merely because a third-party readiness message never arrived.
+  frame.addEventListener('load', () => {
+    const status = slot._adStatus;
+    if (!status) return;
+    clearTimeout(status.timeout);
+    status.loading.remove();
+    slot.querySelectorAll('.ad-load-retry').forEach(node => node.remove());
+  });
   return slot;
 }
 
@@ -3432,7 +3442,7 @@ window.addEventListener('message', event => {
   if (!slot) return;
   const status = slot._adStatus;
   if (event.data.type === 'bhavishya-ad-ready') {
-    if (status) { clearTimeout(status.timeout); status.loading.remove(); frame.style.height = '50px'; frame.style.visibility = 'visible'; }
+    if (status) { clearTimeout(status.timeout); status.loading.remove(); slot.querySelectorAll('.ad-load-retry').forEach(node => node.remove()); frame.style.height = '50px'; frame.style.visibility = 'visible'; }
     console.debug('[Messenger ads] Provider frame created', { placement: slot.dataset.adPlacement });
     return;
   }
