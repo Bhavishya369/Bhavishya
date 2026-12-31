@@ -6,5 +6,12 @@ var atOptions = wide
   ? {key:'3a5ba4f0af6487305a9f165e5fca933c',format:'iframe',height:90,width:728,params:{}}
   : {key:'98c71ebdcdf540ed748488b98903b2e9',format:'iframe',height:50,width:320,params:{}};
 // Parser-inserted script supports the provider's document.write embed.
+// Report a failed provider script request to the containing card. A loaded
+// script can still return no fill; cross-origin creatives cannot be inspected.
+window.addEventListener('error', function(event) {
+  if (event.target && event.target.tagName === 'SCRIPT' && event.target.src.startsWith('https://bicea.org/22/')) {
+    parent.postMessage({type:'bhavishya-ad-load-error'}, location.origin);
+  }
+}, true);
 document.write('<script data-cfasync="false" src="https://bicea.org/22/'+atOptions.key+'"><'+'/script>');
 </script></body></html>
