@@ -3296,28 +3296,14 @@ let conversationAdOpenedChannel = '';
 function positionConversationAd(slot, anchor) {
   // Never detach an already mounted provider iframe: moving it reloads the
   // creative in browsers without state-preserving moveBefore support.
+  if (slot.parentNode === messagesDiv) return;
   const messages = Array.from(messagesDiv.querySelectorAll('.message'))
     .filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
-  const isAfterAnchor = node => {
+  const before = messages.find(node => {
     const time = Number(node.dataset.timestamp || 0);
     return time > anchor.timestamp || (time === anchor.timestamp && String(node.dataset.key || '').localeCompare(String(anchor.messageKey || ''), undefined, { numeric: true, sensitivity: 'base' }) > 0);
-  };
-  if (slot.parentNode !== messagesDiv) {
-    messagesDiv.insertBefore(slot, messages.find(isAfterAnchor) || null);
-    return;
-  }
-  // Sorting and history rendering can leave messages on the wrong side of the
-  // card. Move those messages around it; the card itself stays put.
-  let next = slot.nextSibling;
-  messages.forEach(node => {
-    const follows = Boolean(slot.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
-    if (follows && !isAfterAnchor(node)) {
-      if (node === next) next = node.nextSibling;
-      messagesDiv.insertBefore(node, slot);
-    } else if (!follows && isAfterAnchor(node)) {
-      messagesDiv.insertBefore(node, next);
-    }
-  });
+  }) || null;
+  messagesDiv.insertBefore(slot, before);
 }
 function refreshConversationAdSlots() {
   // Display compact publisher ads when enabled; category filtering is managed by the provider.
