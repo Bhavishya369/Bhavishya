@@ -3168,6 +3168,7 @@ function createMessengerAd(placement) {
   const name = document.createElement('strong');
   name.className = 'message__sender';
   name.textContent = 'Adsterra';
+  name.style.display = 'inline';
   name.style.cssText = 'display:block;font-size:13px;line-height:1.2;';
   const label = document.createElement('small');
   label.textContent = 'Sponsored';
@@ -3327,8 +3328,9 @@ function positionConversationAd(slot, anchor) {
   // when the browser supports atomic moves; otherwise leave it mounted.
   if (slot.nextSibling === before) return;
   if (typeof messagesDiv.moveBefore === 'function') {
-    try { messagesDiv.moveBefore(slot, before); } catch (_) {}
+    try { messagesDiv.moveBefore(slot, before); return; } catch (_) {}
   }
+  messagesDiv.insertBefore(slot, before);
 }
 function refreshConversationAdSlots() {
   // Display compact publisher ads when enabled; category filtering is managed by the provider.
@@ -11008,7 +11010,7 @@ async function populateRecentChatsList() {
     if (initialSlot) {
       const messages = Array.from(messagesDiv.children).filter(node =>
         node.classList.contains('message') && !node.classList.contains('welcome'));
-      const last = messages[messages.length - 1];
+      const last = messages.reduce((best, node) => !best || Number(node.dataset.timestamp || 0) > Number(best.dataset.timestamp || 0) ? node : best, null);
       try {
         const anchor = JSON.parse(initialSlot.dataset.anchorPosition || '{}');
         anchor.timestamp = last ? Number(last.dataset.timestamp || Date.now()) : Date.now();
@@ -11219,7 +11221,7 @@ async function populateRecentChatsList() {
   // Explicit history control also works when a short timeline never fires a scroll event.
   let olderHistoryButton = null;
   function updateOlderHistoryButton() {
-    if (isPrivateChannel || !messagesDiv || !historyCursorKey || olderHistoryExhausted) {
+    if (isPrivateChannel || !messagesDiv || olderHistoryExhausted) {
       olderHistoryButton?.remove();
       olderHistoryButton = null;
       return;
@@ -11277,64 +11279,46 @@ async function populateRecentChatsList() {
   }
 
   async function loadOlderChatHistoryPage() {
-    // The database is ordered by timestamp, not by channel or push ID.
-    // Scan past other channels without mistaking an empty filtered page for EOF.
-    let cursor = historyCursorKey;
-    let timestamp = historyCursorTimestamp;
-    if (!cursor || timestamp == null || !Number.isFinite(Number(timestamp))) {
-      olderHistoryExhausted = true;
-      return false;
-    }
-    const found = [];
-    const messages = {};
-    let exhausted = false;
-    while (!found.length && !exhausted) {
-      const snapshot = await db.ref('chat').orderByChild('timestamp')
-        .endAt(Number(timestamp), cursor).limitToLast(CHAT_HISTORY_PAGE_SIZE + 1).once('value');
-      const raw = getOrderedChatEntries(snapshot);
-      if (!raw.length) { exhausted = true; break; }
-      const preceding = raw.filter(([key, msg]) => {
-        const t = Number(msg?.timestamp || 0);
-        return t < Number(timestamp) || (t === Number(timestamp) && String(key) < String(cursor));
-      });
-      if (!preceding.length) { exhausted = true; break; }
-      const oldest = preceding[0];
-      cursor = String(oldest[0]);
-      timestamp = Number(oldest[1]?.timestamp || 0);
-      for (const [key, msg] of preceding) {
-        if (isMessageInCurrentChannel(msg) && !currentMessages[key]) {
-          found.push([key, msg]);
-          messages[key] = msg;
-        }
-      }
-      exhausted = raw.length < CHAT_HISTORY_PAGE_SIZE + 1;
-    }
-    // Advance even if the page contained only other channels or cached messages.
-    historyCursorKey = cursor;
-    historyCursorTimestamp = timestamp;
-    olderHistoryExhausted = exhausted;
-    if (!found.length) return false;
-    const pageEntries = await sortChatEntries(found);
+    if (isPrivateChannel || !messagesDiv) return false;
+    // Use the oldest actually rendered message as the boundary, not the
+    // cache cursor (which may refer to a different page or channel).
     const viewport = messagesDiv;
-    const previousHeight = viewport?.scrollHeight || 0;
-    const previousTop = viewport?.scrollTop || 0;
+    const rendered = Object.entries(currentMessages)
+      .filter(([, node]) => node?.parentNode === viewport)
+      .map(([key, node]) => ({ key, time: Number(node.dataset.timestamp || 0) }));
+    rendered.sort((a, b) => a.time - b.time || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    const boundary = rendered[0];
+    if (!boundary) { olderHistoryExhausted = true; return false; }
+    // A timestamp-indexed query can stop at legacy records with missing or
+    // nonnumeric timestamps. Read the channel history as a fallback rather
+    // than treating an empty filtered page as the end of the conversation.
+    const snapshot = await db.ref('chat').once('value');
+    if (viewport !== messagesDiv || !viewport.isConnected) return false;
+    const candidates = getOrderedChatEntries(snapshot).filter(([key, msg]) => {
+      if (!msg || !isMessageInCurrentChannel(msg) || currentMessages[key]) return false;
+      const time = Number(msg.timestamp || 0);
+      return Number.isFinite(time) && (time < boundary.time ||
+        (time === boundary.time && String(key) < boundary.key));
+    });
+    const ordered = await sortChatEntries(candidates);
+    const page = ordered.slice(-CHAT_HISTORY_PAGE_SIZE);
+    if (!page.length) { olderHistoryExhausted = true; return false; }
+    const previousHeight = viewport.scrollHeight;
+    const previousTop = viewport.scrollTop;
     const renderedNodes = [];
+    const messages = Object.fromEntries(page);
     await appendInitialMessages(messages, {
       silent: true, markSeen: false, batchSize: 24,
       insertBefore: ensureHistoryAnchor(), collectNodes: renderedNodes
-    }, pageEntries);
+    }, page);
     backgroundHistoryNodes.push(...renderedNodes);
-    // Keep the insertion marker at the beginning for the next older page.
-    if (historyAnchor?.parentNode === viewport && renderedNodes.length) {
-      const first = viewport.querySelector('.date-separator, .message:not(.welcome)');
-      if (first && first !== historyAnchor) viewport.insertBefore(historyAnchor, first);
-      viewport.scrollTop = previousTop + Math.max(0, viewport.scrollHeight - previousHeight);
-    }
-    backgroundHistoryRendered = backgroundHistoryRendered || renderedNodes.length > 0;
-    cachedMessageValues = getLatestChatCacheMessages({ ...(cachedMessageValues || {}), ...messages });
-    saveEncryptedChatCache(cachedMessageValues);
+    historyCursorKey = String(page[0][0]);
+    historyCursorTimestamp = Number(page[0][1].timestamp || 0);
+    olderHistoryExhausted = ordered.length <= page.length;
+    backgroundHistoryRendered = true;
     refreshDateSeparators();
     refreshMessageGroups();
+    viewport.scrollTop = previousTop + Math.max(0, viewport.scrollHeight - previousHeight);
     return true;
   }
 
