@@ -3262,8 +3262,18 @@ function positionConversationAd(slot, anchor) {
     return time > anchor.timestamp || (time === anchor.timestamp && String(node.dataset.key || '') > String(anchor.messageKey || ''));
   });
   const before = next || null;
-  if (slot.parentNode !== messagesDiv || slot.nextElementSibling !== before) {
-    messagesDiv.insertBefore(slot, before);
+  // Date separators and other non-message nodes may sit between the ad and
+  // its next message. Moving an iframe for those nodes reloads its creative.
+  const followingMessage = slot.parentNode === messagesDiv
+    ? Array.from(messagesDiv.children).slice(Array.from(messagesDiv.children).indexOf(slot) + 1)
+      .find(node => node.classList.contains('message') && !node.classList.contains('welcome')) || null
+    : null;
+  if (slot.parentNode !== messagesDiv || followingMessage !== before) {
+    if (slot.parentNode === messagesDiv && typeof messagesDiv.moveBefore === 'function') {
+      messagesDiv.moveBefore(slot, before);
+    } else {
+      messagesDiv.insertBefore(slot, before);
+    }
   }
 }
 function refreshConversationAdSlots() {
@@ -10850,6 +10860,11 @@ async function populateRecentChatsList() {
   const finishInitialChatLoading = () => {
     conversationAdInitialLoadComplete = true;
     refreshConversationAdSlots();
+    // The loader may still hide the timeline when the slot is inserted.
+    // Reconcile once it becomes visible, without creating a new placement.
+    afterChatLoader(() => {
+      if (messagesDiv?.isConnected) refreshConversationAdSlots();
+    });
     inputRow?.removeAttribute('inert');
     document.getElementById('chat-app')?.removeAttribute('aria-busy');
   };
