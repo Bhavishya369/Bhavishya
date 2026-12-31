@@ -10978,7 +10978,13 @@ async function populateRecentChatsList() {
     // The loader may still hide the timeline when the slot is inserted.
     // Reconcile once it becomes visible, without creating a new placement.
     afterChatLoader(() => {
-      if (messagesDiv?.isConnected) refreshConversationAdSlots();
+      if (!messagesDiv?.isConnected) return;
+      refreshConversationAdSlots();
+      // Make the newly mounted sponsored card visible on initial entry.
+      const slot = messagesDiv.querySelector('.conversation-ad-slot');
+      if (slot && !slot.nextElementSibling?.classList.contains('message')) {
+        messagesDiv.scrollTop = messagesDiv.scrollHeight;
+      }
     });
     inputRow?.removeAttribute('inert');
     document.getElementById('chat-app')?.removeAttribute('aria-busy');
