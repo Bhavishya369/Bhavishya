@@ -3193,16 +3193,23 @@ function createMessengerAd(placement) {
   slot.appendChild(header);
   const frame = document.createElement('iframe');
   frame.title = 'Sponsored advertisement';
-  frame.width = '320';
-  frame.height = '50';
-  frame.style.cssText = 'border:0;width:320px;max-width:100%;height:50px;display:block;overflow:hidden;';
-  frame.src = 'messenger-banner.html?size=320&v=5';
+  // Choose once per placement. Never squeeze a 728px creative into a narrow chat.
+  const chatWidth = messagesDiv?.clientWidth || 0;
+  const wide = placement === 'conversation' && chatWidth >= 860 && Math.random() < 0.5;
+  const adSize = wide ? 728 : 320;
+  const adHeight = wide ? 90 : 50;
+  if (wide) slot.style.maxWidth = 'calc(100% - 84px)';
+  frame.dataset.adSize = String(adSize);
+  frame.width = String(adSize);
+  frame.height = String(adHeight);
+  frame.style.cssText = 'border:0;width:' + adSize + 'px;max-width:100%;height:' + adHeight + 'px;display:block;overflow:hidden;';
+  frame.src = 'messenger-banner.html?size=' + adSize + '&v=6';
   // Reload the embedded document if the browser reports a frame load error.
   // Provider no-fill and content blockers cannot be detected across origins.
   frame.addEventListener('error', () => {
     if (frame.dataset.retried) return;
     frame.dataset.retried = '1';
-    frame.src = 'messenger-banner.html?size=320&v=5&retry=1';
+    frame.src = 'messenger-banner.html?size=' + frame.dataset.adSize + '&v=6&retry=1';
   });
   const loading = document.createElement('div');
   loading.className = 'ad-loading-status';
@@ -3210,7 +3217,7 @@ function createMessengerAd(placement) {
   loading.textContent = 'Ad loading…';
   loading.style.cssText = 'font-size:12px;opacity:.75;min-height:32px;display:flex;align-items:center;justify-content:center;';
   // Keep the provider frame laid out while loading; some creatives require dimensions.
-  frame.style.height = '50px';
+  frame.style.height = adHeight + 'px';
   frame.style.visibility = 'visible';
   slot.append(loading, frame);
   console.debug('[Messenger ads] Placement created', { placement });
@@ -3440,7 +3447,7 @@ window.addEventListener('message', event => {
   if (!slot) return;
   const status = slot._adStatus;
   if (event.data.type === 'bhavishya-ad-ready') {
-    if (status) { clearTimeout(status.timeout); status.loading.remove(); slot.querySelectorAll('.ad-load-retry').forEach(node => node.remove()); frame.style.height = '50px'; frame.style.visibility = 'visible'; }
+    if (status) { clearTimeout(status.timeout); status.loading.remove(); slot.querySelectorAll('.ad-load-retry').forEach(node => node.remove()); frame.style.height = (frame.dataset.adSize === '728' ? '90px' : '50px'); frame.style.visibility = 'visible'; }
     console.debug('[Messenger ads] Provider frame created', { placement: slot.dataset.adPlacement });
     return;
   }
@@ -3454,7 +3461,7 @@ window.addEventListener('message', event => {
   retry.style.cssText = 'font-size:12px;cursor:pointer;background:transparent;color:inherit;border:0;text-decoration:underline;';
   retry.addEventListener('click', () => {
     retry.remove();
-    frame.src = 'messenger-banner.html?size=320&v=5&retry=' + Date.now();
+    frame.src = 'messenger-banner.html?size=' + (frame.dataset.adSize || '320') + '&v=6&retry=' + Date.now();
   });
   slot.appendChild(retry);
 });
