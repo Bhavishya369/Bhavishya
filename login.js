@@ -3249,6 +3249,8 @@ async function syncConversationAdReset() {
         conversationAdOpenedChannel = '';
         messagesDiv?.querySelector('.conversation-ad-slot')?.remove();
         document.getElementById('conversationAdHost')?.remove();
+        // Recreate the placement after a remote reset, not on the next timer.
+        queueMicrotask(() => refreshConversationAdSlots());
       }
       adResetSyncAccount = account;
       adResetSyncAt = Date.now();
