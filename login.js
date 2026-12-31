@@ -5992,6 +5992,23 @@ async function initializeChatApp() {
   messagesDiv = document.getElementById('messages');
   // Mount the sponsored placeholder independently of the history/network load.
   refreshConversationAdSlots();
+  // History rendering may replace the timeline contents. Restore the placeholder
+  // if it is removed, without waiting for the next minute-long refresh.
+  if (messagesDiv) {
+    const timeline = messagesDiv;
+    let restorePending = false;
+    const observer = new MutationObserver(() => {
+      if (messagesDiv !== timeline || restorePending || timeline.querySelector('.conversation-ad-slot')) return;
+      restorePending = true;
+      queueMicrotask(() => {
+        restorePending = false;
+        if (messagesDiv === timeline && timeline.isConnected && !timeline.querySelector('.conversation-ad-slot')) {
+          refreshConversationAdSlots();
+        }
+      });
+    });
+    observer.observe(timeline, { childList: true });
+  }
   chatDiv = document.getElementById('chat');
   const inputRow = document.querySelector('.chat__input-row');
   const emojiBtn = document.getElementById('emojiBtn');
