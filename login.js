@@ -2640,6 +2640,10 @@ function sortMessagesByTimestampAndKey() {
     messagesDiv.appendChild(node);
   });
   // Sorting moves messages past the sponsored slot. Restore its saved boundary.
+  const ad = messagesDiv.querySelector('.conversation-ad-slot');
+  if (ad?.dataset.anchorPosition) {
+    try { positionConversationAd(ad, JSON.parse(ad.dataset.anchorPosition)); } catch (_) {}
+  }
   refreshConversationAdSlots();
 }
 
@@ -3144,21 +3148,25 @@ function cachedMessagesMatchSnapshot(cachedMessages, entries, isRelevantMessage)
 const MESSENGER_ADS_FAMILY_SAFE = true;
 function createMessengerAd(placement) {
   const slot = document.createElement(placement === 'recent' ? 'li' : 'div');
-  slot.className = placement === 'recent' ? 'messenger-ad-slot user-item' : 'conversation-ad-slot';
+  slot.className = placement === 'recent' ? 'messenger-ad-slot user-item' : 'conversation-ad-slot received message--first-in-group';
   slot.dataset.adPlacement = placement;
   slot.dataset.adProvider = 'adsterra';
   slot.setAttribute('aria-label', 'Sponsored advertisement');
   slot.style.cssText = 'box-sizing:border-box;flex-shrink:0;width:100%;max-width:344px;margin:8px auto;padding:6px;border:1px solid rgba(128,128,128,.25);border-radius:12px;overflow:hidden;list-style:none;display:flex;flex-direction:column;align-items:center;gap:4px;';
   const header = document.createElement('div');
+  header.className = 'message__header';
   header.style.cssText = 'display:flex;align-items:center;gap:8px;align-self:stretch;';
   const avatar = document.createElement('img');
   avatar.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABABAMAAABYR2ztAAAAGFBMVEX////+///0ycjdNjXWAgHVAgLVAADUAAA1XFKjAAABkElEQVR42u2VsW7bMBRFz2O9On4y2rGyLH9Bk3QtEDR7h/xugOxF6z+wJQddbT5nD9lBsSM6YsYMQbRQgg4uLy/eleSa1y/HB/BGwCjFv3kIbR7gFqhfUfj625DROOvBeYO4q/ImG4Bd/hTiAbxmgbJb7rNAMIDYZoGJIUq0HODuQBS2VQYQoCggq1B6mM4hPmSAYOD0xGUfmIBMCiXuhwHXGlI9KIRqWKEBKTeahu3SoNWQNGyXBj2FeRp2DzgzpGhDkc7UM+Cap4AUfDWk0ID8gH+pyx4QoTCIBZgOADODKa5iDvF+AAgGrq1cUIibgameGKL1n/3No1q08QsF14LMtuv1nUvCPipIA8Xj0viLwvrXC4XSA8sGwkr6Lkd9j6HrRYTYnp0qqIHvbv3T+CWAa7p12rl77t8oaR1uUdIm/Ttu4QFkcfX5XJP+HYAZgNRXy9WXWvv9c71DSH2zhtX3WnsjcQCiIfXlDqC5qBX2JyblAhbjFiBsfgp8Ory4Pn6+iu1Rdq4cHuTjj/OOgP8Od4mrxNDBJQAAAABJRU5ErkJggg==';
-  avatar.alt = '';
+  avatar.alt = 'Adsterra';
+  if (placement === 'conversation') avatar.classList.add('message__avatar');
   avatar.width = 32;
   avatar.height = 32;
   avatar.style.cssText = 'border-radius:50%;object-fit:cover;flex-shrink:0;';
   const identity = document.createElement('div');
+  identity.className = 'message__meta';
   const name = document.createElement('strong');
+  name.className = 'message__sender';
   name.textContent = 'Adsterra';
   name.style.cssText = 'display:block;font-size:13px;line-height:1.2;';
   const label = document.createElement('small');
@@ -11254,12 +11262,21 @@ async function populateRecentChatsList() {
     olderHistoryExhausted = exhausted;
     if (!found.length) return false;
     const pageEntries = await sortChatEntries(found);
+    const viewport = messagesDiv;
+    const previousHeight = viewport?.scrollHeight || 0;
+    const previousTop = viewport?.scrollTop || 0;
     const renderedNodes = [];
     await appendInitialMessages(messages, {
       silent: true, markSeen: false, batchSize: 24,
       insertBefore: ensureHistoryAnchor(), collectNodes: renderedNodes
     }, pageEntries);
     backgroundHistoryNodes.push(...renderedNodes);
+    // Keep the insertion marker at the beginning for the next older page.
+    if (historyAnchor?.parentNode === viewport && renderedNodes.length) {
+      const first = viewport.querySelector('.date-separator, .message:not(.welcome)');
+      if (first && first !== historyAnchor) viewport.insertBefore(historyAnchor, first);
+      viewport.scrollTop = previousTop + Math.max(0, viewport.scrollHeight - previousHeight);
+    }
     backgroundHistoryRendered = backgroundHistoryRendered || renderedNodes.length > 0;
     cachedMessageValues = getLatestChatCacheMessages({ ...(cachedMessageValues || {}), ...messages });
     saveEncryptedChatCache(cachedMessageValues);
