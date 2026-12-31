@@ -3172,13 +3172,13 @@ function createMessengerAd(placement) {
   frame.width = '320';
   frame.height = '50';
   frame.style.cssText = 'border:0;width:320px;max-width:100%;height:50px;display:block;overflow:hidden;';
-  frame.src = 'messenger-banner.html?size=320&v=4';
+  frame.src = 'messenger-banner.html?size=320&v=5';
   // Reload the embedded document if the browser reports a frame load error.
   // Provider no-fill and content blockers cannot be detected across origins.
   frame.addEventListener('error', () => {
     if (frame.dataset.retried) return;
     frame.dataset.retried = '1';
-    frame.src = 'messenger-banner.html?size=320&v=4&retry=1';
+    frame.src = 'messenger-banner.html?size=320&v=5&retry=1';
   });
   const loading = document.createElement('div');
   loading.className = 'ad-loading-status';
@@ -3192,7 +3192,17 @@ function createMessengerAd(placement) {
   console.debug('[Messenger ads] Placement created', { placement });
   const timeout = setTimeout(() => {
     if (!slot.isConnected || !loading.isConnected) return;
-    loading.textContent = 'Ad is taking longer to load…';
+    loading.textContent = 'Advertisement unavailable or still loading.';
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'ad-load-retry';
+    retry.textContent = 'Retry ad';
+    retry.addEventListener('click', () => {
+      retry.remove();
+      loading.textContent = 'Ad loading…';
+      frame.src = 'messenger-banner.html?size=320&v=5&retry=' + Date.now();
+    });
+    slot.appendChild(retry);
     console.warn('[Messenger ads] Provider has not confirmed a creative after 15s', { placement, possibleCauses: 'provider delay, no fill, or blocked request' });
   }, 15000);
   slot._adStatus = { loading, frame, timeout };
@@ -3418,7 +3428,7 @@ window.addEventListener('message', event => {
   retry.style.cssText = 'font-size:12px;cursor:pointer;background:transparent;color:inherit;border:0;text-decoration:underline;';
   retry.addEventListener('click', () => {
     retry.remove();
-    frame.src = 'messenger-banner.html?size=320&v=4&retry=' + Date.now();
+    frame.src = 'messenger-banner.html?size=320&v=5&retry=' + Date.now();
   });
   slot.appendChild(retry);
 });
