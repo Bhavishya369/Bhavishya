@@ -3311,7 +3311,12 @@ function refreshConversationAdSlots() {
         const last = messages[messages.length - 1];
         anchor = { channel, key: 'conversation-open', timestamp: last ? Number(last.dataset.timestamp || Date.now()) : Date.now(), messageKey: last ? String(last.dataset.key || '') : '' };
       } else {
-        anchor = { ...lastAnchor, channel };
+        // A reused quota slot still needs a boundary in this channel, not
+        // the timestamp from an unrelated conversation.
+        const messages = Array.from(messagesDiv.querySelectorAll('.message'))
+          .filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
+        const last = messages[messages.length - 1];
+        anchor = { ...lastAnchor, channel, timestamp: last ? Number(last.dataset.timestamp || now) : now, messageKey: last ? String(last.dataset.key || '') : '' };
       }
       state.anchors.push(anchor);
       try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
