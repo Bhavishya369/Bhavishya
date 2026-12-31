@@ -3173,7 +3173,17 @@ function createMessengerAd(placement) {
   label.textContent = 'Sponsored';
   label.style.cssText = 'display:block;font-size:10px;opacity:.7;';
   identity.append(name, label);
-  header.append(avatar, identity);
+  if (placement === 'conversation') {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'message__avatar-wrapper';
+    avatar.width = 40;
+    avatar.height = 40;
+    wrapper.appendChild(avatar);
+    header.append(wrapper, identity);
+    slot.style.cssText = 'box-sizing:border-box;flex-shrink:0;width:fit-content;max-width:85%;margin:16px 0 0 68px;padding:10px 14px 18px;border-radius:18px 18px 18px 0;overflow:visible;display:flex;flex-direction:column;align-items:flex-start;gap:4px;background:var(--message-bg);';
+  } else {
+    header.append(avatar, identity);
+  }
   slot.appendChild(header);
   const frame = document.createElement('iframe');
   frame.title = 'Sponsored advertisement';
