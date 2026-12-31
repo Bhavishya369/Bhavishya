@@ -2974,10 +2974,13 @@ async function appendInitialMessages(snapshot, progressOptions = {}, orderedEntr
     if (insertBefore?.parentNode === messagesDiv) {
       const previousScrollTop = messagesDiv.scrollTop;
       const previousScrollHeight = messagesDiv.scrollHeight;
+      const oldOverflowAnchor = messagesDiv.style.overflowAnchor;
+      messagesDiv.style.overflowAnchor = 'none';
       messagesDiv.insertBefore(fragment, insertBefore);
       // Older history is prepended: preserve the visible message even when
       // the timeline was previously too short to scroll.
       messagesDiv.scrollTop = previousScrollTop + messagesDiv.scrollHeight - previousScrollHeight;
+      messagesDiv.style.overflowAnchor = oldOverflowAnchor;
     } else {
       messagesDiv.appendChild(fragment);
     }
@@ -3420,7 +3423,9 @@ function refreshConversationAdSlots() {
   slot.dataset.adAccount = account;
   slot.dataset.anchorPosition = JSON.stringify(anchor);
   slot.dataset.adChannel = channel;
-  positionConversationAd(slot, anchor);
+  // A newly opened conversation places the ad after all loaded messages.
+  // Subsequent messages are inserted after the card by the live listener.
+  messagesDiv.appendChild(slot);
   // Never move the reader to an ad while they are browsing history.
   // Initial conversation entry handles scrolling to the latest messages.
 }
@@ -11025,7 +11030,8 @@ async function populateRecentChatsList() {
           if (saved) { saved.timestamp = anchor.timestamp; saved.messageKey = anchor.messageKey; }
           localStorage.setItem(storageKey, JSON.stringify(state));
         }
-        positionConversationAd(initialSlot, anchor);
+        // Initial history is complete: the sponsored card is the latest item.
+        messagesDiv.appendChild(initialSlot);
         console.debug('[Messenger ads] Initial history boundary set', { channel: initialSlot.dataset.adChannel, messages: messages.length });
       } catch (error) { console.warn('[Messenger ads] Could not anchor initial placement', error); }
     }
@@ -11081,6 +11087,18 @@ async function populateRecentChatsList() {
     const firstTimelineNode = messagesDiv.querySelector('.date-separator, .message:not(.welcome)');
     messagesDiv.insertBefore(historyAnchor, firstTimelineNode || null);
     return historyAnchor;
+  }
+
+  // Advance the insertion boundary after each completed page. Keeping the
+  // original marker in place inserts subsequent pages after newer history.
+  function advanceHistoryAnchor(nodes) {
+    if (!messagesDiv || !historyAnchor || !nodes.length) return;
+    const first = nodes.find(node => node.parentNode === messagesDiv);
+    if (!first) return;
+    messagesDiv.insertBefore(historyAnchor, first);
+    if (olderHistoryButton?.parentNode === messagesDiv) {
+      messagesDiv.insertBefore(olderHistoryButton, historyAnchor);
+    }
   }
 
   function removeRenderedHistoryNodes(nodes) {
@@ -11144,7 +11162,8 @@ async function populateRecentChatsList() {
         }
         return;
       }
-      backgroundHistoryNodes = renderedNodes;
+      advanceHistoryAnchor(renderedNodes);
+      backgroundHistoryNodes.push(...renderedNodes);
       backgroundHistoryRendered = true;
       if (deferredHistoryEntries.length) {
         historyCursorKey = deferredHistoryEntries[0][0];
@@ -11303,6 +11322,7 @@ async function populateRecentChatsList() {
         silent: true, markSeen: false, batchSize: 24,
         insertBefore: ensureHistoryAnchor(), collectNodes: renderedNodes
       }, page);
+      advanceHistoryAnchor(renderedNodes);
       backgroundHistoryNodes.push(...renderedNodes);
       historyCursorKey = entries.map(([key]) => String(key)).sort()[0];
       olderHistoryExhausted = raw.length < CHAT_HISTORY_PAGE_SIZE + 1;
@@ -11375,6 +11395,7 @@ async function populateRecentChatsList() {
       silent: true, markSeen: false, batchSize: 24,
       insertBefore: ensureHistoryAnchor(), collectNodes: renderedNodes
     }, page);
+    advanceHistoryAnchor(renderedNodes);
     backgroundHistoryNodes.push(...renderedNodes);
     historyCursorKey = String(page[0][0]);
     historyCursorTimestamp = Number(page[0][1].timestamp || 0);
