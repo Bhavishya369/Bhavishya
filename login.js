@@ -3032,6 +3032,8 @@ async function appendInitialMessages(snapshot, progressOptions = {}, orderedEntr
     const senderElement = messageDiv.querySelector('.message__sender');
     if (senderElement) senderElement.style.display = sameSender ? 'none' : 'inline';
     messageDiv.dataset.timestamp = timestamp;
+    // Keep the database cursor separate from the timestamp used for display.
+    messageDiv.dataset.historyTimestamp = String(Number(msg.timestamp) || 0);
     messageDiv.dataset.date = messageDate;
     fragment.appendChild(messageDiv);
     collectNode(messageDiv);
@@ -11288,7 +11290,7 @@ async function populateRecentChatsList() {
     const viewport = messagesDiv;
     const rendered = Object.entries(currentMessages)
       .filter(([, node]) => node?.parentNode === viewport)
-      .map(([key, node]) => ({ key, time: Number(node.dataset.timestamp || 0) }));
+      .map(([key, node]) => ({ key, time: Number(node.dataset.historyTimestamp ?? node.dataset.timestamp ?? 0) }));
     rendered.sort((a, b) => a.time - b.time || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     const boundary = rendered[0];
     if (!boundary) { olderHistoryExhausted = true; return false; }
@@ -11334,7 +11336,11 @@ async function populateRecentChatsList() {
     });
     const ordered = await sortChatEntries(candidates);
     const page = ordered.slice(-CHAT_HISTORY_PAGE_SIZE);
-    if (!page.length) { olderHistoryExhausted = true; return false; }
+    if (!page.length) {
+      // Only mark the history exhausted after the backend has reached its end.
+      olderHistoryExhausted = reachedEnd;
+      return false;
+    }
     const previousHeight = viewport.scrollHeight;
     const previousTop = viewport.scrollTop;
     const renderedNodes = [];
