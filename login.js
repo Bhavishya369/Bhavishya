@@ -3172,13 +3172,13 @@ function createMessengerAd(placement) {
   frame.width = '320';
   frame.height = '50';
   frame.style.cssText = 'border:0;width:320px;max-width:100%;height:50px;display:block;overflow:hidden;';
-  frame.src = 'messenger-banner.html?size=320&v=2';
+  frame.src = 'messenger-banner.html?size=320&v=3';
   // Reload the embedded document if the browser reports a frame load error.
   // Provider no-fill and content blockers cannot be detected across origins.
   frame.addEventListener('error', () => {
     if (frame.dataset.retried) return;
     frame.dataset.retried = '1';
-    frame.src = 'messenger-banner.html?size=320&v=2&retry=1';
+    frame.src = 'messenger-banner.html?size=320&v=3&retry=1';
   });
   slot.appendChild(frame);
   return slot;
@@ -3392,7 +3392,7 @@ window.addEventListener('message', event => {
   retry.style.cssText = 'font-size:12px;cursor:pointer;background:transparent;color:inherit;border:0;text-decoration:underline;';
   retry.addEventListener('click', () => {
     retry.remove();
-    frame.src = 'messenger-banner.html?size=320&v=2&retry=' + Date.now();
+    frame.src = 'messenger-banner.html?size=320&v=3&retry=' + Date.now();
   });
   slot.appendChild(retry);
 });
