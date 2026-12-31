@@ -3204,6 +3204,9 @@ function createMessengerAd(placement) {
   frame.height = String(adHeight);
   frame.style.cssText = 'border:0;width:' + adSize + 'px;max-width:100%;height:' + adHeight + 'px;display:block;overflow:hidden;';
   frame.src = 'messenger-banner.html?size=' + adSize + '&v=6';
+  // Clip the embedded creative to the site's rounded card shape.
+  frame.style.borderRadius = '12px';
+  frame.style.clipPath = 'inset(0 round 12px)';
   // Reload the embedded document if the browser reports a frame load error.
   // Provider no-fill and content blockers cannot be detected across origins.
   frame.addEventListener('error', () => {
