@@ -3470,11 +3470,12 @@ function insertMessageByFirebaseOrder(messageDiv, msg, prevChildKey, refreshLayo
   } else {
     const previousNode = document.querySelector(`[data-key="${prevChildKey}"]`);
     if (previousNode && previousNode.parentNode === messagesDiv) {
-      if (previousNode.nextSibling) {
-        messagesDiv.insertBefore(messageDiv, previousNode.nextSibling);
-      } else {
-        messagesDiv.appendChild(messageDiv);
+      // Keep a sponsored timeline card between old and newly arriving messages.
+      let nextNode = previousNode.nextSibling;
+      while (nextNode && (nextNode.nodeType === 8 || nextNode.classList?.contains('conversation-ad-slot'))) {
+        nextNode = nextNode.nextSibling;
       }
+      messagesDiv.insertBefore(messageDiv, nextNode);
     } else {
       let insertBefore = null;
       for (const existing of existingMessages) {
