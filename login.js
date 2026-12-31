@@ -3172,15 +3172,29 @@ function createMessengerAd(placement) {
   frame.width = '320';
   frame.height = '50';
   frame.style.cssText = 'border:0;width:320px;max-width:100%;height:50px;display:block;overflow:hidden;';
-  frame.src = 'messenger-banner.html?size=320&v=3';
+  frame.src = 'messenger-banner.html?size=320&v=4';
   // Reload the embedded document if the browser reports a frame load error.
   // Provider no-fill and content blockers cannot be detected across origins.
   frame.addEventListener('error', () => {
     if (frame.dataset.retried) return;
     frame.dataset.retried = '1';
-    frame.src = 'messenger-banner.html?size=320&v=3&retry=1';
+    frame.src = 'messenger-banner.html?size=320&v=4&retry=1';
   });
-  slot.appendChild(frame);
+  const loading = document.createElement('div');
+  loading.className = 'ad-loading-status';
+  loading.setAttribute('role', 'status');
+  loading.textContent = 'Ad loading…';
+  loading.style.cssText = 'font-size:12px;opacity:.75;min-height:32px;display:flex;align-items:center;justify-content:center;';
+  frame.style.height = '0';
+  frame.style.visibility = 'hidden';
+  slot.append(loading, frame);
+  console.debug('[Messenger ads] Placement created', { placement });
+  const timeout = setTimeout(() => {
+    if (!slot.isConnected || !loading.isConnected) return;
+    loading.textContent = 'Ad is taking longer to load…';
+    console.warn('[Messenger ads] No creative readiness signal after 15s', { placement, possibleCauses: 'provider delay, no fill, or blocked request' });
+  }, 15000);
+  slot._adStatus = { loading, frame, timeout };
   return slot;
 }
 
@@ -3292,10 +3306,10 @@ function positionConversationAd(slot, anchor) {
 }
 function refreshConversationAdSlots() {
   // Display compact publisher ads when enabled; category filtering is managed by the provider.
-  if (!MESSENGER_ADS_FAMILY_SAFE) return;
-  if (!messagesDiv || !conversationAdInitialLoadComplete) return;
+  if (!MESSENGER_ADS_FAMILY_SAFE) { console.debug('[Messenger ads] Disabled'); return; }
+  if (!messagesDiv || !conversationAdInitialLoadComplete) { console.debug('[Messenger ads] Waiting for conversation timeline', { timeline: !!messagesDiv, initialLoadComplete: conversationAdInitialLoadComplete }); return; }
   const account = conversationAdAccount();
-  if (!account) return;
+  if (!account) { console.debug('[Messenger ads] Waiting for signed-in account'); return; }
   // Rendering a local placement must not wait for the remote reset service.
   // A slow or unavailable Worker must not suppress ads in existing chats.
   if (USE_CLOUDFLARE_MESSENGER && adResetSyncAccount !== account) {
@@ -3379,12 +3393,21 @@ function refreshConversationAdSlots() {
 
 // Only accept failure notices from our own embedded ad document.
 window.addEventListener('message', event => {
-  if (event.origin !== location.origin || event.data?.type !== 'bhavishya-ad-load-error') return;
+  if (event.origin !== location.origin || !['bhavishya-ad-load-error','bhavishya-ad-ready'].includes(event.data?.type)) return;
   const frame = Array.from(document.querySelectorAll('.conversation-ad-slot iframe, #recentChats .messenger-ad-slot iframe'))
     .find(item => item.contentWindow === event.source);
   if (!frame) return;
   const slot = frame.parentElement;
-  if (!slot || slot.querySelector('.ad-load-retry')) return;
+  if (!slot) return;
+  const status = slot._adStatus;
+  if (event.data.type === 'bhavishya-ad-ready') {
+    if (status) { clearTimeout(status.timeout); status.loading.remove(); frame.style.height = '50px'; frame.style.visibility = 'visible'; }
+    console.debug('[Messenger ads] Provider frame created', { placement: slot.dataset.adPlacement });
+    return;
+  }
+  console.warn('[Messenger ads] Provider script failed to load', { placement: slot.dataset.adPlacement });
+  if (status) { clearTimeout(status.timeout); status.loading.textContent = 'Ad could not load'; }
+  if (slot.querySelector('.ad-load-retry')) return;
   const retry = document.createElement('button');
   retry.type = 'button';
   retry.className = 'ad-load-retry';
@@ -3392,7 +3415,7 @@ window.addEventListener('message', event => {
   retry.style.cssText = 'font-size:12px;cursor:pointer;background:transparent;color:inherit;border:0;text-decoration:underline;';
   retry.addEventListener('click', () => {
     retry.remove();
-    frame.src = 'messenger-banner.html?size=320&v=3&retry=' + Date.now();
+    frame.src = 'messenger-banner.html?size=320&v=4&retry=' + Date.now();
   });
   slot.appendChild(retry);
 });
