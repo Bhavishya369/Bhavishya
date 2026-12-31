@@ -3331,7 +3331,7 @@ function refreshConversationAdSlots() {
   const channel = String(userChannel || 'general');
   const existing = messagesDiv.querySelector('.conversation-ad-slot');
   if (existing && existing.dataset.adAccount === account && existing.dataset.adChannel === channel) {
-    try { positionConversationAd(existing, JSON.parse(existing.dataset.anchorPosition)); } catch (_) {}
+    // Keep the mounted card and its iframe stable while messages arrive.
     return;
   }
   if (existing) existing.remove();
@@ -10862,15 +10862,32 @@ async function populateRecentChatsList() {
       }));
       return messages;
     }
-    if (userChannel === 'general') {
-      const snapshot = await db.ref('chat').orderByChild('channel').equalTo('general').limitToLast(INITIAL_CHAT_MESSAGE_LIMIT).once('value');
-      const messages = snapshot.val() || {};
-      const entries = await sortChatEntries(Object.entries(messages));
-      return Object.fromEntries(entries.slice(-INITIAL_CHAT_MESSAGE_LIMIT));
+    // Fetch the latest messages by the same timestamp/key ordering used by
+    // history pagination. Channel ordering alone sorts by ID, not message time.
+    const collected = [];
+    let cursor = null;
+    let timestamp = null;
+    while (collected.length < INITIAL_CHAT_MESSAGE_LIMIT) {
+      let page = db.ref('chat').orderByChild('timestamp');
+      if (cursor !== null) page = page.endAt(timestamp, cursor);
+      const snapshot = await page.limitToLast(Math.max(100, INITIAL_CHAT_MESSAGE_LIMIT + 1)).once('value');
+      const raw = getOrderedChatEntries(snapshot);
+      const preceding = cursor === null ? raw : raw.filter(([key, msg]) => {
+        const t = Number(msg?.timestamp || 0);
+        return t < timestamp || (t === timestamp && String(key) < cursor);
+      });
+      if (!preceding.length) break;
+      for (let i = preceding.length - 1; i >= 0; i--) {
+        const entry = preceding[i];
+        if (isMessageInCurrentChannel(entry[1])) collected.push(entry);
+        if (collected.length >= INITIAL_CHAT_MESSAGE_LIMIT) break;
+      }
+      const oldest = preceding[0];
+      cursor = String(oldest[0]);
+      timestamp = Number(oldest[1]?.timestamp || 0);
+      if (raw.length < Math.max(100, INITIAL_CHAT_MESSAGE_LIMIT + 1)) break;
     }
-
-    const snapshot = await query.limitToLast(INITIAL_CHAT_MESSAGE_LIMIT).once('value');
-    return snapshot.val() || {};
+    return Object.fromEntries(collected);
   }
 
   async function syncPrivateMessages(fullHistory = false) {
