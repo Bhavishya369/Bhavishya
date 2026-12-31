@@ -3294,26 +3294,16 @@ let conversationAdInitialLoadComplete = false;
 // Position an existing placement at the end of history once per chat opening.
 let conversationAdOpenedChannel = '';
 function positionConversationAd(slot, anchor) {
+  // Never detach an already mounted provider iframe: moving it reloads the
+  // creative in browsers without state-preserving moveBefore support.
+  if (slot.parentNode === messagesDiv) return;
   const messages = Array.from(messagesDiv.querySelectorAll('.message'))
     .filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
-  const next = messages.find(node => {
+  const before = messages.find(node => {
     const time = Number(node.dataset.timestamp || 0);
     return time > anchor.timestamp || (time === anchor.timestamp && String(node.dataset.key || '').localeCompare(String(anchor.messageKey || ''), undefined, { numeric: true, sensitivity: 'base' }) > 0);
-  });
-  const before = next || null;
-  // Date separators and other non-message nodes may sit between the ad and
-  // its next message. Moving an iframe for those nodes reloads its creative.
-  const followingMessage = slot.parentNode === messagesDiv
-    ? Array.from(messagesDiv.children).slice(Array.from(messagesDiv.children).indexOf(slot) + 1)
-      .find(node => node.classList.contains('message') && !node.classList.contains('welcome')) || null
-    : null;
-  if (slot.parentNode !== messagesDiv || followingMessage !== before) {
-    if (slot.parentNode === messagesDiv && typeof messagesDiv.moveBefore === 'function') {
-      messagesDiv.moveBefore(slot, before);
-    } else {
-      messagesDiv.insertBefore(slot, before);
-    }
-  }
+  }) || null;
+  messagesDiv.insertBefore(slot, before);
 }
 function refreshConversationAdSlots() {
   // Display compact publisher ads when enabled; category filtering is managed by the provider.
@@ -3402,6 +3392,14 @@ function refreshConversationAdSlots() {
   slot.dataset.anchorPosition = JSON.stringify(anchor);
   slot.dataset.adChannel = channel;
   positionConversationAd(slot, anchor);
+  afterChatLoader(() => {
+    if (!slot.isConnected || slot.parentNode !== messagesDiv) return;
+    const bounds = slot.getBoundingClientRect();
+    const viewport = messagesDiv.getBoundingClientRect();
+    if (bounds.bottom > viewport.bottom || bounds.top < viewport.top) {
+      messagesDiv.scrollTop += bounds.bottom - viewport.bottom;
+    }
+  });
 }
 
 // Only accept failure notices from our own embedded ad document.
@@ -8243,14 +8241,8 @@ function appendRecentChatsAdSlot() {
   if (recentChatsList) recentChatsList.appendChild(createMessengerAd('recent'));
 }
 
-let recentChatsRenderSignature = '';
 async function populateRecentChatsList() {
   if (!recentChatsList) return;
-  // Presence updates can arrive repeatedly during startup. Do not destroy
-  // live ad iframes when the actual list has not changed.
-  const signature = JSON.stringify([isAdmin, recentChatUsers, onlineUsers]);
-  if (signature === recentChatsRenderSignature && recentChatsList.children.length) return;
-  recentChatsRenderSignature = signature;
   recentChatsList.innerHTML = '';
 
   const uniqueChats = new Map();
@@ -8356,7 +8348,7 @@ async function populateRecentChatsList() {
 
         recentChatsList.appendChild(li);
         renderedRecentUserCount += 1;
-        if (renderedRecentUserCount === 1) appendRecentChatsAdSlot();
+        if (renderedRecentUserCount === 1 || renderedRecentUserCount % 3 === 0) appendRecentChatsAdSlot();
       }
       return;
     }
@@ -8493,7 +8485,7 @@ async function populateRecentChatsList() {
 
     recentChatsList.appendChild(li);
     renderedRecentUserCount += 1;
-    if (renderedRecentUserCount === 1) appendRecentChatsAdSlot();
+    if (renderedRecentUserCount === 1 || renderedRecentUserCount % 3 === 0) appendRecentChatsAdSlot();
   }
 }
 
