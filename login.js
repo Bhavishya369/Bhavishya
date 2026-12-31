@@ -3294,16 +3294,23 @@ let conversationAdInitialLoadComplete = false;
 // Position an existing placement at the end of history once per chat opening.
 let conversationAdOpenedChannel = '';
 function positionConversationAd(slot, anchor) {
-  // Never detach an already mounted provider iframe: moving it reloads the
-  // creative in browsers without state-preserving moveBefore support.
-  if (slot.parentNode === messagesDiv) return;
+  if (!messagesDiv || !slot || !anchor) return;
   const messages = Array.from(messagesDiv.querySelectorAll('.message'))
     .filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
   const before = messages.find(node => {
     const time = Number(node.dataset.timestamp || 0);
     return time > anchor.timestamp || (time === anchor.timestamp && String(node.dataset.key || '').localeCompare(String(anchor.messageKey || ''), undefined, { numeric: true, sensitivity: 'base' }) > 0);
   }) || null;
-  messagesDiv.insertBefore(slot, before);
+  if (slot.parentNode !== messagesDiv) {
+    messagesDiv.insertBefore(slot, before);
+    return;
+  }
+  // Never reorder messages to position an ad. Preserve the iframe state
+  // when the browser supports atomic moves; otherwise leave it mounted.
+  if (slot.nextSibling === before) return;
+  if (typeof messagesDiv.moveBefore === 'function') {
+    try { messagesDiv.moveBefore(slot, before); } catch (_) {}
+  }
 }
 function refreshConversationAdSlots() {
   // Display compact publisher ads when enabled; category filtering is managed by the provider.
