@@ -11202,7 +11202,50 @@ async function populateRecentChatsList() {
       console.error('Unable to load the next page of older chat history:', error);
     }).finally(() => {
       historyPageRequestInFlight = false;
+      updateOlderHistoryButton();
     });
+  }
+
+  // Explicit history control also works when a short timeline never fires a scroll event.
+  let olderHistoryButton = null;
+  function updateOlderHistoryButton() {
+    if (isPrivateChannel || !messagesDiv || !historyCursorKey || olderHistoryExhausted) {
+      olderHistoryButton?.remove();
+      olderHistoryButton = null;
+      return;
+    }
+    if (!olderHistoryButton) {
+      olderHistoryButton = document.createElement('button');
+      olderHistoryButton.type = 'button';
+      olderHistoryButton.className = 'older-chat-history-button';
+      olderHistoryButton.style.cssText = 'display:block;margin:10px auto;padding:8px 16px;border:1px solid currentColor;border-radius:18px;background:transparent;color:inherit;cursor:pointer;';
+      olderHistoryButton.addEventListener('click', async () => {
+        if (historyPageRequestInFlight) return;
+        historyPageRequestInFlight = true;
+        olderHistoryButton.disabled = true;
+        olderHistoryButton.textContent = 'Loading older messages…';
+        try {
+          if (deferredHistoryEntries.length && !backgroundHistoryRendered) {
+            await renderDeferredHistory(backgroundHistoryGeneration);
+          } else {
+            await loadOlderChatHistoryPage();
+          }
+        } catch (error) {
+          console.error('Unable to load older messages:', error);
+          showNotification('Could not load older messages. Please try again.', true);
+        } finally {
+          historyPageRequestInFlight = false;
+          if (olderHistoryButton) {
+            olderHistoryButton.disabled = false;
+            olderHistoryButton.textContent = 'Load older messages';
+          }
+          updateOlderHistoryButton();
+        }
+      });
+    }
+    olderHistoryButton.textContent = 'Load older messages';
+    const marker = ensureHistoryAnchor();
+    if (marker && olderHistoryButton.parentNode !== messagesDiv) messagesDiv.insertBefore(olderHistoryButton, marker);
   }
 
   let historyScrollFrame = 0;
@@ -11562,6 +11605,7 @@ async function populateRecentChatsList() {
     historyCursorTimestamp = initialPage.entries.length ? Number(initialPage.entries[0][1].timestamp || 0) : null;
 
     initialLoadComplete = true;
+    updateOlderHistoryButton();
     finishInitialChatLoading();
     if (isPrivateChannel) {
       initialPage.entries.slice(-20).forEach(([key, message]) => {
