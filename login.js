@@ -3193,7 +3193,7 @@ function createMessengerAd(placement) {
   const timeout = setTimeout(() => {
     if (!slot.isConnected || !loading.isConnected) return;
     loading.textContent = 'Ad is taking longer to load…';
-    console.warn('[Messenger ads] No creative readiness signal after 15s', { placement, possibleCauses: 'provider delay, no fill, or blocked request' });
+    console.warn('[Messenger ads] Provider has not confirmed a creative after 15s', { placement, possibleCauses: 'provider delay, no fill, or blocked request' });
   }, 15000);
   slot._adStatus = { loading, frame, timeout };
   return slot;
@@ -8233,8 +8233,14 @@ function appendRecentChatsAdSlot() {
   if (recentChatsList) recentChatsList.appendChild(createMessengerAd('recent'));
 }
 
+let recentChatsRenderSignature = '';
 async function populateRecentChatsList() {
   if (!recentChatsList) return;
+  // Presence updates can arrive repeatedly during startup. Do not destroy
+  // live ad iframes when the actual list has not changed.
+  const signature = JSON.stringify([isAdmin, recentChatUsers, onlineUsers]);
+  if (signature === recentChatsRenderSignature && recentChatsList.children.length) return;
+  recentChatsRenderSignature = signature;
   recentChatsList.innerHTML = '';
 
   const uniqueChats = new Map();
@@ -8340,7 +8346,7 @@ async function populateRecentChatsList() {
 
         recentChatsList.appendChild(li);
         renderedRecentUserCount += 1;
-        if (renderedRecentUserCount === 1 || renderedRecentUserCount % 3 === 0) appendRecentChatsAdSlot();
+        if (renderedRecentUserCount === 1) appendRecentChatsAdSlot();
       }
       return;
     }
@@ -8477,7 +8483,7 @@ async function populateRecentChatsList() {
 
     recentChatsList.appendChild(li);
     renderedRecentUserCount += 1;
-    if (renderedRecentUserCount === 1 || renderedRecentUserCount % 3 === 0) appendRecentChatsAdSlot();
+    if (renderedRecentUserCount === 1) appendRecentChatsAdSlot();
   }
 }
 
