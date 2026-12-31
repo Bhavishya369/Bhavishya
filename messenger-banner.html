@@ -8,6 +8,22 @@ window.atOptions = wide
 // Parser-inserted script supports the provider's document.write embed.
 // Report a failed provider script request to the containing card. A loaded
 // script can still return no fill; cross-origin creatives cannot be inspected.
+// A provider-created iframe is a best-effort readiness signal, not proof of an impression.
+let reported = false;
+function reportReady() {
+  if (reported) return;
+  const frames = document.querySelectorAll('iframe');
+  if (!frames.length) return;
+  const frame = frames[0];
+  const ready = () => {
+    if (reported) return;
+    reported = true;
+    parent.postMessage({type:'bhavishya-ad-ready'}, location.origin);
+  };
+  frame.addEventListener('load', ready, {once:true});
+}
+const observer = new MutationObserver(reportReady);
+observer.observe(document.documentElement, {childList:true, subtree:true});
 window.addEventListener('error', function(event) {
   if (event.target && event.target.tagName === 'SCRIPT' && event.target.src.startsWith('https://bicea.org/22/')) {
     parent.postMessage({type:'bhavishya-ad-load-error'}, location.origin);
