@@ -10887,6 +10887,11 @@ async function populateRecentChatsList() {
       }));
       return messages;
     }
+    // Keep ordinary conversations scoped to the channel query.
+    if (userChannel !== 'admin') {
+      const snapshot = await query.limitToLast(INITIAL_CHAT_MESSAGE_LIMIT).once('value');
+      return snapshot.val() || {};
+    }
     // Fetch the latest messages by the same timestamp/key ordering used by
     // history pagination. Channel ordering alone sorts by ID, not message time.
     const collected = [];
@@ -11285,6 +11290,40 @@ async function populateRecentChatsList() {
 
   async function loadOlderChatHistoryPage() {
     if (isPrivateChannel || !messagesDiv) return false;
+    // Channel queries use message-key order. Keep the pagination cursor
+    // in that same order, independently of the displayed timestamp order.
+    if (userChannel !== 'admin') {
+      const viewport = messagesDiv;
+      const keys = Object.entries(currentMessages)
+        .filter(([, node]) => node?.parentNode === viewport)
+        .map(([key]) => String(key)).sort();
+      const cursor = keys[0];
+      if (!cursor) { olderHistoryExhausted = true; return false; }
+      const snapshot = await db.ref('chat').orderByChild('channel')
+        .startAt(userChannel).endAt(userChannel, cursor)
+        .limitToLast(CHAT_HISTORY_PAGE_SIZE + 1).once('value');
+      if (viewport !== messagesDiv || !viewport.isConnected) return false;
+      const raw = getOrderedChatEntries(snapshot);
+      const entries = raw.filter(([key, msg]) =>
+        String(key) < cursor && isMessageInCurrentChannel(msg) && !currentMessages[key]);
+      if (!entries.length) {
+        olderHistoryExhausted = raw.length < CHAT_HISTORY_PAGE_SIZE + 1;
+        return false;
+      }
+      const page = await sortChatEntries(entries);
+      const renderedNodes = [];
+      await appendInitialMessages(Object.fromEntries(page), {
+        silent: true, markSeen: false, batchSize: 24,
+        insertBefore: ensureHistoryAnchor(), collectNodes: renderedNodes
+      }, page);
+      backgroundHistoryNodes.push(...renderedNodes);
+      historyCursorKey = entries.map(([key]) => String(key)).sort()[0];
+      olderHistoryExhausted = raw.length < CHAT_HISTORY_PAGE_SIZE + 1;
+      backgroundHistoryRendered = true;
+      refreshDateSeparators();
+      refreshMessageGroups();
+      return true;
+    }
     // Use the oldest actually rendered message as the boundary, not the
     // cache cursor (which may refer to a different page or channel).
     const viewport = messagesDiv;
