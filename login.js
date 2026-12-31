@@ -2639,6 +2639,8 @@ function sortMessagesByTimestampAndKey() {
   messageNodes.forEach((node) => {
     messagesDiv.appendChild(node);
   });
+  // Sorting moves messages past the sponsored slot. Restore its saved boundary.
+  refreshConversationAdSlots();
 }
 
 function renderLinkedMessageText(element, value) {
@@ -3259,7 +3261,7 @@ function positionConversationAd(slot, anchor) {
     .filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
   const next = messages.find(node => {
     const time = Number(node.dataset.timestamp || 0);
-    return time > anchor.timestamp || (time === anchor.timestamp && String(node.dataset.key || '') > String(anchor.messageKey || ''));
+    return time > anchor.timestamp || (time === anchor.timestamp && String(node.dataset.key || '').localeCompare(String(anchor.messageKey || ''), undefined, { numeric: true, sensitivity: 'base' }) > 0);
   });
   const before = next || null;
   // Date separators and other non-message nodes may sit between the ad and
