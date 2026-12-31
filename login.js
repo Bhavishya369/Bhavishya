@@ -3271,16 +3271,11 @@ function refreshConversationAdSlots() {
   if (!messagesDiv || !conversationAdInitialLoadComplete) return;
   const account = conversationAdAccount();
   if (!account) return;
+  // Rendering a local placement must not wait for the remote reset service.
+  // A slow or unavailable Worker must not suppress ads in existing chats.
   if (USE_CLOUDFLARE_MESSENGER && adResetSyncAccount !== account) {
-    syncConversationAdReset().then(() => {
-      if (adResetSyncAccount === account) refreshConversationAdSlots();
-      else if (messagesDiv && conversationAdInitialLoadComplete) {
-        // Keep ads available if the reset service is temporarily offline.
-        adResetSyncAccount = account;
-        refreshConversationAdSlots();
-      }
-    });
-    return;
+    adResetSyncAccount = account;
+    void syncConversationAdReset();
   }
   const existing = messagesDiv.querySelector('.conversation-ad-slot');
   if (existing && existing.dataset.adAccount === account && existing.dataset.anchorPosition) {
