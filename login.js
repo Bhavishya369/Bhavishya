@@ -3235,7 +3235,8 @@ async function syncConversationAdReset() {
         adUsageTick = Date.now();
         adUsageAccount = account;
         conversationAdOpenedChannel = '';
-        document.querySelector('#conversationAdHost .conversation-ad-slot')?.remove();
+        messagesDiv?.querySelector('.conversation-ad-slot')?.remove();
+        document.getElementById('conversationAdHost')?.remove();
       }
       adResetSyncAccount = account;
       adResetSyncAt = Date.now();
@@ -3277,20 +3278,15 @@ function refreshConversationAdSlots() {
     adResetSyncAccount = account;
     void syncConversationAdReset();
   }
-  // Keep the single sponsored placement in the visible chat viewport, not
-  // inside the asynchronously rebuilt / virtualized message history.
-  let host = document.getElementById('conversationAdHost');
-  if (!host) {
-    host = document.createElement('div');
-    host.id = 'conversationAdHost';
-    host.style.cssText = 'flex:0 0 auto;min-width:0;display:flex;justify-content:center;align-items:center;max-width:100%;';
-    messagesDiv.insertAdjacentElement('afterend', host);
-  }
-  const existing = host.querySelector('.conversation-ad-slot');
+  // Restore the placement inside the message timeline, using its saved boundary.
+  document.getElementById('conversationAdHost')?.remove();
   const channel = String(userChannel || 'general');
-  if (existing && existing.dataset.adAccount === account && existing.dataset.adChannel === channel) return;
+  const existing = messagesDiv.querySelector('.conversation-ad-slot');
+  if (existing && existing.dataset.adAccount === account && existing.dataset.adChannel === channel) {
+    try { positionConversationAd(existing, JSON.parse(existing.dataset.anchorPosition)); } catch (_) {}
+    return;
+  }
   if (existing) existing.remove();
-  messagesDiv.querySelectorAll('.conversation-ad-slot').forEach(node => node.remove());
   const now = Date.now();
   const date = new Date(now);
   const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].join('-');
@@ -3332,20 +3328,6 @@ function refreshConversationAdSlots() {
       try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
     }
   }
-  // A saved anchor can be far above the latest messages in an existing chat.
-  // Re-anchor once after initial history loads, without consuming another slot.
-  const openingKey = account + ':' + channel;
-  if (conversationAdOpenedChannel !== openingKey) {
-    const visible = Array.from(messagesDiv.querySelectorAll('.message'))
-      .filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
-    const last = visible[visible.length - 1];
-    if (last) {
-      anchor.timestamp = Number(last.dataset.timestamp || now);
-      anchor.messageKey = String(last.dataset.key || '');
-      try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
-    }
-    conversationAdOpenedChannel = openingKey;
-  }
   // Upgrade older anchors once, then retain the same position across reloads.
   if (!Number.isFinite(anchor.timestamp)) {
     const visible = Array.from(messagesDiv.querySelectorAll('.message')).filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
@@ -3359,7 +3341,7 @@ function refreshConversationAdSlots() {
   slot.dataset.adAccount = account;
   slot.dataset.anchorPosition = JSON.stringify(anchor);
   slot.dataset.adChannel = channel;
-  host.appendChild(slot);
+  positionConversationAd(slot, anchor);
 }
 
 function insertMessageByFirebaseOrder(messageDiv, msg, prevChildKey, refreshLayout = true) {
