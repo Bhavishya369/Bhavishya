@@ -3333,13 +3333,17 @@ function refreshConversationAdSlots() {
       try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
     }
   }
-  // Upgrade older anchors once, then retain the same position across reloads.
-  if (!Number.isFinite(anchor.timestamp)) {
-    const visible = Array.from(messagesDiv.querySelectorAll('.message')).filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
-    const last = visible[visible.length - 1];
+  // On opening a conversation, place the existing daily slot after the
+  // latest loaded message. Later incoming messages remain below this boundary.
+  const openingKey = account + ':' + channel;
+  if (conversationAdOpenedChannel !== openingKey || !Number.isFinite(anchor.timestamp)) {
+    const messages = Array.from(messagesDiv.querySelectorAll('.message'))
+      .filter(node => !node.classList.contains('welcome') && node.parentNode === messagesDiv);
+    const last = messages[messages.length - 1];
     anchor.timestamp = last ? Number(last.dataset.timestamp || now) : now;
     anchor.messageKey = last ? String(last.dataset.key || '') : '';
     try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {}
+    conversationAdOpenedChannel = openingKey;
   }
   const slot = createMessengerAd('conversation');
   slot.dataset.anchorKey = anchor.key;
