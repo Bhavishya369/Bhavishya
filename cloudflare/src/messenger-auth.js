@@ -625,6 +625,19 @@ async function handleChannelWhitelist(request, env) {
         await env.DB.prepare("INSERT INTO channel_whitelist_members (channel,username,normalized_username,user_key,registered,added_by,created_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(channel,normalized_username) DO UPDATE SET username=excluded.username,user_key=excluded.user_key,registered=excluded.registered,added_by=excluded.added_by")
           .bind(channel, registered?.username || username, normalized, registered?.user_key || null, registered ? 1 : 0, actor, now).run();
       }
+    } else if (action === 'addChannelParticipants') {
+      const source = String(body.sourceChannel || '').trim().toLowerCase();
+      if (!validChannel(source) || source === channel) return json({ error: 'Choose a different valid source channel.' }, 400);
+      if (claims.admin !== true) {
+        if (source.startsWith('p-')) return json({ error: 'Only admins can import from private channels.' }, 403);
+        const sourceSetting = await env.DB.prepare('SELECT enabled FROM channel_whitelist_settings WHERE channel = ?').bind(source).first();
+        if (Number(sourceSetting?.enabled) === 1) {
+          const sourceMember = await env.DB.prepare('SELECT 1 AS member FROM channel_whitelist_members WHERE channel = ? AND normalized_username = ?').bind(source, normalizedActor).first();
+          if (!sourceMember) return json({ error: 'You must have access to the source channel.' }, 403);
+        }
+      }
+      await env.DB.prepare("INSERT OR IGNORE INTO channel_whitelist_members (channel,username,normalized_username,user_key,registered,added_by,created_at) SELECT ?, chat.username, lower(trim(chat.username)), users.user_key, CASE WHEN users.user_key IS NULL THEN 0 ELSE 1 END, ?, ? FROM (SELECT DISTINCT username FROM chat_messages WHERE channel = ? AND username IS NOT NULL AND trim(username) <> '') AS chat LEFT JOIN app_users AS users ON lower(users.username) = lower(trim(chat.username))")
+        .bind(channel, actor, now, source).run();
     } else if (action === 'addParticipants') {
       await env.DB.prepare("INSERT OR IGNORE INTO channel_whitelist_members (channel,username,normalized_username,user_key,registered,added_by,created_at) SELECT ?, chat.username, lower(trim(chat.username)), users.user_key, CASE WHEN users.user_key IS NULL THEN 0 ELSE 1 END, ?, ? FROM (SELECT DISTINCT username FROM chat_messages WHERE channel = ? AND username IS NOT NULL AND trim(username) <> '') AS chat LEFT JOIN app_users AS users ON lower(users.username) = lower(trim(chat.username))")
         .bind(channel, actor, now, channel).run();
