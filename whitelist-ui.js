@@ -17,14 +17,14 @@
     node.addEventListener('click', handler);
     return node;
   };
-  const request = async (channel, action, username) => {
+  const request = async (channel, action, username, sourceChannel) => {
     const token = await getToken();
     if (!token) throw new Error('Your Messenger session has expired. Sign in again.');
     const response = await fetch(apiBase + '/messenger/channel-whitelist', {
       method: action ? 'POST' : 'GET',
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       cache: 'no-store',
-      body: action ? JSON.stringify({ channel, action, username }) : undefined
+      body: action ? JSON.stringify({ channel, action, username, sourceChannel }) : undefined
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || 'Whitelist request failed.');
@@ -142,6 +142,26 @@
       try { await request(channel, 'addParticipants'); await load(); }
       catch (error) { status.textContent = error.message; }
     });
+    const sourceLabel = el('label', 'Source channel');
+    const source = el('input');
+    source.placeholder = 'e.g. general, 001, 002, p-001';
+    source.setAttribute('aria-label', 'Source channel');
+    sourceLabel.append(source);
+    const importParticipants = button('Add members from channel', async () => {
+      const sourceChannel = source.value.trim().toLowerCase();
+      if (!sourceChannel || sourceChannel === channel) {
+        status.textContent = 'Enter a different source channel.';
+        return;
+      }
+      if (busy || !window.confirm('Add everyone who has messaged in ' + sourceChannel + ' to ' + channel + '?')) return;
+      busy = true; importParticipants.disabled = true; renderUsers();
+      try {
+        await request(channel, 'addChannelParticipants', undefined, sourceChannel);
+        await load();
+        status.textContent = 'Members from ' + sourceChannel + ' added to this whitelist.';
+      } catch (error) { status.textContent = error.message; }
+      finally { busy = false; importParticipants.disabled = false; renderUsers(); }
+    });
     const saveMode = async () => {
       try {
         const data = await request(channel, mode.checked ? 'enable' : 'disable');
@@ -179,7 +199,7 @@
     };
     search.addEventListener('input', renderUsers);
     panel.append(head, info, note, modeLabel, el('h3', 'Current whitelist'), membersBox,
-      el('h3', 'Registered users'), search, toolbar, usersBox, el('h3', 'Add by username'), custom, addCustom, addParticipants, status);
+      el('h3', 'Registered users'), search, toolbar, usersBox, el('h3', 'Add by username'), custom, addCustom, addParticipants, el('h3', 'Import from another channel'), sourceLabel, importParticipants, status);
     overlay.append(panel);
     overlay.addEventListener('click', event => { if (event.target === overlay) overlay.remove(); });
     document.body.append(overlay);
