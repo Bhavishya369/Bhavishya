@@ -82,14 +82,16 @@
     const toolbar = el('div', null, 'wl-toolbar');
     const matchingUsers = () => (current?.users || []).filter(u => String(u.username || '').toLowerCase().includes(search.value.trim().toLowerCase()));
     const isMember = name => (current?.members || []).some(m => m.username.toLowerCase() === name.toLowerCase());
-    const selectAll = button('Select all', () => {
+    const selectAll = el('label', null, 'wl-user');
+    const selectAllCheck = el('input'); selectAllCheck.type = 'checkbox';
+    selectAll.append(selectAllCheck, el('span', 'Select all'));
+    selectAllCheck.addEventListener('change', () => {
       if (busy || !current) return;
       const available = matchingUsers().filter(u => !isMember(u.username));
-      const all = available.length && available.every(u => selected.has(u.username.toLowerCase()));
-      available.forEach(u => all ? selected.delete(u.username.toLowerCase()) : selected.add(u.username.toLowerCase()));
+      available.forEach(u => selectAllCheck.checked ? selected.add(u.username.toLowerCase()) : selected.delete(u.username.toLowerCase()));
       renderUsers();
     });
-    const addSelected = button('Add selected', async () => {
+    const addSelected = button('Add', async () => {
       if (busy || !current || !selected.size) return;
       busy = true; renderUsers();
       let failures = 0;
@@ -108,9 +110,10 @@
       const users = matchingUsers();
       const available = users.filter(u => !isMember(u.username));
       const all = available.length > 0 && available.every(u => selected.has(u.username.toLowerCase()));
-      selectAll.textContent = all ? 'Deselect all' : 'Select all';
-      selectAll.disabled = busy || !available.length;
-      addSelected.textContent = 'Add selected (' + selected.size + ')';
+      selectAllCheck.checked = all;
+      selectAllCheck.indeterminate = !all && available.some(u => selected.has(u.username.toLowerCase()));
+      selectAllCheck.disabled = busy || !available.length;
+      addSelected.textContent = 'Add (' + selected.size + ')';
       addSelected.disabled = busy || !selected.size;
       if (!users.length) usersBox.append(el('p', 'No matching registered users.', 'wl-note'));
       users.forEach(user => {
