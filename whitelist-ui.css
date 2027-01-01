@@ -14,3 +14,10 @@
 .wl-button:hover:not(:disabled){background:#476079}.wl-button:focus-visible,.wl-panel input:focus-visible{outline:2px solid #80baff;outline-offset:2px}
 .wl-button:disabled{opacity:.5;cursor:default}.wl-panel>label{display:flex;align-items:center;gap:8px;margin:12px 0}
 @media(max-width:480px){.wl-panel{padding:15px;border-radius:16px;max-height:92dvh}.wl-button{padding:8px 10px}}
+
+/* Keep whitelist selection independent of site-wide form styling. */
+.wl-toolbar{display:flex;align-items:center;justify-content:flex-start;gap:12px;flex-wrap:nowrap}
+.wl-toolbar .wl-user{flex:0 1 auto;gap:8px}
+.wl-toolbar .wl-button{margin:0}
+.wl-panel .wl-user input[type="checkbox"]{appearance:auto!important;-webkit-appearance:checkbox!important;position:static!important;opacity:1!important;visibility:visible!important;display:inline-block!important;width:19px!important;height:19px!important;margin:0!important;pointer-events:auto!important;accent-color:#53a7ff;cursor:pointer}
+.wl-panel .wl-user input[type="checkbox"]:disabled{cursor:default}
