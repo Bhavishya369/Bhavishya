@@ -77,6 +77,58 @@
     const custom = el('input'); custom.placeholder = 'Add username (registered or unregistered)';
     const membersBox = el('div', null, 'wl-list');
     const usersBox = el('div', null, 'wl-list');
+    const selected = new Set();
+    let busy = false;
+    const toolbar = el('div', null, 'wl-toolbar');
+    const matchingUsers = () => (current?.users || []).filter(u => String(u.username || '').toLowerCase().includes(search.value.trim().toLowerCase()));
+    const isMember = name => (current?.members || []).some(m => m.username.toLowerCase() === name.toLowerCase());
+    const selectAll = button('Select all', () => {
+      if (busy || !current) return;
+      const available = matchingUsers().filter(u => !isMember(u.username));
+      const all = available.length && available.every(u => selected.has(u.username.toLowerCase()));
+      available.forEach(u => all ? selected.delete(u.username.toLowerCase()) : selected.add(u.username.toLowerCase()));
+      renderUsers();
+    });
+    const addSelected = button('Add selected', async () => {
+      if (busy || !current || !selected.size) return;
+      busy = true; renderUsers();
+      let failures = 0;
+      for (const name of [...selected]) {
+        const user = (current.users || []).find(u => u.username.toLowerCase() === name);
+        if (!user || isMember(name)) { selected.delete(name); continue; }
+        try { await request(channel, 'add', user.username); selected.delete(name); }
+        catch (error) { failures++; }
+      }
+      busy = false;
+      await load();
+      if (failures) status.textContent = failures + ' user(s) could not be added. Retry the remaining selection.';
+    });
+    function renderUsers() {
+      usersBox.replaceChildren();
+      const users = matchingUsers();
+      const available = users.filter(u => !isMember(u.username));
+      const all = available.length > 0 && available.every(u => selected.has(u.username.toLowerCase()));
+      selectAll.textContent = all ? 'Deselect all' : 'Select all';
+      selectAll.disabled = busy || !available.length;
+      addSelected.textContent = 'Add selected (' + selected.size + ')';
+      addSelected.disabled = busy || !selected.size;
+      if (!users.length) usersBox.append(el('p', 'No matching registered users.', 'wl-note'));
+      users.forEach(user => {
+        const name = user.username.toLowerCase(), exists = isMember(name);
+        const row = el('div', null, 'wl-row');
+        const label = el('label', null, 'wl-user');
+        const check = el('input'); check.type = 'checkbox';
+        check.checked = exists || selected.has(name); check.disabled = exists || busy;
+        check.addEventListener('change', () => {
+          if (check.checked) selected.add(name); else selected.delete(name);
+          renderUsers();
+        });
+        label.append(check, el('span', user.username));
+        row.append(label, el('span', exists ? 'Added' : '', 'wl-note'));
+        usersBox.append(row);
+      });
+    }
+    toolbar.append(selectAll, addSelected);
     const addCustom = button('Add username', async () => {
       const username = custom.value.trim();
       if (!username) return;
@@ -116,36 +168,15 @@
           }));
           membersBox.append(row);
         });
-        const query = search.value.trim().toLowerCase();
-        const users = (current.users || []).filter(user => String(user.username || '').toLowerCase().includes(query));
-        if (!users.length) usersBox.append(el('p', 'No matching registered users.'));
-        users.forEach(user => {
-          const exists = current.members.some(member => member.username.toLowerCase() === user.username.toLowerCase());
-          const row = el('div', null, 'wl-row');
-          row.append(el('span', user.username));
-          const add = button(exists ? 'Added' : 'Add', async () => {
-            try { await request(channel, 'add', user.username); await load(); }
-            catch (error) { status.textContent = error.message; }
-          });
-          add.disabled = exists;
-          row.append(add); usersBox.append(row);
-        });
+        for (const name of selected) if (isMember(name)) selected.delete(name);
+        renderUsers();
         status.textContent = current.enabled ? 'Whitelist is enabled.' : 'Whitelist is disabled.';
         if (channel === String(getChannel())) await refreshToggle();
       } catch (error) { status.textContent = error.message; }
     };
-    search.addEventListener('input', () => {
-      usersBox.replaceChildren();
-      const query = search.value.trim().toLowerCase();
-      (current?.users || []).filter(user => String(user.username || '').toLowerCase().includes(query)).forEach(user => {
-        const exists = (current?.members || []).some(member => member.username.toLowerCase() === user.username.toLowerCase());
-        const row = el('div', null, 'wl-row'); row.append(el('span', user.username));
-        const add = button(exists ? 'Added' : 'Add', async () => { try { await request(channel, 'add', user.username); await load(); } catch (error) { status.textContent = error.message; } });
-        add.disabled = exists; row.append(add); usersBox.append(row);
-      });
-    });
+    search.addEventListener('input', renderUsers);
     panel.append(head, info, note, modeLabel, el('h3', 'Current whitelist'), membersBox,
-      el('h3', 'Find registered users'), search, usersBox, custom, addCustom, addParticipants, status);
+      el('h3', 'Registered users'), search, toolbar, usersBox, el('h3', 'Add by username'), custom, addCustom, addParticipants, status);
     overlay.append(panel);
     overlay.addEventListener('click', event => { if (event.target === overlay) overlay.remove(); });
     document.body.append(overlay);
