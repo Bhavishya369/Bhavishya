@@ -52,8 +52,14 @@ export default {
           EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='private_channel_rooms') AS private_rooms_ready,
           EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='calling_signals') AS calling_signals_ready,
           EXISTS(SELECT 1 FROM pragma_table_info('message_reactions') WHERE name='is_active') AS reaction_toggle_ready,
-          EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_retention_audience') AS audience_retention_ready`).first();
-        const migrationsReady = Boolean(migration?.private_rooms_ready && migration?.calling_signals_ready && migration?.reaction_toggle_ready && migration?.audience_retention_ready);
+          EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_retention_audience') AS audience_retention_ready,
+          EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='retention_check_gate_audience') AS audience_retention_gate_ready,
+          EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='retention_cursor_audience') AS audience_retention_cursor_ready,
+          EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_stars_audience') AS audience_stars_ready`).first();
+        const migrationsReady = Boolean(migration?.private_rooms_ready && migration?.calling_signals_ready &&
+          migration?.reaction_toggle_ready && migration?.audience_retention_ready &&
+          migration?.audience_retention_gate_ready && migration?.audience_retention_cursor_ready &&
+          migration?.audience_stars_ready);
         return json({
           ok: true,
           api: 'ready',
