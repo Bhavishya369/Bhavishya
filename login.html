@@ -821,7 +821,7 @@ html[data-cbl-theme="dark"] #loader .moon{display:block;position:absolute;left:1
  </g>
 </svg>
 </main>
-<div id="loader-status" role="status" aria-live="polite"><i class="dot" aria-hidden="true"></i><span id="loader-status-text">Loading messages</span></div>
+<div id="loader-status" role="status" aria-live="polite"><i class="dot" aria-hidden="true"></i><span id="loader-status-text">Connecting to Cloudflare</span></div>
 </div><!-- /#loader -->
 <script>
 (()=>{
@@ -924,7 +924,7 @@ function finishAfterReveal(){
 }
 function setStatus(value){
   if(!statusText)return;
-  statusText.textContent=String(value||'Loading messages').trim();
+  statusText.textContent=String(value||'Connecting to Cloudflare').trim();
 }
 function enableLowPowerMode(averageFrameMs){
   if(lowPowerMode)return;
@@ -1022,14 +1022,14 @@ Object.assign(api,{
       if(done)return true;
       started=true;
       loaderStartedAt=performance.now();
-      maxWaitTimer=setTimeout(()=>{maxWaitTimer=0;if(done)return;setStatus('Still connecting — preparing your first session');},Math.max(0,CFG.MAX_DURATION_MS-CFG.REVEAL_LEAD_MS));
+      maxWaitTimer=setTimeout(()=>{maxWaitTimer=0;if(done)return;setStatus('Still connecting to Cloudflare — preparing your session');},Math.max(0,CFG.MAX_DURATION_MS-CFG.REVEAL_LEAD_MS));
       waitWarningTimer=setTimeout(()=>{
         waitWarningTimer=0;
         if(done)return;
         console.warn('[ChatLoader] Site readiness is taking longer than expected; continuing the animated wait.');
-        setStatus('Still loading; waiting for chat');
+        setStatus('Cloudflare is taking longer than expected — waiting for your chats');
       },CFG.WAIT_WARNING_MS);
-      setStatus('Loading messages');
+      setStatus('Loading your chats from Cloudflare');
       root.classList.add('cbl-loading');
       site=document.getElementById('chat-app');
       if(!site)console.error('[ChatLoader] Messenger container #chat-app is missing.');
