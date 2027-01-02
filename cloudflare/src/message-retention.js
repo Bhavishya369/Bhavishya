@@ -82,7 +82,7 @@ export async function cleanupRetainedMessages(env, channel = null, onlyAudience 
   await init(db);
   const configs = channel === null
     ? await db.prepare('SELECT channel,audience,settings FROM message_retention_audience').all()
-    : await db.prepare('SELECT channel,settings FROM message_retention WHERE channel=?').bind(channel).all();
+    : await db.prepare('SELECT channel,audience,settings FROM message_retention_audience WHERE channel=?').bind(channel).all();
   for (const row of configs.results) {
     const s = JSON.parse(row.settings);
     if (!s.enabled || !Number.isInteger(s.hours) || s.hours < 1) continue;
@@ -109,8 +109,8 @@ export async function cleanupRetainedMessages(env, channel = null, onlyAudience 
         db.prepare(`DELETE FROM rtdb_records WHERE path=? AND value_json=?
           AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE message_id=?)`+guard)
           .bind(path,msg.payload_json,id,...args),
-        db.prepare(`DELETE FROM message_stars WHERE channel=? AND message_id=?
-          AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE message_id=?)`).bind(row.channel,id,id)
+        db.prepare(`DELETE FROM message_stars_audience WHERE channel=? AND audience=? AND message_id=?
+          AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE message_id=?)`).bind(row.channel,row.audience,id,id)
       ]);
     }
     const last=batch.results.at(-1);
