@@ -209,10 +209,19 @@ async function readPath(env, parts, query, claims) {
     const audienceVisibleKeys = new Set();
     if (parts.length === 1 && (parts[0] === 'status' || parts[0] === 'typing') && claims.admin !== true) {
       const callerAudience = await channelAudience(env, claims);
-      for (const [key, child] of entries) {
-        if (child?.channel !== claims.channel) continue;
-        const recordAudience = await audienceForUsername(env, child.channel, child.username);
-        if (callerAudience === 'all' || recordAudience === callerAudience) audienceVisibleKeys.add(key);
+      if (callerAudience === 'all') {
+        for (const [key, child] of entries) if (child?.channel === claims.channel) audienceVisibleKeys.add(key);
+      } else {
+        // Load membership once per aggregate query instead of issuing one D1 lookup per user.
+        const members = await env.DB.prepare(
+          'SELECT normalized_username FROM channel_whitelist_members WHERE channel = ?'
+        ).bind(String(claims.channel || 'general')).all();
+        const mainUsers = new Set(members.results.map(row => String(row.normalized_username || '').trim().toLowerCase()));
+        for (const [key, child] of entries) {
+          if (child?.channel !== claims.channel) continue;
+          const recordAudience = mainUsers.has(String(child.username || '').trim().toLowerCase()) ? 'main' : 'open';
+          if (recordAudience === callerAudience) audienceVisibleKeys.add(key);
+        }
       }
     }
     const filtered = entries.filter(([key, child]) => {
