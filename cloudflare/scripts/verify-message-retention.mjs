@@ -25,12 +25,17 @@ const messages = new Map([
   ['main-message', { channel: 'general', audience: 'main' }],
   ['open-message', { channel: 'general', audience: 'open' }]
 ]);
+const clearedCursors = [];
+const clearedGates = [];
 const stars = new Map([
   ['general|main|alice-key', new Set(['main-message'])],
   ['general|open|visitor-key', new Set(['open-message'])]
 ]);
 
 const db = {
+  async batch(statements) {
+    for (const statement of statements) await statement.run();
+  },
   prepare(sql) {
     return {
       bind(...values) {
@@ -64,6 +69,10 @@ const db = {
               stars.get(`${values[0]}|${values[1]}|${values[3]}`)?.delete(values[2]);
             } else if (sql.includes('INSERT INTO message_retention_audience')) {
               settings.set(`${values[0]}|${values[1]}`, JSON.parse(values[2]));
+            } else if (sql.includes('DELETE FROM retention_cursor_audience')) {
+              clearedCursors.push(`${values[0]}|${values[1]}`);
+            } else if (sql.includes('DELETE FROM retention_check_gate_audience')) {
+              clearedGates.push(`${values[0]}|${values[1]}`);
             }
             return { meta: { changes: 1 } };
           }
@@ -106,6 +115,8 @@ const updateMain = await call(mainToken, 'POST', {
   settings: { enabled: false, hours: 12, excludeCode: true, excludeStarred: true }
 });
 assert.equal(updateMain.status, 200);
+assert.deepEqual(clearedCursors, ['general|main'], 'changing main retention resets only the main cleanup cursor');
+assert.deepEqual(clearedGates, ['general|main'], 'changing main retention resets only the main cleanup cooldown');
 const unchangedOpen = await call(openToken);
 assert.equal((await unchangedOpen.json()).settings.hours, 48,
   'updating main retention settings must not change open retention settings');
