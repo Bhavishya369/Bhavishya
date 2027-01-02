@@ -6955,3 +6955,35 @@ button,
   flex-shrink: 0;
   max-width: 100%;
 }
+
+/* Channel retention settings: use the active messenger theme. */
+.retention-dialog {
+  color: var(--text-primary); background: var(--secondary-bg);
+  border: 1px solid var(--border-color); border-radius: 20px;
+  padding: 0; width: min(440px, calc(100vw - 24px)); max-height: 90vh;
+  overflow: auto; box-shadow: 0 16px 48px #0004; margin: auto;
+}
+.retention-dialog::backdrop { background: #0008; }
+.retention-form { display: flex; flex-direction: column; }
+.retention-header, .retention-actions { display: flex; align-items: center; gap: 12px; padding: 16px; }
+.retention-header { border-bottom: 1px solid var(--border-color); }
+.retention-icon { display: grid; place-items: center; width: 42px; height: 42px; flex-shrink: 0; border-radius: 12px; background: var(--reply-bg); color: var(--accent-color); }
+.retention-header h3 { font-size: 1.15rem; margin: 0; color: var(--text-primary); }
+.retention-header p, .retention-row small, .retention-duration small, .retention-note { color: var(--text-secondary); font-size: .85rem; }
+.retention-close { margin-left: auto; }
+.retention-body { padding: 16px; display: grid; gap: 12px; }
+.retention-row, .retention-duration { border: 1px solid var(--border-color); border-radius: 12px; background: var(--message-bg); padding: 12px; }
+.retention-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+.retention-row strong, .retention-row small, .retention-duration small { display: block; }
+.retention-row small { margin-top: 4px; }
+.retention-row input { width: 20px; height: 20px; flex-shrink: 0; accent-color: var(--accent-color); }
+.retention-duration { display: grid; gap: 8px; }
+.retention-input { display: flex; align-items: center; gap: 8px; }
+.retention-input input { width: 100px; padding: 8px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--secondary-bg); color: var(--text-primary); font: inherit; }
+.retention-body h4 { margin: 4px 0 0; color: var(--text-primary); }
+.retention-actions { justify-content: flex-end; border-top: 1px solid var(--border-color); }
+.retention-dialog button { cursor: pointer; border: 1px solid var(--border-color); border-radius: 10px; padding: 9px 14px; background: var(--message-bg); color: var(--text-primary); font: inherit; }
+.retention-dialog .retention-close { padding: 4px 10px; font-size: 1.4rem; }
+.retention-dialog .retention-save { background: var(--accent-color); color: white; border-color: var(--accent-color); }
+.retention-dialog button:disabled { opacity: .55; cursor: not-allowed; }
+.retention-dialog :focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
