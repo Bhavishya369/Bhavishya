@@ -64,9 +64,9 @@ const mockDb = {
             if (sql.includes('SELECT value_json FROM rtdb_records')) {
               return params[0] === 'chat/test-message' ? { value_json: JSON.stringify(message) } : null;
             }
-            if (sql.includes('SELECT payload_json FROM chat_messages')) {
+            if (sql.includes('SELECT payload_json') && sql.includes('FROM chat_messages')) {
               return ['test-message', 'normalized-message'].includes(params[0])
-                ? { payload_json: JSON.stringify(message) }
+                ? { payload_json: JSON.stringify(message), channel: 'general', audience: 'main' }
                 : null;
             }
             if (sql.includes('SELECT revision FROM rtdb_records')) return { revision: 3 };
