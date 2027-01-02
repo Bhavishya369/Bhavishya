@@ -15,7 +15,11 @@ const recordQueryCaptures = [];
 const recordFixtures = new Map([
   ['users/sample-user/settings/theme', { value: 'light', revision: 2 }],
   ['users/sample-user/settings/notificationsEnabled', { value: true, revision: 3 }],
-  ['users/sample-user/settings-archive/theme', { value: 'dark', revision: 4 }]
+  ['users/sample-user/settings-archive/theme', { value: 'dark', revision: 4 }],
+  ['status/main-user', { value: { username: 'Sample', channel: 'general', online: true }, revision: 1 }],
+  ['status/open-user', { value: { username: 'Visitor', channel: 'general', online: true }, revision: 1 }],
+  ['typing/main-device', { value: { username: 'Sample', channel: 'general', timestamp: 1 }, revision: 1 }],
+  ['typing/open-device', { value: { username: 'Visitor', channel: 'general', timestamp: 1 }, revision: 1 }]
 ]);
 
 globalThis.fetch = async url => {
@@ -50,6 +54,10 @@ const mockDb = {
       bind(...params) {
         return {
           async first() {
+            if (sql.includes('SELECT enabled FROM channel_whitelist_settings')) return { enabled: 1 };
+            if (sql.includes('SELECT 1 AS allowed FROM channel_whitelist_members')) {
+              return params[1] === 'sample' ? { allowed: 1 } : null;
+            }
             if (sql.includes('SELECT channel FROM chat_messages')) {
               return ['test-message', 'normalized-message'].includes(params[0]) ? { channel: 'general' } : null;
             }
@@ -136,6 +144,21 @@ assert.equal((await call('chat/normalized-message', token({ channel: 'private' }
 
 const wrongChannel = await call('chat/test-message', token({ channel: 'private' }));
 assert.equal(wrongChannel.status, 403, 'deny reads across Messenger channels');
+
+const mainStatus = await callQuery({
+  path: 'status', orderByChild: 'channel', equalTo: 'general'
+}, token());
+assert.equal(mainStatus.status, 200, 'allow a whitelisted user to query channel presence');
+const mainStatusValue = (await mainStatus.json()).value;
+assert.deepEqual(Object.keys(mainStatusValue), ['main-user'],
+  'hide open-audience presence records from the whitelisted audience');
+const openTyping = await callQuery({
+  path: 'typing', orderByChild: 'channel', equalTo: 'general'
+}, token({ userKey: 'visitor-user', username: 'Visitor' }));
+assert.equal(openTyping.status, 200, 'allow a non-whitelisted user to query channel typing');
+const openTypingValue = (await openTyping.json()).value;
+assert.deepEqual(Object.keys(openTypingValue), ['open-device'],
+  'hide main-audience typing records from the open audience');
 
 const olderHistory = await callQuery({
   path: 'chat',
