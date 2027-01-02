@@ -9,7 +9,7 @@ Retention settings, cleanup cooldowns/cursors, stars, message history, status/ty
 
 ## Required rollout order
 
-1. Review and merge the audience-isolation PR into `main) only after its checks pass.
+1. Review and merge the audience-isolation PR into `main` only after its checks pass.
 2. Confirm the staging D1 migration workflow passes. Exercise a channel with both audiences and verify that a user in one audience cannot read, star, or trigger cleanup for the other audience's messages.
 3. Before production migration, verify the Cloudflare account and D1 database name/ID in `wrangler.jsonc`. Take/confirm a recoverable D1 backup or Time Travel restore point using the Cloudflare dashboard. Do not export production data into CI logs or artifacts.
 4. In GitHub, create the `production` environment, require an authorized reviewer, and add the repository/environment secret `CLOUDFLARE_API_TOKEN` with only the permissions needed to deploy this Worker and apply D1 migrations.
