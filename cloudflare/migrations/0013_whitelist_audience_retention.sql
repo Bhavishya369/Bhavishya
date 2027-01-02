@@ -1,3 +1,9 @@
+-- Older releases created these tables lazily on first use. Ensure they exist before copying.
+CREATE TABLE IF NOT EXISTS retention_check_gate (channel TEXT PRIMARY KEY, checked_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS message_retention (channel TEXT PRIMARY KEY, settings TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS retention_cursor (channel TEXT PRIMARY KEY, ts INTEGER NOT NULL, id TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS message_stars (channel TEXT NOT NULL, message_id TEXT NOT NULL, user_key TEXT NOT NULL, PRIMARY KEY(channel,message_id,user_key));
+
 -- Give retention policy, cleanup cursors, cooldowns and stars independent main/open scopes.
 -- Preserve existing channel-wide settings in both audiences so enabling this migration
 -- does not silently disable a previously configured retention policy.
