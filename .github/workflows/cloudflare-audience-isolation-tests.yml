@@ -20,22 +20,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 1
           sparse-checkout: |
             cloudflare
             login.js
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: "20"
+          node-version: "24"
       - name: Check Cloudflare Worker syntax
         working-directory: cloudflare
         run: npm run check
       - name: Apply all D1 migrations to an isolated local database
         working-directory: cloudflare
-        run: npx wrangler@4 d1 migrations apply bhavishya-messenger-staging --local --config wrangler.staging.jsonc
+        run: npx wrangler@4.86.0 d1 migrations apply bhavishya-messenger-staging --local --config wrangler.staging.jsonc
       - name: Verify RTDB authorization and audience isolation
         working-directory: cloudflare
         run: npm run verify:rtdb-api
