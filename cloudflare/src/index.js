@@ -40,7 +40,16 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     const url = new URL(request.url);
     if (url.pathname === '/message-retention') {
-      const response = await retentionApi(request, env);
+      if (env.MIGRATION_API_ENABLED !== 'true') {
+        return json({ error: 'Cloud Messenger is not ready for retention requests.' }, 503, cors);
+      }
+      let response;
+      try {
+        response = await retentionApi(request, env);
+      } catch (error) {
+        console.error('Cloudflare message-retention request failed:', error);
+        response = json({ error: 'Message retention is temporarily unavailable.' }, 503);
+      }
       const headers = new Headers(response.headers);
       for (const [key, value] of Object.entries(cors)) headers.set(key, value);
       return new Response(response.body, {status: response.status, headers});
