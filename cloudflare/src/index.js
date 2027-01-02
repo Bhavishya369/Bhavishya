@@ -23,7 +23,11 @@ function json(data, status = 200, headers = {}) {
 }
 
 export default {
-  async scheduled(event, env, ctx) { ctx.waitUntil(cleanupRetainedMessages(env)); },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(cleanupRetainedMessages(env).catch(error => {
+      console.error('Scheduled message-retention cleanup failed:', error);
+    }));
+  },
   async fetch(request, env) {
     const origin = request.headers.get('Origin');
     const cors = {};
