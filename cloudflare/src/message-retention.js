@@ -21,12 +21,15 @@ export async function retentionApi(request, env) {
   if (!claims?.messenger || !claims.userKey) return json({error:'Sign in required.'},401);
   const db = env.DB, channel = channelOf(claims);
   const audience = await resolveAudience(db, claims, channel);
+  const settingsAudience = audience === 'open' ? 'open' : 'main';
   await init(db);
   const url = new URL(request.url);
-  const row = await db.prepare('SELECT settings FROM message_retention_audience WHERE channel=? AND audience=?').bind(channel,audience).first();
+  const row = await db.prepare('SELECT settings FROM message_retention_audience WHERE channel=? AND audience=?').bind(channel,settingsAudience).first();
   const settings = row ? JSON.parse(row.settings) : defaults;
   if (request.method === 'GET') {
-    const stars = await db.prepare('SELECT message_id FROM message_stars_audience WHERE channel=? AND audience=? AND user_key=?').bind(channel,audience,claims.userKey).all();
+    const stars = audience === 'all'
+      ? await db.prepare('SELECT message_id FROM message_stars_audience WHERE channel=? AND user_key=?').bind(channel,claims.userKey).all()
+      : await db.prepare('SELECT message_id FROM message_stars_audience WHERE channel=? AND audience=? AND user_key=?').bind(channel,audience,claims.userKey).all();
     return json({settings, stars:stars.results.map(r=>r.message_id), canManage:true});
   }
   if (request.method !== 'POST') return json({error:'Method not allowed.'},405);
@@ -40,14 +43,14 @@ export async function retentionApi(request, env) {
       ON CONFLICT(channel,audience) DO UPDATE SET checked_at=excluded.checked_at
       WHERE retention_check_gate_audience.checked_at <= ? RETURNING channel`).bind(channel,audience,now,now-3600000).first();
     if (!gate) return json({ok:true, skipped:true});
-    await cleanupRetainedMessages(env, channel, audience);
+    await cleanupRetainedMessages(env, channel, audience === 'all' ? null : audience);
     return json({ok:true});
   }
   if (body.action === 'settings') {
     const s = body.settings || {};
     if (!Number.isInteger(s.hours) || s.hours < 1 || s.hours > 8760 || typeof s.enabled !== 'boolean' || typeof s.excludeCode !== 'boolean' || typeof s.excludeStarred !== 'boolean') return json({error:'Invalid settings.'},400);
     const next = {enabled:s.enabled,hours:s.hours,excludeCode:s.excludeCode,excludeStarred:s.excludeStarred};
-    await db.prepare('INSERT INTO message_retention_audience(channel,audience,settings) VALUES(?,?,?) ON CONFLICT(channel,audience) DO UPDATE SET settings=excluded.settings').bind(channel,audience,JSON.stringify(next)).run();
+    await db.prepare('INSERT INTO message_retention_audience(channel,audience,settings) VALUES(?,?,?) ON CONFLICT(channel,audience) DO UPDATE SET settings=excluded.settings').bind(channel,settingsAudience,JSON.stringify(next)).run();
     return json({settings:next});
   }
   if (body.action === 'star') {
@@ -64,7 +67,7 @@ export async function retentionApi(request, env) {
       }
     }
     const messageAudience = msg.audience === 'open' ? 'open' : 'main';
-    if (claims.admin !== true && messageAudience !== audience) return json({error:'Permission denied.'},403);
+    if (audience !== 'all' && messageAudience !== audience) return json({error:'Permission denied.'},403);
     if (body.starred) await db.prepare('INSERT OR IGNORE INTO message_stars_audience(channel,audience,message_id,user_key) VALUES(?,?,?,?)').bind(channel,messageAudience,id,claims.userKey).run();
     else await db.prepare('DELETE FROM message_stars_audience WHERE channel=? AND audience=? AND message_id=? AND user_key=?').bind(channel,messageAudience,id,claims.userKey).run();
     return json({ok:true});
@@ -72,9 +75,9 @@ export async function retentionApi(request, env) {
   return json({error:'Unknown action.'},400);
 }
 async function resolveAudience(db, claims, channel) {
-  if (claims.admin === true) return 'main';
+  if (claims.admin === true) return 'all';
   const flag = await db.prepare('SELECT enabled FROM channel_whitelist_settings WHERE channel=?').bind(channel).first();
-  if (Number(flag?.enabled) !== 1) return 'main';
+  if (Number(flag?.enabled) !== 1) return 'all';
   const member = await db.prepare('SELECT 1 AS ok FROM channel_whitelist_members WHERE channel=? AND normalized_username=? LIMIT 1')
     .bind(channel,String(claims.username || '').trim().toLowerCase()).first();
   return member ? 'main' : 'open';
