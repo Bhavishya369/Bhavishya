@@ -15,7 +15,11 @@ const recordQueryCaptures = [];
 const recordFixtures = new Map([
   ['users/sample-user/settings/theme', { value: 'light', revision: 2 }],
   ['users/sample-user/settings/notificationsEnabled', { value: true, revision: 3 }],
-  ['users/sample-user/settings-archive/theme', { value: 'dark', revision: 4 }]
+  ['users/sample-user/settings-archive/theme', { value: 'dark', revision: 4 }],
+  ['status/main-user', { value: { username: 'Sample', channel: 'general', online: true }, revision: 1 }],
+  ['status/open-user', { value: { username: 'Visitor', channel: 'general', online: true }, revision: 1 }],
+  ['typing/main-device', { value: { username: 'Sample', channel: 'general', timestamp: 1 }, revision: 1 }],
+  ['typing/open-device', { value: { username: 'Visitor', channel: 'general', timestamp: 1 }, revision: 1 }]
 ]);
 
 globalThis.fetch = async url => {
@@ -50,21 +54,28 @@ const mockDb = {
       bind(...params) {
         return {
           async first() {
+            if (sql.includes('SELECT enabled FROM channel_whitelist_settings')) return { enabled: 1 };
+            if (sql.includes('SELECT 1 AS allowed FROM channel_whitelist_members')) {
+              return params[1] === 'sample' ? { allowed: 1 } : null;
+            }
             if (sql.includes('SELECT channel FROM chat_messages')) {
               return ['test-message', 'normalized-message'].includes(params[0]) ? { channel: 'general' } : null;
             }
             if (sql.includes('SELECT value_json FROM rtdb_records')) {
               return params[0] === 'chat/test-message' ? { value_json: JSON.stringify(message) } : null;
             }
-            if (sql.includes('SELECT payload_json FROM chat_messages')) {
+            if (sql.includes('SELECT payload_json') && sql.includes('FROM chat_messages')) {
               return ['test-message', 'normalized-message'].includes(params[0])
-                ? { payload_json: JSON.stringify(message) }
+                ? { payload_json: JSON.stringify(message), channel: 'general', audience: 'main' }
                 : null;
             }
             if (sql.includes('SELECT revision FROM rtdb_records')) return { revision: 3 };
             return null;
           },
           async all() {
+            if (sql.includes('SELECT normalized_username FROM channel_whitelist_members')) {
+              return { results: [{ normalized_username: 'sample' }] };
+            }
             if (sql.includes('FROM chat_messages')) chatQueryCaptures.push({ sql, params });
             if (sql.includes('FROM rtdb_records') && sql.includes('path >= ?')) {
               recordQueryCaptures.push({ sql, params });
@@ -127,6 +138,15 @@ const allowed = await call('chat/test-message', token());
 assert.equal(allowed.status, 200, 'allow an authenticated user to read a message in their channel');
 assert.equal((await allowed.json()).value.text, 'fixture');
 
+const openCannotReadMainMessage = await call('chat/test-message', token({ userKey: 'visitor-user', username: 'Visitor' }));
+assert.equal(openCannotReadMainMessage.status, 200, 'allow an open-audience user to request a same-channel message key');
+assert.equal((await openCannotReadMainMessage.json()).exists, false, 'never return a main-audience message through a direct-key read to an open-audience user');
+
+const openHistory = await callQuery({ path: 'chat', orderByChild: 'channel', equalTo: 'general', limitToLast: '200' }, token({ userKey: 'visitor-user', username: 'Visitor' }));
+assert.equal(openHistory.status, 200, 'allow open-audience channel history');
+assert.ok(chatQueryCaptures.at(-1).sql.includes('audience = ?'), 'scope open-audience history SQL by its audience');
+assert.ok(chatQueryCaptures.at(-1).params.includes('open'), 'bind the open audience in the channel history query');
+
 const normalizedMessage = await call('chat/normalized-message', token());
 assert.equal(normalizedMessage.status, 200,
   'authorize normalized chat rows even when their legacy RTDB record is absent');
@@ -136,6 +156,21 @@ assert.equal((await call('chat/normalized-message', token({ channel: 'private' }
 
 const wrongChannel = await call('chat/test-message', token({ channel: 'private' }));
 assert.equal(wrongChannel.status, 403, 'deny reads across Messenger channels');
+
+const mainStatus = await callQuery({
+  path: 'status', orderByChild: 'channel', equalTo: 'general'
+}, token());
+assert.equal(mainStatus.status, 200, 'allow a whitelisted user to query channel presence');
+const mainStatusValue = (await mainStatus.json()).value;
+assert.deepEqual(Object.keys(mainStatusValue), ['main-user'],
+  'hide open-audience presence records from the whitelisted audience');
+const openTyping = await callQuery({
+  path: 'typing', orderByChild: 'channel', equalTo: 'general'
+}, token({ userKey: 'visitor-user', username: 'Visitor' }));
+assert.equal(openTyping.status, 200, 'allow a non-whitelisted user to query channel typing');
+const openTypingValue = (await openTyping.json()).value;
+assert.deepEqual(Object.keys(openTypingValue), ['open-device'],
+  'hide main-audience typing records from the open audience');
 
 const olderHistory = await callQuery({
   path: 'chat',

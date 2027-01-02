@@ -1,0 +1,57 @@
+name: Deploy Bhavishya Cloudflare Worker (production)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_production:
+        description: "I verified staging and approve applying D1 migrations to production"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bhavishya-cloudflare-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: inputs.confirm_production == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Check out production branch
+        uses: actions/checkout@v5
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - name: Verify Cloudflare credentials
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler@4.86.0 whoami
+      - name: Show production D1 migration state
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler@4 d1 migrations list bhavishya-messenger --remote --config wrangler.jsonc
+      - name: Apply pending production D1 migrations
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler@4 d1 migrations apply bhavishya-messenger --remote --config wrangler.jsonc
+      - name: Deploy production Worker
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler@4 deploy --config wrangler.jsonc
+      - name: Verify production health and migration readiness
+        env:
+          HEALTH_URL: https://bhavishya-messenger-api.bhavishya-frontend.workers.dev/health
+        run: |
+          response="$(curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 5 "$HEALTH_URL")"
+          printf '%s\n' "$response"
+          node -e 'const h=JSON.parse(process.argv[1]); if(h.ok!==true || h.database!=="ready" || h.migration!=="remote-ready" || h.cutover!=="enabled") { console.error("Production health gate failed"); process.exit(1); }' "$response"

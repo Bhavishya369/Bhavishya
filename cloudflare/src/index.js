@@ -23,7 +23,11 @@ function json(data, status = 200, headers = {}) {
 }
 
 export default {
-  async scheduled(event, env, ctx) { ctx.waitUntil(cleanupRetainedMessages(env)); },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(cleanupRetainedMessages(env).catch(error => {
+      console.error('Scheduled message-retention cleanup failed:', error);
+    }));
+  },
   async fetch(request, env) {
     const origin = request.headers.get('Origin');
     const cors = {};
@@ -40,7 +44,16 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     const url = new URL(request.url);
     if (url.pathname === '/message-retention') {
-      const response = await retentionApi(request, env);
+      if (env.MIGRATION_API_ENABLED !== 'true') {
+        return json({ error: 'Cloud Messenger is not ready for retention requests.' }, 503, cors);
+      }
+      let response;
+      try {
+        response = await retentionApi(request, env);
+      } catch (error) {
+        console.error('Cloudflare message-retention request failed:', error);
+        response = json({ error: 'Message retention is temporarily unavailable.' }, 503);
+      }
       const headers = new Headers(response.headers);
       for (const [key, value] of Object.entries(cors)) headers.set(key, value);
       return new Response(response.body, {status: response.status, headers});
@@ -51,8 +64,15 @@ export default {
         const migration = await env.DB.prepare(`SELECT
           EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='private_channel_rooms') AS private_rooms_ready,
           EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='calling_signals') AS calling_signals_ready,
-          EXISTS(SELECT 1 FROM pragma_table_info('message_reactions') WHERE name='is_active') AS reaction_toggle_ready`).first();
-        const migrationsReady = Boolean(migration?.private_rooms_ready && migration?.calling_signals_ready && migration?.reaction_toggle_ready);
+          EXISTS(SELECT 1 FROM pragma_table_info('message_reactions') WHERE name='is_active') AS reaction_toggle_ready,
+          EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_retention_audience') AS audience_retention_ready,
+          EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='retention_check_gate_audience') AS audience_retention_gate_ready,
+          EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='retention_cursor_audience') AS audience_retention_cursor_ready,
+          EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_stars_audience') AS audience_stars_ready`).first();
+        const migrationsReady = Boolean(migration?.private_rooms_ready && migration?.calling_signals_ready &&
+          migration?.reaction_toggle_ready && migration?.audience_retention_ready &&
+          migration?.audience_retention_gate_ready && migration?.audience_retention_cursor_ready &&
+          migration?.audience_stars_ready);
         return json({
           ok: true,
           api: 'ready',

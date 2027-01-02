@@ -4,12 +4,20 @@ import { handleNotificationApi } from '../src/notification-api.js';
 
 const userToken = `user-session-${'x'.repeat(48)}`;
 const adminToken = `admin-session-${'y'.repeat(48)}`;
+const visitorToken = `visitor-session-${'z'.repeat(48)}`;
 const sessionHash = token => createHash('sha256').update(token).digest('hex');
 const sessionTokens = new Map([
   [sessionHash(userToken), {
     identity_type: 'messenger',
     identity_key: 'alice',
     claims_json: JSON.stringify({ messenger: true, userKey: 'alice', username: 'Alice', channel: 'general' }),
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    last_seen_at: Math.floor(Date.now() / 1000)
+  }],
+  [sessionHash(visitorToken), {
+    identity_type: 'messenger',
+    identity_key: 'visitor',
+    claims_json: JSON.stringify({ messenger: true, userKey: 'visitor', username: 'Visitor', channel: 'general' }),
     expires_at: Math.floor(Date.now() / 1000) + 3600,
     last_seen_at: Math.floor(Date.now() / 1000)
   }],
@@ -32,6 +40,7 @@ const users = new Map([
       oneSignalPlayerIds: ['bbbbbbbb-cccc-4ddd-8eee-ffffffffffff']
     })
   }],
+  ['guest', { user_key: 'guest', username: 'Guest', profile_json: JSON.stringify({ channel: 'general' }), notification_json: '{}' }],
   ['bob_2', {
     user_key: 'bob_2',
     username: 'Shared Display Name',
@@ -56,6 +65,10 @@ const db = {
             if (sql.includes('FROM worker_sessions')) return sessionTokens.get(values[0]) || null;
             if (sql.includes('INSERT INTO auth_login_limits')) return { attempt_count: 1 };
             if (sql.includes('FROM app_users WHERE user_key=')) return users.get(values[0]) || null;
+            if (sql.includes('SELECT enabled FROM channel_whitelist_settings')) return { enabled: 1 };
+            if (sql.includes('SELECT 1 AS allowed FROM channel_whitelist_members')) {
+              return ['alice', 'shared display name'].includes(values[1]) ? { allowed: 1 } : null;
+            }
             return null;
           },
           async all() {
@@ -102,6 +115,17 @@ const crossChannel = await call('/summon-user', { body: { username: 'PrivateUser
 assert.equal(crossChannel.status, 403, 'prevent cross-channel user summons');
 assert.equal(sent.length, 0, 'do not call OneSignal for a forbidden target');
 
+const crossAudienceMainToOpen = await call('/summon-user', { body: { username: 'Guest', reason: 'hello' } });
+assert.equal(crossAudienceMainToOpen.status, 403, 'prevent whitelisted users from summoning open-audience users in the same parent channel');
+assert.equal(sent.length, 0, 'do not send cross-audience notifications');
+
+const crossAudienceOpenToMain = await call('/summon-user', {
+  token: visitorToken,
+  body: { username: 'Bob', reason: 'hello' }
+});
+assert.equal(crossAudienceOpenToMain.status, 403, 'prevent open-audience users from summoning whitelisted users in the same parent channel');
+assert.equal(sent.length, 0, 'do not send notifications across audience boundaries in either direction');
+
 const sameChannel = await call('/summon-user', { body: { username: 'Bob', reason: 'come online' } });
 assert.equal(sameChannel.status, 200, `send a same-channel summon: ${await sameChannel.clone().text()}`);
 assert.equal(sent.length, 1);
@@ -122,4 +146,4 @@ const adminCrossChannel = await call('/summon-user', {
 });
 assert.equal(adminCrossChannel.status, 200, 'allow an authenticated admin to summon across channels');
 
-console.log('Notification checks passed: device registration, channel authorization, admin override, and OneSignal delivery contract.');
+console.log('Notification checks passed: device registration, channel and audience authorization, admin override, and OneSignal delivery contract.');

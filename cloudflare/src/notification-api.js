@@ -37,6 +37,14 @@ async function messengerClaims(request, env) {
   return claims?.messenger === true ? claims : null;
 }
 
+async function audienceForUser(db, channel, username) {
+  const setting = await db.prepare('SELECT enabled FROM channel_whitelist_settings WHERE channel=?').bind(channel).first();
+  if (Number(setting?.enabled) !== 1) return 'all';
+  const member = await db.prepare('SELECT 1 AS allowed FROM channel_whitelist_members WHERE channel=? AND normalized_username=? LIMIT 1')
+    .bind(channel, String(username || '').trim().toLowerCase()).first();
+  return member ? 'main' : 'open';
+}
+
 export async function handleNotificationApi(request, env) {
   const url = new URL(request.url);
   if (url.pathname === '/send-test') return json({ error: 'Notification test endpoint is not enabled.' }, 503);
@@ -82,8 +90,18 @@ export async function handleNotificationApi(request, env) {
     try { profile = JSON.parse(row.profile_json || '{}'); } catch (_) {}
     try { notification = JSON.parse(row.notification_json || '{}'); } catch (_) {}
     const targetChannel = String(profile.channel || 'general');
-    if (claims.admin !== true && targetChannel !== String(claims.channel || 'general')) {
-      return json({ error: 'You can only summon users in your channel.' }, 403);
+    if (claims.admin !== true) {
+      const callerChannel = String(claims.channel || 'general');
+      if (targetChannel !== callerChannel) {
+        return json({ error: 'You can only summon users in your channel.' }, 403);
+      }
+      const [callerAudience, targetAudience] = await Promise.all([
+        audienceForUser(env.DB, callerChannel, claims.username),
+        audienceForUser(env.DB, callerChannel, row.username)
+      ]);
+      if (callerAudience !== targetAudience) {
+        return json({ error: 'You can only summon users in your audience.' }, 403);
+      }
     }
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
     if (!await limitBucket(env, `summon:${claims.userKey}:${row.user_key}:${ip}`, 10, 60)) {

@@ -1,0 +1,51 @@
+name: Cloudflare whitelist audience isolation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "cloudflare/src/**"
+      - "cloudflare/migrations/**"
+      - "cloudflare/scripts/verify-rtdb-api.mjs"
+      - "cloudflare/scripts/verify-notification-api.mjs"
+      - "cloudflare/scripts/verify-message-retention.mjs"
+      - "cloudflare/package.json"
+      - ".github/workflows/cloudflare-audience-isolation-tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-audience-isolation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            cloudflare
+            login.js
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - name: Check Cloudflare Worker syntax
+        working-directory: cloudflare
+        run: npm run check
+      - name: Apply all D1 migrations to an isolated local database
+        working-directory: cloudflare
+        run: npx wrangler@4.86.0 d1 migrations apply bhavishya-messenger-staging --local --config wrangler.staging.jsonc
+      - name: Verify RTDB authorization and audience isolation
+        working-directory: cloudflare
+        run: npm run verify:rtdb-api
+      - name: Verify notification channel and audience isolation
+        working-directory: cloudflare
+        run: npm run verify:notifications
+      - name: Verify retention settings and stars are audience isolated
+        working-directory: cloudflare
+        run: npm run verify:message-retention
