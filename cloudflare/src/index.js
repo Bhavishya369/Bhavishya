@@ -1,3 +1,4 @@
+import { retentionApi, cleanupRetainedMessages } from './message-retention.js';
 import { createHash } from 'node:crypto';
 import { applyDisconnectAction, handleRtdbRequest, validateDisconnectAction } from './rtdb-api.js';
 import { handleMessengerAuth } from './messenger-auth.js';
@@ -22,6 +23,7 @@ function json(data, status = 200, headers = {}) {
 }
 
 export default {
+  async scheduled(event, env, ctx) { ctx.waitUntil(cleanupRetainedMessages(env)); },
   async fetch(request, env) {
     const origin = request.headers.get('Origin');
     const cors = {};
@@ -37,6 +39,12 @@ export default {
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     const url = new URL(request.url);
+    if (url.pathname === '/message-retention') {
+      const response = await retentionApi(request, env);
+      const headers = new Headers(response.headers);
+      for (const [key, value] of Object.entries(cors)) headers.set(key, value);
+      return new Response(response.body, {status: response.status, headers});
+    }
     if (url.pathname === '/health' && request.method === 'GET') {
       try {
         await env.DB.prepare('SELECT 1 AS ready').first();
