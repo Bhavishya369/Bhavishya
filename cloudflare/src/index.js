@@ -51,8 +51,9 @@ export default {
         const migration = await env.DB.prepare(`SELECT
           EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='private_channel_rooms') AS private_rooms_ready,
           EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='calling_signals') AS calling_signals_ready,
-          EXISTS(SELECT 1 FROM pragma_table_info('message_reactions') WHERE name='is_active') AS reaction_toggle_ready`).first();
-        const migrationsReady = Boolean(migration?.private_rooms_ready && migration?.calling_signals_ready && migration?.reaction_toggle_ready);
+          EXISTS(SELECT 1 FROM pragma_table_info('message_reactions') WHERE name='is_active') AS reaction_toggle_ready,
+          EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_retention_audience') AS audience_retention_ready`).first();
+        const migrationsReady = Boolean(migration?.private_rooms_ready && migration?.calling_signals_ready && migration?.reaction_toggle_ready && migration?.audience_retention_ready);
         return json({
           ok: true,
           api: 'ready',
