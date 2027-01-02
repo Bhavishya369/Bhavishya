@@ -37,17 +37,17 @@ jobs:
         working-directory: cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx wrangler@4 d1 migrations list bhavishya-messenger --remote --config wrangler.jsonc
+        run: npx wrangler@4.86.0 d1 migrations list bhavishya-messenger --remote --config wrangler.jsonc
       - name: Apply pending production D1 migrations
         working-directory: cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx wrangler@4 d1 migrations apply bhavishya-messenger --remote --config wrangler.jsonc
+        run: npx wrangler@4.86.0 d1 migrations apply bhavishya-messenger --remote --config wrangler.jsonc
       - name: Deploy production Worker
         working-directory: cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx wrangler@4 deploy --config wrangler.jsonc
+        run: npx wrangler@4.86.0 deploy --config wrangler.jsonc
       - name: Verify production health and migration readiness
         env:
           HEALTH_URL: https://bhavishya-messenger-api.bhavishya-frontend.workers.dev/health
