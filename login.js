@@ -2686,6 +2686,46 @@ function renderLinkedMessageText(element, value) {
   element.replaceChildren(fragment);
 }
 
+// Personal, browser-local message stars.
+function messageStarStorageKey(key) {
+  return 'bhavishya:message-star:' + JSON.stringify([username, userChannel, key]);
+}
+function isMessageStarred(key) {
+  try { return localStorage.getItem(messageStarStorageKey(key)) === '1'; }
+  catch (_) { return false; }
+}
+function updateMessageStarUI(messageDiv, starred) {
+  const button = messageDiv.querySelector('.star-btn');
+  if (button) {
+    button.title = starred ? 'Unstar message' : 'Star message';
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-pressed', String(starred));
+    button.querySelector('i')?.classList.toggle('fas', starred);
+    button.querySelector('i')?.classList.toggle('far', !starred);
+  }
+  let indicator = messageDiv.querySelector('.message-star-indicator');
+  if (starred && !indicator) {
+    indicator = document.createElement('span');
+    indicator.className = 'message-star-indicator';
+    indicator.textContent = '★';
+    indicator.title = 'Starred message';
+    indicator.setAttribute('aria-label', 'Starred message');
+    indicator.style.cssText = 'color:#e9ad35;margin-inline-start:5px;';
+    messageDiv.querySelector('.message__metadata-row')?.appendChild(indicator);
+  } else if (!starred && indicator) indicator.remove();
+}
+function toggleMessageStar(messageDiv) {
+  const key = messageDiv.dataset.key;
+  if (!key) return;
+  try {
+    const starred = !isMessageStarred(key);
+    if (starred) localStorage.setItem(messageStarStorageKey(key), '1');
+    else localStorage.removeItem(messageStarStorageKey(key));
+    updateMessageStarUI(messageDiv, starred);
+    showNotification(starred ? 'Message starred' : 'Message unstarred');
+  } catch (_) { showNotification('Could not save message star', true); }
+}
+
 function createChatMessageElement(msg, key, showAvatar, profileImage, renderedTime) {
   const isOwnMessage = normalizeName(msg.name) === normalizeName(username);
   const canEditDelete = isOwnMessage || isAdmin;
@@ -2785,6 +2825,9 @@ function createChatMessageElement(msg, key, showAvatar, profileImage, renderedTi
     <button class="message-action reply-btn" title="Reply">
       <i class="fas fa-reply"></i>
     </button>
+    <button class="message-action star-btn" title="Star message" aria-label="Star message" aria-pressed="false">
+      <i class="far fa-star"></i>
+    </button>
   `;
   if (hasDownloadableContent) {
     messageActionsHTML += `
@@ -2840,6 +2883,7 @@ function createChatMessageElement(msg, key, showAvatar, profileImage, renderedTi
     <div class="message__reactions"></div>
   `;
 
+  updateMessageStarUI(messageDiv, isMessageStarred(key));
   const avatarWrapper = messageDiv.querySelector('.message__avatar-wrapper');
   if (avatarWrapper) {
     avatarWrapper.innerHTML = '';
@@ -12343,6 +12387,8 @@ async function populateRecentChatsList() {
         } catch (err) {
           console.error('Failed to open reaction picker:', err);
         }
+      } else if (actionButton.classList.contains('star-btn')) {
+        toggleMessageStar(messageDiv);
       } else if (actionButton.classList.contains('reply-btn')) {
         const key = messageDiv.dataset.key;
         replyToMessageFunc(key, messageDiv);
