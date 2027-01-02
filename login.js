@@ -13985,26 +13985,44 @@ async function populateRecentChatsList() {
   retentionMenu?.addEventListener('click', async () => {
     closeOpenMenus();
     try {
-      const data=await retentionRequest();
-      const s=data.settings;
-      const dialog=document.createElement('dialog');
-      dialog.style.cssText='color:var(--text-color,#eee);background:var(--card-bg,#222);border:1px solid #888;border-radius:16px;padding:20px;max-width:90vw';
-      dialog.innerHTML='<form method="dialog"><h3>Message auto-delete</h3><p>Applies to this channel on all devices. Deletion is permanent. Minimum: 1 hour. Maximum: 8760 hours (365 days).</p><label><input name="enabled" type="checkbox"> Enable auto-delete</label><p>Delete after <input name="hours" type="number" min="1" max="8760" required style="width:85px"> hours</p><p><label><input name="code" type="checkbox"> Keep code snippets</label></p><p><label><input name="stars" type="checkbox"> Keep starred messages</label></p><p class="retention-note"></p><button type="button" class="retention-save">Save</button> <button>Close</button></form>';
-      const form=dialog.querySelector('form');
-      form.elements.enabled.checked=s.enabled; form.elements.hours.value=s.hours;
-      form.elements.code.checked=s.excludeCode; form.elements.stars.checked=s.excludeStarred;
-      const save=dialog.querySelector('.retention-save');
-      save.disabled=!data.canManage;
-      dialog.querySelector('.retention-note').textContent='All channel members can change these settings.';
-      save.onclick=async()=>{
-        if(!form.reportValidity()) return;
-        save.disabled=true;
+      const data = await retentionRequest();
+      const s = data.settings;
+      const dialog = document.createElement('dialog');
+      dialog.className = 'retention-dialog';
+      dialog.setAttribute('aria-labelledby','retention-title');
+      dialog.innerHTML = `<form class="retention-form">
+        <header class="retention-header"><span class="retention-icon"><i class="fas fa-clock" aria-hidden="true"></i></span><div><h3 id="retention-title">Message auto-delete</h3><p>Channel settings · All devices</p></div><button class="retention-close" type="button" aria-label="Close">×</button></header>
+        <div class="retention-body">
+          <label class="retention-row"><span><strong>Auto-delete messages</strong><small>Automatically remove expired messages.</small></span><input name="enabled" type="checkbox"></label>
+          <div class="retention-duration"><label for="retention-hours">Delete after</label><div class="retention-input"><input id="retention-hours" name="hours" type="number" min="1" max="8760" required><span>hours</span></div><small>1 hour to 365 days</small></div>
+          <h4>Keep these messages</h4>
+          <label class="retention-row"><span><strong>Code snippets</strong><small>Exclude code from auto-delete.</small></span><input name="code" type="checkbox"></label>
+          <label class="retention-row"><span><strong>Starred messages</strong><small>Exclude starred messages.</small></span><input name="stars" type="checkbox"></label>
+          <p class="retention-note" role="status">Deletion is permanent. All channel members can change these settings.</p>
+        </div>
+        <footer class="retention-actions"><button type="button" class="retention-cancel">Cancel</button><button type="submit" class="retention-save">Save changes</button></footer>
+      </form>`;
+      const form = dialog.querySelector('form');
+      const save = dialog.querySelector('.retention-save');
+      const note = dialog.querySelector('.retention-note');
+      form.elements.enabled.checked = s.enabled;
+      form.elements.hours.value = s.hours;
+      form.elements.code.checked = s.excludeCode;
+      form.elements.stars.checked = s.excludeStarred;
+      save.disabled = !data.canManage;
+      if (!data.canManage) note.textContent = 'You cannot change these settings.';
+      dialog.querySelector('.retention-close').onclick = dialog.querySelector('.retention-cancel').onclick = () => dialog.close();
+      form.addEventListener('submit', async e => {
+        e.preventDefault();
+        if (!data.canManage || !form.reportValidity()) return;
+        const settings = {enabled:form.elements.enabled.checked,hours:Number(form.elements.hours.value),excludeCode:form.elements.code.checked,excludeStarred:form.elements.stars.checked};
+        save.disabled = true;
         try {
-          await retentionRequest({action:'settings',settings:{enabled:form.elements.enabled.checked,hours:Number(form.elements.hours.value),excludeCode:form.elements.code.checked,excludeStarred:form.elements.stars.checked}});
-          retentionPolicy={enabled:form.elements.enabled.checked,hours:Number(form.elements.hours.value),excludeCode:form.elements.code.checked,excludeStarred:form.elements.stars.checked};
+          await retentionRequest({action:'settings',settings});
+          retentionPolicy = settings;
           dialog.close(); showNotification('Auto-delete settings saved');
-        } catch(e) { dialog.querySelector('.retention-note').textContent=e.message; save.disabled=false; }
-      };
+        } catch(err) { note.textContent = err.message; save.disabled = false; }
+      });
       dialog.addEventListener('close',()=>dialog.remove(),{once:true});
       document.body.appendChild(dialog); dialog.showModal();
     } catch(e) { showNotification(e.message,true); }
