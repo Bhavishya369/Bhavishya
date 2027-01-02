@@ -11654,7 +11654,7 @@ async function populateRecentChatsList() {
 
   updateAppLoaderProgress(
     renderedFromCache ? 65 : 25,
-    renderedFromCache ? 'Checking Firebase for new messages' : 'Fetching messages from Firebase'
+    renderedFromCache ? 'Checking for new messages' : 'Fetching messages from Bhavishya servers'
   );
   initialChatMessagesPromise.then(async ({ messages, error }) => {
     if (error) {
@@ -11665,7 +11665,7 @@ async function populateRecentChatsList() {
     }
     updateAppLoaderProgress(
       renderedFromCache ? 72 : 30,
-      renderedFromCache ? 'Comparing cached messages with Firebase' : 'Messages received; preparing chat'
+      renderedFromCache ? 'Comparing cached messages with the server' : 'Messages received; preparing chat'
     );
     let initialPage;
     try {
@@ -11709,7 +11709,7 @@ async function populateRecentChatsList() {
     const renderedHistoryMatchesFirebase = backgroundHistoryRendered &&
       cachedHistoryMatchesFirebase;
     if (renderedFromCache) {
-      console.info('[Chat cache] Compared cached messages with Firebase snapshot.', {
+      console.info('[Chat cache] Compared cached messages with the server snapshot.', {
         cachedMessages: Object.keys(cachedMessageValues || {}).length,
         cacheLimit: CHAT_CACHE_MESSAGE_LIMIT,
         firebaseRecentMessages: firebaseVisibleEntries.length,
@@ -11720,7 +11720,7 @@ async function populateRecentChatsList() {
         cacheLatestMatchesFirebase ? 90 : 75,
         cacheLatestMatchesFirebase
           ? 'Latest cached messages are up to date'
-          : 'Applying Firebase message updates'
+          : 'Applying message updates'
       );
     }
     if (renderedFromCache && !cacheLatestMatchesFirebase && messagesDiv) {
@@ -11734,7 +11734,7 @@ async function populateRecentChatsList() {
         {
           startPercent: 75,
           endPercent: 90,
-          label: 'Applying Firebase updates',
+          label: 'Applying message updates',
           batchSize: INITIAL_CHAT_RENDER_BATCH_SIZE,
           deferProfileImages: true
         },
@@ -11748,7 +11748,7 @@ async function populateRecentChatsList() {
         {
           startPercent: 30,
           endPercent: 75,
-          label: isPrivateChannel ? 'Decrypting private messages' : 'Loading latest messages from Firebase',
+          label: isPrivateChannel ? 'Decrypting private messages' : 'Loading latest messages',
           batchSize: INITIAL_CHAT_RENDER_BATCH_SIZE,
           markSeen: !isPrivateChannel,
           deferProfileImages: true
@@ -11758,7 +11758,7 @@ async function populateRecentChatsList() {
       visibleMessageEntries = firebaseVisibleEntries;
       ensureHistoryAnchor();
     } else {
-      console.info('[Chat cache] Latest cached messages match Firebase; skipped duplicate rendering.', {
+      console.info('[Chat cache] Latest cached messages match the server; skipped duplicate rendering.', {
         messageCount: firebaseVisibleEntries.length
       });
     }
