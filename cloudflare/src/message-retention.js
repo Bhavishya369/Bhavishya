@@ -63,8 +63,10 @@ export async function retentionApi(request, env) {
         if (msg.audience !== (member ? 'main' : 'open')) return json({error:'Permission denied.'},403);
       }
     }
-    if (body.starred) await db.prepare('INSERT OR IGNORE INTO message_stars_audience(channel,audience,message_id,user_key) VALUES(?,?,?,?)').bind(channel,audience,id,claims.userKey).run();
-    else await db.prepare('DELETE FROM message_stars_audience WHERE channel=? AND audience=? AND message_id=? AND user_key=?').bind(channel,audience,id,claims.userKey).run();
+    const messageAudience = msg.audience === 'open' ? 'open' : 'main';
+    if (claims.admin !== true && messageAudience !== audience) return json({error:'Permission denied.'},403);
+    if (body.starred) await db.prepare('INSERT OR IGNORE INTO message_stars_audience(channel,audience,message_id,user_key) VALUES(?,?,?,?)').bind(channel,messageAudience,id,claims.userKey).run();
+    else await db.prepare('DELETE FROM message_stars_audience WHERE channel=? AND audience=? AND message_id=? AND user_key=?').bind(channel,messageAudience,id,claims.userKey).run();
     return json({ok:true});
   }
   return json({error:'Unknown action.'},400);
