@@ -73,6 +73,9 @@ const mockDb = {
             return null;
           },
           async all() {
+            if (sql.includes('SELECT normalized_username FROM channel_whitelist_members')) {
+              return { results: [{ normalized_username: 'sample' }] };
+            }
             if (sql.includes('FROM chat_messages')) chatQueryCaptures.push({ sql, params });
             if (sql.includes('FROM rtdb_records') && sql.includes('path >= ?')) {
               recordQueryCaptures.push({ sql, params });
