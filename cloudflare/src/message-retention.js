@@ -2,6 +2,7 @@ import { verifyWorkerSession } from './sessions.js';
 
 const defaults = { enabled: false, hours: 24, excludeCode: true, excludeStarred: true };
 const schema = [
+  'CREATE TABLE IF NOT EXISTS retention_check_gate (channel TEXT PRIMARY KEY, checked_at INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS message_retention (channel TEXT PRIMARY KEY, settings TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS retention_cursor (channel TEXT PRIMARY KEY, ts INTEGER NOT NULL, id TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS message_stars (channel TEXT NOT NULL, message_id TEXT NOT NULL, user_key TEXT NOT NULL, PRIMARY KEY(channel,message_id,user_key))'
@@ -29,6 +30,18 @@ export async function retentionApi(request, env) {
   }
   if (request.method !== 'POST') return json({error:'Method not allowed.'},405);
   let body; try { body = await request.json(); } catch { return json({error:'Invalid JSON.'},400); }
+  if (body.action === 'cleanup') {
+    // Channel comes exclusively from the verified session, never the request body.
+    if (!settings.enabled) return json({ok:true, skipped:true});
+    // Atomic shared cooldown prevents every connected device from scanning the channel.
+    const now=Date.now();
+    const gate=await db.prepare(`INSERT INTO retention_check_gate(channel,checked_at) VALUES(?,?)
+      ON CONFLICT(channel) DO UPDATE SET checked_at=excluded.checked_at
+      WHERE retention_check_gate.checked_at <= ? RETURNING channel`).bind(channel,now,now-3600000).first();
+    if (!gate) return json({ok:true, skipped:true});
+    await cleanupRetainedMessages(env, channel);
+    return json({ok:true});
+  }
   if (body.action === 'settings') {
     const s = body.settings || {};
     if (!Number.isInteger(s.hours) || s.hours < 1 || s.hours > 8760 || typeof s.enabled !== 'boolean' || typeof s.excludeCode !== 'boolean' || typeof s.excludeStarred !== 'boolean') return json({error:'Invalid settings.'},400);
@@ -55,10 +68,12 @@ export async function retentionApi(request, env) {
   }
   return json({error:'Unknown action.'},400);
 }
-export async function cleanupRetainedMessages(env) {
+export async function cleanupRetainedMessages(env, channel = null) {
   const db = env.DB;
   await init(db);
-  const configs = await db.prepare('SELECT channel,settings FROM message_retention').all();
+  const configs = channel === null
+    ? await db.prepare('SELECT channel,settings FROM message_retention').all()
+    : await db.prepare('SELECT channel,settings FROM message_retention WHERE channel=?').bind(channel).all();
   for (const row of configs.results) {
     const s = JSON.parse(row.settings);
     if (!s.enabled || !Number.isInteger(s.hours) || s.hours < 1) continue;

@@ -2689,6 +2689,20 @@ function renderLinkedMessageText(element, value) {
 // Personal, browser-local message stars.
 // Retention and stars are stored in the Messenger cloud, not on this device.
 let retentionChannel = '', retentionStars = new Set(), retentionLoaded = false, retentionLoading = null;
+let retentionPolicy = null, retentionLastCheck = 0, retentionCheckRunning = false;
+// Local scheduling only; the cloud remains authoritative for every deletion.
+async function checkRetentionOnDevice() {
+  if (!retentionPolicy?.enabled || !navigator.onLine || document.hidden || retentionCheckRunning) return;
+  const now=Date.now();
+  if (now-retentionLastCheck < 3600000) return;
+  retentionCheckRunning=true; retentionLastCheck=now;
+  try { await retentionRequest({action:'cleanup'}); }
+  catch(e) { console.warn('Retention cleanup deferred:',e.message); }
+  finally { retentionCheckRunning=false; }
+}
+setInterval(()=>void checkRetentionOnDevice(), 3600000);
+document.addEventListener('visibilitychange',()=>{ if (!document.hidden) void checkRetentionOnDevice(); });
+window.addEventListener('online',()=>void checkRetentionOnDevice());
 async function retentionRequest(body) {
   if (!USE_CLOUDFLARE_MESSENGER || !messengerAuth.currentUser) throw new Error('Cloud Messenger sign-in required.');
   const token = await messengerAuth.currentUser.getIdToken();
@@ -2710,7 +2724,7 @@ function loadRetentionStars() {
   if (retentionLoading) return retentionLoading;
   retentionLoading = retentionRequest().then(async result => {
     if (retentionChannel !== scope) return;
-    retentionStars = new Set(result.stars || []); retentionLoaded = true;
+    retentionStars = new Set(result.stars || []); retentionLoaded = true; retentionPolicy=result.settings; void checkRetentionOnDevice();
     document.querySelectorAll('.message[data-key]').forEach(el => updateMessageStarUI(el, retentionStars.has(el.dataset.key)));
     // Migrate old device-local stars only after the cloud confirms each one.
     const prefix = 'bhavishya:message-star:';
@@ -13975,7 +13989,7 @@ async function populateRecentChatsList() {
       const s=data.settings;
       const dialog=document.createElement('dialog');
       dialog.style.cssText='color:var(--text-color,#eee);background:var(--card-bg,#222);border:1px solid #888;border-radius:16px;padding:20px;max-width:90vw';
-      dialog.innerHTML='<form method="dialog"><h3>Message auto-delete</h3><p>Applies to this channel on all devices. Deletion is permanent.</p><label><input name="enabled" type="checkbox"> Enable auto-delete</label><p>Delete after <input name="hours" type="number" min="1" max="8760" required style="width:85px"> hours</p><p><label><input name="code" type="checkbox"> Keep code snippets</label></p><p><label><input name="stars" type="checkbox"> Keep starred messages</label></p><p class="retention-note"></p><button type="button" class="retention-save">Save</button> <button>Close</button></form>';
+      dialog.innerHTML='<form method="dialog"><h3>Message auto-delete</h3><p>Applies to this channel on all devices. Deletion is permanent. Minimum: 1 hour. Maximum: 8760 hours (365 days).</p><label><input name="enabled" type="checkbox"> Enable auto-delete</label><p>Delete after <input name="hours" type="number" min="1" max="8760" required style="width:85px"> hours</p><p><label><input name="code" type="checkbox"> Keep code snippets</label></p><p><label><input name="stars" type="checkbox"> Keep starred messages</label></p><p class="retention-note"></p><button type="button" class="retention-save">Save</button> <button>Close</button></form>';
       const form=dialog.querySelector('form');
       form.elements.enabled.checked=s.enabled; form.elements.hours.value=s.hours;
       form.elements.code.checked=s.excludeCode; form.elements.stars.checked=s.excludeStarred;
@@ -13987,6 +14001,7 @@ async function populateRecentChatsList() {
         save.disabled=true;
         try {
           await retentionRequest({action:'settings',settings:{enabled:form.elements.enabled.checked,hours:Number(form.elements.hours.value),excludeCode:form.elements.code.checked,excludeStarred:form.elements.stars.checked}});
+          retentionPolicy={enabled:form.elements.enabled.checked,hours:Number(form.elements.hours.value),excludeCode:form.elements.code.checked,excludeStarred:form.elements.stars.checked};
           dialog.close(); showNotification('Auto-delete settings saved');
         } catch(e) { dialog.querySelector('.retention-note').textContent=e.message; save.disabled=false; }
       };
