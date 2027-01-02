@@ -2687,13 +2687,55 @@ function renderLinkedMessageText(element, value) {
 }
 
 // Personal, browser-local message stars.
-function messageStarStorageKey(key) {
-  return 'bhavishya:message-star:' + JSON.stringify([username, userChannel, key]);
+// Retention and stars are stored in the Messenger cloud, not on this device.
+let retentionChannel = '', retentionStars = new Set(), retentionLoaded = false, retentionLoading = null;
+async function retentionRequest(body) {
+  if (!USE_CLOUDFLARE_MESSENGER || !messengerAuth.currentUser) throw new Error('Cloud Messenger sign-in required.');
+  const token = await messengerAuth.currentUser.getIdToken();
+  const response = await fetch(CLOUDFLARE_API_BASE + '/message-retention', {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: 'Bearer ' + token, ...(body ? {'Content-Type':'application/json'} : {}) },
+    ...(body ? {body:JSON.stringify(body)} : {}), cache:'no-store'
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Cloud request failed.');
+  return result;
 }
-function isMessageStarred(key) {
-  try { return localStorage.getItem(messageStarStorageKey(key)) === '1'; }
-  catch (_) { return false; }
+function loadRetentionStars() {
+  const channel = userChannel, user = username, scope = JSON.stringify([user,channel]);
+  if (retentionChannel !== scope) {
+    retentionChannel = scope; retentionStars = new Set(); retentionLoaded = false; retentionLoading = null;
+  }
+  if (retentionLoaded) return Promise.resolve();
+  if (retentionLoading) return retentionLoading;
+  retentionLoading = retentionRequest().then(async result => {
+    if (retentionChannel !== scope) return;
+    retentionStars = new Set(result.stars || []); retentionLoaded = true;
+    document.querySelectorAll('.message[data-key]').forEach(el => updateMessageStarUI(el, retentionStars.has(el.dataset.key)));
+    // Migrate old device-local stars only after the cloud confirms each one.
+    const prefix = 'bhavishya:message-star:';
+    const old = [];
+    try {
+      for (let i=0;i<localStorage.length;i++) {
+        const k=localStorage.key(i);
+        if (!k?.startsWith(prefix)) continue;
+        const parts=JSON.parse(k.slice(prefix.length));
+        if (parts[0]===user && parts[1]===channel && localStorage.getItem(k)==='1') old.push([k,parts[2]]);
+      }
+    } catch (_) {}
+    for (const [k,id] of old) {
+      try {
+        await retentionRequest({action:'star',id,starred:true});
+        if (retentionChannel === scope) {
+          retentionStars.add(id); localStorage.removeItem(k);
+          document.querySelectorAll('.message[data-key]').forEach(el => updateMessageStarUI(el,retentionStars.has(el.dataset.key)));
+        }
+      } catch (e) { console.warn('Could not migrate star:',e.message); }
+    }
+  }).catch(e=>console.warn('Could not load cloud stars:',e.message)).finally(()=>{ if(retentionChannel===scope) retentionLoading=null; });
+  return retentionLoading;
 }
+function isMessageStarred(key) { return retentionStars.has(key); }
 function updateMessageStarUI(messageDiv, starred) {
   const button = messageDiv.querySelector('.star-btn');
   if (button) {
@@ -2714,16 +2756,19 @@ function updateMessageStarUI(messageDiv, starred) {
     messageDiv.querySelector('.message__metadata-row')?.appendChild(indicator);
   } else if (!starred && indicator) indicator.remove();
 }
-function toggleMessageStar(messageDiv) {
+async function toggleMessageStar(messageDiv) {
   const key = messageDiv.dataset.key;
   if (!key) return;
   try {
-    const starred = !isMessageStarred(key);
-    if (starred) localStorage.setItem(messageStarStorageKey(key), '1');
-    else localStorage.removeItem(messageStarStorageKey(key));
-    updateMessageStarUI(messageDiv, starred);
+    await loadRetentionStars();
+    if (!retentionLoaded) throw new Error('Cloud stars unavailable.');
+    const scope=retentionChannel, starred=!retentionStars.has(key);
+    await retentionRequest({action:'star',id:key,starred});
+    if (scope!==retentionChannel) return;
+    if (starred) retentionStars.add(key); else retentionStars.delete(key);
+    updateMessageStarUI(messageDiv,starred);
     showNotification(starred ? 'Message starred' : 'Message unstarred');
-  } catch (_) { showNotification('Could not save message star', true); }
+  } catch (_) { showNotification('Could not save message star',true); }
 }
 
 function createChatMessageElement(msg, key, showAvatar, profileImage, renderedTime) {
@@ -2884,6 +2929,7 @@ function createChatMessageElement(msg, key, showAvatar, profileImage, renderedTi
   `;
 
   updateMessageStarUI(messageDiv, isMessageStarred(key));
+  if (USE_CLOUDFLARE_MESSENGER) void loadRetentionStars();
   const avatarWrapper = messageDiv.querySelector('.message__avatar-wrapper');
   if (avatarWrapper) {
     avatarWrapper.innerHTML = '';
@@ -13921,6 +13967,33 @@ async function populateRecentChatsList() {
 
   // ===== NEW MENU ITEM HANDLERS =====
   
+  const retentionMenu = document.getElementById('menuMessageRetention');
+  retentionMenu?.addEventListener('click', async () => {
+    closeOpenMenus();
+    try {
+      const data=await retentionRequest();
+      const s=data.settings;
+      const dialog=document.createElement('dialog');
+      dialog.style.cssText='color:var(--text-color,#eee);background:var(--card-bg,#222);border:1px solid #888;border-radius:16px;padding:20px;max-width:90vw';
+      dialog.innerHTML='<form method="dialog"><h3>Message auto-delete</h3><p>Applies to this channel on all devices. Deletion is permanent.</p><label><input name="enabled" type="checkbox"> Enable auto-delete</label><p>Delete after <input name="hours" type="number" min="1" max="8760" required style="width:85px"> hours</p><p><label><input name="code" type="checkbox"> Keep code snippets</label></p><p><label><input name="stars" type="checkbox"> Keep starred messages</label></p><p class="retention-note"></p><button type="button" class="retention-save">Save</button> <button>Close</button></form>';
+      const form=dialog.querySelector('form');
+      form.elements.enabled.checked=s.enabled; form.elements.hours.value=s.hours;
+      form.elements.code.checked=s.excludeCode; form.elements.stars.checked=s.excludeStarred;
+      const save=dialog.querySelector('.retention-save');
+      save.disabled=!data.canManage;
+      if (!data.canManage) dialog.querySelector('.retention-note').textContent='Only channel administrators can change these settings.';
+      save.onclick=async()=>{
+        if(!form.reportValidity()) return;
+        save.disabled=true;
+        try {
+          await retentionRequest({action:'settings',settings:{enabled:form.elements.enabled.checked,hours:Number(form.elements.hours.value),excludeCode:form.elements.code.checked,excludeStarred:form.elements.stars.checked}});
+          dialog.close(); showNotification('Auto-delete settings saved');
+        } catch(e) { dialog.querySelector('.retention-note').textContent=e.message; save.disabled=false; }
+      };
+      dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+      document.body.appendChild(dialog); dialog.showModal();
+    } catch(e) { showNotification(e.message,true); }
+  });
   const menuConfigureNotifications = document.getElementById('menuConfigureNotifications');
   const menuCurrentDeviceNotificationToggle = document.getElementById('menuCurrentDeviceNotificationToggle');
   const menuBetterUiToggle = document.getElementById('menuBetterUiToggle');
