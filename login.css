@@ -6987,3 +6987,76 @@ button,
 .retention-dialog .retention-save { background: var(--accent-color); color: white; border-color: var(--accent-color); }
 .retention-dialog button:disabled { opacity: .55; cursor: not-allowed; }
 .retention-dialog :focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
+
+/* Auto-delete: centered, responsive messenger settings sheet. */
+dialog.retention-dialog {
+  position: fixed !important; inset: 0 !important; margin: auto !important;
+  transform: none !important; box-sizing: border-box;
+  width: min(460px, calc(100vw - 32px)); height: fit-content;
+  max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px);
+  overflow: hidden; border-radius: 24px;
+  background: var(--secondary-bg); color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 24px 80px #0006, inset 0 1px 0 #ffffff16;
+}
+dialog.retention-dialog::backdrop { background: #080b16a8; backdrop-filter: blur(5px); }
+.retention-dialog .retention-form {
+  display: flex; flex-direction: column; margin: 0;
+  max-height: calc(100vh - 34px); max-height: calc(100dvh - 34px);
+  text-align: left; gap: 0;
+}
+.retention-dialog .retention-header {
+  display: flex; align-items: center; gap: 12px; padding: 20px;
+  flex-shrink: 0; border-bottom: 1px solid var(--border-color);
+  background: linear-gradient(120deg, var(--reply-bg), transparent 75%);
+}
+.retention-dialog .retention-icon {
+  width: 44px; height: 44px; border-radius: 15px;
+  background: var(--reply-bg); color: var(--accent-color);
+}
+.retention-dialog .retention-header h3 { font-size: 1.2rem; font-weight: 700; }
+.retention-dialog .retention-header p { margin: 4px 0 0; }
+.retention-dialog .retention-close {
+  display: grid; place-items: center; width: 36px; height: 36px;
+  padding: 0; border-radius: 50%; flex-shrink: 0;
+}
+.retention-dialog .retention-body {
+  display: grid; gap: 10px; padding: 18px 20px;
+  overflow-y: auto; min-height: 0; overscroll-behavior: contain;
+}
+.retention-dialog .retention-row, .retention-dialog .retention-duration {
+  background: var(--message-bg); border: 1px solid var(--border-color);
+  border-radius: 15px; padding: 13px 14px;
+}
+.retention-dialog .retention-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.retention-dialog .retention-row strong { font-size: .96rem; }
+.retention-dialog .retention-row small { line-height: 1.4; }
+.retention-dialog .retention-row input[type=checkbox] {
+  appearance: none; -webkit-appearance: none; position: relative;
+  width: 42px; height: 24px; border-radius: 20px; margin: 0;
+  background: var(--search-bg); border: 1px solid var(--border-color);
+  cursor: pointer; transition: background .18s;
+}
+.retention-dialog .retention-row input[type=checkbox]::after {
+  content: ''; position: absolute; width: 18px; height: 18px;
+  left: 2px; top: 2px; border-radius: 50%; background: var(--text-secondary);
+  transition: transform .18s;
+}
+.retention-dialog .retention-row input[type=checkbox]:checked { background: var(--accent-color); border-color: var(--accent-color); }
+.retention-dialog .retention-row input[type=checkbox]:checked::after { transform: translateX(18px); background: white; }
+.retention-dialog .retention-duration { display: grid; gap: 8px; }
+.retention-dialog .retention-input input { background: var(--secondary-bg); width: 100px; }
+.retention-dialog .retention-body h4 { font-size: .85rem; letter-spacing: .04em; color: var(--accent-color); margin: 6px 0 0; }
+.retention-dialog .retention-note { line-height: 1.45; margin: 2px 0; }
+.retention-dialog .retention-actions {
+  flex-shrink: 0; padding: 14px 20px; background: var(--secondary-bg);
+  display: flex; justify-content: flex-end; gap: 10px;
+}
+@media (max-width: 480px) {
+  .retention-dialog .retention-header { padding: 16px; }
+  .retention-dialog .retention-body { padding: 12px 14px; }
+  .retention-dialog .retention-actions { padding: 12px 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .retention-dialog .retention-row input[type=checkbox], .retention-dialog .retention-row input[type=checkbox]::after { transition: none; }
+}
