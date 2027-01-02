@@ -41,7 +41,7 @@ export async function retentionApi(request, env) {
     const now=Date.now();
     const gate=await db.prepare(`INSERT INTO retention_check_gate_audience(channel,audience,checked_at) VALUES(?,?,?)
       ON CONFLICT(channel,audience) DO UPDATE SET checked_at=excluded.checked_at
-      WHERE retention_check_gate_audience.checked_at <= ? RETURNING channel`).bind(channel,audience,now,now-3600000).first();
+      WHERE retention_check_gate_audience.checked_at <= ? RETURNING channel`).bind(channel,settingsAudience,now,now-3600000).first();
     if (!gate) return json({ok:true, skipped:true});
     await cleanupRetainedMessages(env, channel, audience === 'all' ? null : audience);
     return json({ok:true});
