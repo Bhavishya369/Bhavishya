@@ -34,7 +34,7 @@ jobs:
         run: npm run check
       - name: Apply all D1 migrations to an isolated local database
         working-directory: cloudflare
-        run: npx wrangler@4 d1 migrations apply bhavishya-messenger-staging --local --config wrangler.staging.jsonc --yes
+        run: npx wrangler@4 d1 migrations apply bhavishya-messenger-staging --local --config wrangler.staging.jsonc --force
       - name: Verify RTDB authorization and audience isolation
         working-directory: cloudflare
         run: npm run verify:rtdb-api
