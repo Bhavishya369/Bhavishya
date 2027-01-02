@@ -25,12 +25,11 @@ export async function retentionApi(request, env) {
   const settings = row ? JSON.parse(row.settings) : defaults;
   if (request.method === 'GET') {
     const stars = await db.prepare('SELECT message_id FROM message_stars WHERE channel=? AND user_key=?').bind(channel,claims.userKey).all();
-    return json({settings, stars:stars.results.map(r=>r.message_id), canManage:claims.admin === true});
+    return json({settings, stars:stars.results.map(r=>r.message_id), canManage:true});
   }
   if (request.method !== 'POST') return json({error:'Method not allowed.'},405);
   let body; try { body = await request.json(); } catch { return json({error:'Invalid JSON.'},400); }
   if (body.action === 'settings') {
-    if (claims.admin !== true) return json({error:'Admin required.'},403);
     const s = body.settings || {};
     if (!Number.isInteger(s.hours) || s.hours < 1 || s.hours > 8760 || typeof s.enabled !== 'boolean' || typeof s.excludeCode !== 'boolean' || typeof s.excludeStarred !== 'boolean') return json({error:'Invalid settings.'},400);
     const next = {enabled:s.enabled,hours:s.hours,excludeCode:s.excludeCode,excludeStarred:s.excludeStarred};

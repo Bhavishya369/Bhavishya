@@ -13981,7 +13981,7 @@ async function populateRecentChatsList() {
       form.elements.code.checked=s.excludeCode; form.elements.stars.checked=s.excludeStarred;
       const save=dialog.querySelector('.retention-save');
       save.disabled=!data.canManage;
-      if (!data.canManage) dialog.querySelector('.retention-note').textContent='Only channel administrators can change these settings.';
+      dialog.querySelector('.retention-note').textContent='All channel members can change these settings.';
       save.onclick=async()=>{
         if(!form.reportValidity()) return;
         save.disabled=true;
