@@ -138,6 +138,15 @@ const allowed = await call('chat/test-message', token());
 assert.equal(allowed.status, 200, 'allow an authenticated user to read a message in their channel');
 assert.equal((await allowed.json()).value.text, 'fixture');
 
+const openCannotReadMainMessage = await call('chat/test-message', token({ userKey: 'visitor-user', username: 'Visitor' }));
+assert.equal(openCannotReadMainMessage.status, 200, 'allow an open-audience user to request a same-channel message key');
+assert.equal((await openCannotReadMainMessage.json()).exists, false, 'never return a main-audience message through a direct-key read to an open-audience user');
+
+const openHistory = await callQuery({ path: 'chat', orderByChild: 'channel', equalTo: 'general', limitToLast: '200' }, token({ userKey: 'visitor-user', username: 'Visitor' }));
+assert.equal(openHistory.status, 200, 'allow open-audience channel history');
+assert.ok(chatQueryCaptures.at(-1).sql.includes('audience = ?'), 'scope open-audience history SQL by its audience');
+assert.ok(chatQueryCaptures.at(-1).params.includes('open'), 'bind the open audience in the channel history query');
+
 const normalizedMessage = await call('chat/normalized-message', token());
 assert.equal(normalizedMessage.status, 200,
   'authorize normalized chat rows even when their legacy RTDB record is absent');
