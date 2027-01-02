@@ -3,6 +3,7 @@ import { verifyWorkerSession } from './sessions.js';
 const defaults = { enabled: false, hours: 24, excludeCode: true, excludeStarred: true };
 const schema = [
   'CREATE TABLE IF NOT EXISTS message_retention (channel TEXT PRIMARY KEY, settings TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS retention_cursor (channel TEXT PRIMARY KEY, ts INTEGER NOT NULL, id TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS message_stars (channel TEXT NOT NULL, message_id TEXT NOT NULL, user_key TEXT NOT NULL, PRIMARY KEY(channel,message_id,user_key))'
 ];
 async function init(db) { await db.batch(schema.map(s => db.prepare(s))); }
@@ -63,19 +64,35 @@ export async function cleanupRetainedMessages(env) {
     const s = JSON.parse(row.settings);
     if (!s.enabled || !Number.isInteger(s.hours) || s.hours < 1) continue;
     const cutoff = Date.now() - s.hours*3600000;
-    const batch = await db.prepare('SELECT message_id,payload_json FROM chat_messages WHERE channel=? AND message_timestamp>0 AND message_timestamp<=? ORDER BY message_timestamp LIMIT 200').bind(row.channel,cutoff).all();
+    const cursor = await db.prepare('SELECT ts,id FROM retention_cursor WHERE channel=?').bind(row.channel).first();
+    const batch = await db.prepare(`SELECT message_id,message_timestamp,payload_json FROM chat_messages
+      WHERE channel=? AND message_timestamp>0 AND message_timestamp<=?
+      AND (message_timestamp>? OR (message_timestamp=? AND message_id>?))
+      ORDER BY message_timestamp,message_id LIMIT 200`)
+      .bind(row.channel,cutoff,cursor?.ts || 0,cursor?.ts || 0,cursor?.id || '').all();
     for (const msg of batch.results) {
       let payload; try { payload = JSON.parse(msg.payload_json); } catch { continue; }
       if (s.excludeCode && codeLike(String(payload.text || payload.message || payload.content || ''))) continue;
-      // Delete only exact mirrored records, never a parent containing other messages.
-      const id = msg.message_id, path = 'chat/'+id;
-      const guard = s.excludeStarred ? ' AND NOT EXISTS (SELECT 1 FROM message_stars WHERE channel=? AND message_id=?)' : '';
-      const args = s.excludeStarred ? [row.channel,id] : [];
+      const id=msg.message_id, path='chat/'+id;
+      const guard = ` AND EXISTS (SELECT 1 FROM message_retention WHERE channel=? AND settings=?)` +
+        (s.excludeStarred ? ' AND NOT EXISTS (SELECT 1 FROM message_stars WHERE channel=? AND message_id=?)' : '');
+      const args = [row.channel,row.settings,...(s.excludeStarred ? [row.channel,id] : [])];
+      // Require an exact mirrored record. Legacy parent records are never removed.
       await db.batch([
-        db.prepare('DELETE FROM rtdb_records WHERE path=? AND value_json=?'+guard).bind(path,msg.payload_json,...args),
-        db.prepare('DELETE FROM chat_messages WHERE message_id=? AND channel=? AND payload_json=? AND NOT EXISTS (SELECT 1 FROM rtdb_records WHERE path=?)'+guard).bind(id,row.channel,msg.payload_json,path,...args),
-        db.prepare('DELETE FROM message_stars WHERE channel=? AND message_id=? AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE message_id=?)').bind(row.channel,id,id)
+        db.prepare(`DELETE FROM chat_messages WHERE message_id=? AND channel=? AND payload_json=?
+          AND EXISTS (SELECT 1 FROM rtdb_records WHERE path=? AND value_json=?)`+guard)
+          .bind(id,row.channel,msg.payload_json,path,msg.payload_json,...args),
+        db.prepare(`DELETE FROM rtdb_records WHERE path=? AND value_json=?
+          AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE message_id=?)`+guard)
+          .bind(path,msg.payload_json,id,...args),
+        db.prepare(`DELETE FROM message_stars WHERE channel=? AND message_id=?
+          AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE message_id=?)`).bind(row.channel,id,id)
       ]);
     }
+    const last=batch.results.at(-1);
+    if (last && batch.results.length===200) {
+      await db.prepare('INSERT INTO retention_cursor(channel,ts,id) VALUES(?,?,?) ON CONFLICT(channel) DO UPDATE SET ts=excluded.ts,id=excluded.id')
+        .bind(row.channel,last.message_timestamp,last.message_id).run();
+    } else await db.prepare('DELETE FROM retention_cursor WHERE channel=?').bind(row.channel).run();
   }
 }
