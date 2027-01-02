@@ -7,6 +7,7 @@ on:
       - "cloudflare/src/**"
       - "cloudflare/migrations/**"
       - "cloudflare/scripts/verify-rtdb-api.mjs"
+      - "cloudflare/scripts/verify-notification-api.mjs"
       - "cloudflare/package.json"
       - ".github/workflows/cloudflare-audience-isolation-tests.yml"
 
@@ -37,3 +38,6 @@ jobs:
       - name: Verify RTDB authorization and audience isolation
         working-directory: cloudflare
         run: npm run verify:rtdb-api
+      - name: Verify notification channel and audience isolation
+        working-directory: cloudflare
+        run: npm run verify:notifications
