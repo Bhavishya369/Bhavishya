@@ -855,7 +855,7 @@ async function readEncryptedChatCache() {
     );
     return JSON.parse(new TextDecoder().decode(plaintext)).messages || null;
   } catch (error) {
-    console.warn('Encrypted chat cache unavailable; loading from Firebase.', error);
+    console.warn('Encrypted chat cache unavailable; loading fresh chat data from Cloudflare.', error);
     return null;
   }
 }
