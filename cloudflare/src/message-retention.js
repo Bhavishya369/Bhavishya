@@ -1,13 +1,6 @@
 import { verifyWorkerSession } from './sessions.js';
 
 const defaults = { enabled: false, hours: 24, excludeCode: true, excludeStarred: true };
-const schema = [
-  'CREATE TABLE IF NOT EXISTS retention_check_gate_audience (channel TEXT NOT NULL, audience TEXT NOT NULL CHECK(audience IN (\'main\',\'open\')), checked_at INTEGER NOT NULL, PRIMARY KEY(channel,audience))',
-  'CREATE TABLE IF NOT EXISTS message_retention_audience (channel TEXT NOT NULL, audience TEXT NOT NULL CHECK(audience IN (\'main\',\'open\')), settings TEXT NOT NULL, PRIMARY KEY(channel,audience))',
-  'CREATE TABLE IF NOT EXISTS retention_cursor_audience (channel TEXT NOT NULL, audience TEXT NOT NULL CHECK(audience IN (\'main\',\'open\')), ts INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY(channel,audience))',
-  'CREATE TABLE IF NOT EXISTS message_stars_audience (channel TEXT NOT NULL, audience TEXT NOT NULL CHECK(audience IN (\'main\',\'open\')), message_id TEXT NOT NULL, user_key TEXT NOT NULL, PRIMARY KEY(channel,audience,message_id,user_key))'
-];
-async function init(db) { await db.batch(schema.map(s => db.prepare(s))); }
 function json(value, status = 200) {
   return new Response(JSON.stringify(value), {status, headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
 }
@@ -22,7 +15,6 @@ export async function retentionApi(request, env) {
   const db = env.DB, channel = channelOf(claims);
   const audience = await resolveAudience(db, claims, channel);
   const settingsAudience = audience === 'open' ? 'open' : 'main';
-  await init(db);
   const url = new URL(request.url);
   const row = await db.prepare('SELECT settings FROM message_retention_audience WHERE channel=? AND audience=?').bind(channel,settingsAudience).first();
   const settings = row ? JSON.parse(row.settings) : defaults;
@@ -84,7 +76,6 @@ async function resolveAudience(db, claims, channel) {
 }
 export async function cleanupRetainedMessages(env, channel = null, onlyAudience = null) {
   const db = env.DB;
-  await init(db);
   const configs = channel === null
     ? await db.prepare('SELECT channel,audience,settings FROM message_retention_audience').all()
     : await db.prepare('SELECT channel,audience,settings FROM message_retention_audience WHERE channel=?').bind(channel).all();
