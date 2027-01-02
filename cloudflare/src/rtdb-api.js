@@ -113,7 +113,12 @@ async function canRead(parts, query, claims, env) {
     if (parts.length === 1) return query.orderByChild === 'channel' &&
       (query.equalTo === claims.channel || (query.startAt === claims.channel && query.endAt === claims.channel));
     const row = await env.DB.prepare('SELECT value_json FROM rtdb_records WHERE path = ?').bind(`${root}/${key}`).first();
-    return row && JSON.parse(row.value_json)?.channel === claims.channel;
+    if (!row) return false;
+    const record = JSON.parse(row.value_json);
+    if (record?.channel !== claims.channel) return false;
+    const callerAudience = await channelAudience(env, claims);
+    if (callerAudience === 'all') return true;
+    return await audienceForUsername(env, record.channel, record.username) === callerAudience;
   }
   if (root === 'reactions') {
     if (parts.length !== 2) return false;
@@ -201,6 +206,15 @@ async function readPath(env, parts, query, claims) {
     const orderBy = query.orderByChild;
     if (orderBy) entries.sort((a, b) => compareValues(a[1]?.[orderBy], b[1]?.[orderBy]) || a[0].localeCompare(b[0]));
     else entries.sort((a, b) => a[0].localeCompare(b[0]));
+    const audienceVisibleKeys = new Set();
+    if (parts.length === 1 && (parts[0] === 'status' || parts[0] === 'typing') && claims.admin !== true) {
+      const callerAudience = await channelAudience(env, claims);
+      for (const [key, child] of entries) {
+        if (child?.channel !== claims.channel) continue;
+        const recordAudience = await audienceForUsername(env, child.channel, child.username);
+        if (callerAudience === 'all' || recordAudience === callerAudience) audienceVisibleKeys.add(key);
+      }
+    }
     const filtered = entries.filter(([key, child]) => {
       if (query.equalTo !== undefined && (orderBy ? child?.[orderBy] : key) !== query.equalTo) return false;
       if (query.startAt !== undefined && compareValues(orderBy ? child?.[orderBy] : key, query.startAt) < 0) return false;
@@ -210,7 +224,7 @@ async function readPath(env, parts, query, claims) {
       if (orderBy && orderBy !== 'key' && query.endAtKey !== undefined &&
           compareValues(child?.[orderBy], query.endAt) === 0 && key > query.endAtKey) return false;
       if (parts.length === 1 && parts[0] === 'chat' && claims.admin !== true && child?.channel !== claims.channel) return false;
-      if (parts.length === 1 && (parts[0] === 'status' || parts[0] === 'typing') && claims.admin !== true && child?.channel !== claims.channel) return false;
+      if (parts.length === 1 && (parts[0] === 'status' || parts[0] === 'typing') && claims.admin !== true && !audienceVisibleKeys.has(key)) return false;
       return true;
     });
     const limited = query.limitToLast ? filtered.slice(-query.limitToLast) : filtered;
@@ -225,6 +239,13 @@ async function channelAudience(env, claims, channel = claims.channel || 'general
   if (Number(setting?.enabled) !== 1) return 'all';
   const member = await env.DB.prepare('SELECT 1 AS allowed FROM channel_whitelist_members WHERE channel = ? AND normalized_username = ? LIMIT 1')
     .bind(String(channel), String(claims.username || '').trim().toLowerCase()).first();
+  return member ? 'main' : 'open';
+}
+async function audienceForUsername(env, channel, username) {
+  const setting = await env.DB.prepare('SELECT enabled FROM channel_whitelist_settings WHERE channel = ?').bind(String(channel)).first();
+  if (Number(setting?.enabled) !== 1) return 'all';
+  const member = await env.DB.prepare('SELECT 1 AS allowed FROM channel_whitelist_members WHERE channel = ? AND normalized_username = ? LIMIT 1')
+    .bind(String(channel), String(username || '').trim().toLowerCase()).first();
   return member ? 'main' : 'open';
 }
 
