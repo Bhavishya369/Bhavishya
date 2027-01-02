@@ -42,7 +42,12 @@ export async function retentionApi(request, env) {
     const s = body.settings || {};
     if (!Number.isInteger(s.hours) || s.hours < 1 || s.hours > 8760 || typeof s.enabled !== 'boolean' || typeof s.excludeCode !== 'boolean' || typeof s.excludeStarred !== 'boolean') return json({error:'Invalid settings.'},400);
     const next = {enabled:s.enabled,hours:s.hours,excludeCode:s.excludeCode,excludeStarred:s.excludeStarred};
-    await db.prepare('INSERT INTO message_retention_audience(channel,audience,settings) VALUES(?,?,?) ON CONFLICT(channel,audience) DO UPDATE SET settings=excluded.settings').bind(channel,settingsAudience,JSON.stringify(next)).run();
+    await db.batch([
+      db.prepare('INSERT INTO message_retention_audience(channel,audience,settings) VALUES(?,?,?) ON CONFLICT(channel,audience) DO UPDATE SET settings=excluded.settings')
+        .bind(channel,settingsAudience,JSON.stringify(next)),
+      db.prepare('DELETE FROM retention_cursor_audience WHERE channel=? AND audience=?').bind(channel,settingsAudience),
+      db.prepare('DELETE FROM retention_check_gate_audience WHERE channel=? AND audience=?').bind(channel,settingsAudience)
+    ]);
     return json({settings:next});
   }
   if (body.action === 'star') {
