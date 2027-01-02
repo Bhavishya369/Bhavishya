@@ -13993,11 +13993,11 @@ async function populateRecentChatsList() {
       dialog.innerHTML = `<form class="retention-form">
         <header class="retention-header"><span class="retention-icon"><i class="fas fa-clock" aria-hidden="true"></i></span><div><h3 id="retention-title">Message auto-delete</h3><p>Channel settings · All devices</p></div><button class="retention-close" type="button" aria-label="Close">×</button></header>
         <div class="retention-body">
-          <label class="retention-row"><span><strong>Auto-delete messages</strong><small>Automatically remove expired messages.</small></span><input name="enabled" type="checkbox"></label>
+          <label class="retention-row"><span><strong>Auto-delete messages</strong><small>Automatically remove expired messages.</small></span><input name="enabled" type="checkbox" role="switch"><span class="retention-switch" aria-hidden="true"></span></label>
           <div class="retention-duration"><label for="retention-hours">Delete after</label><div class="retention-input"><input id="retention-hours" name="hours" type="number" min="1" max="8760" required><span>hours</span></div><small>1 hour to 365 days</small></div>
           <h4>Keep these messages</h4>
-          <label class="retention-row"><span><strong>Code snippets</strong><small>Exclude code from auto-delete.</small></span><input name="code" type="checkbox"></label>
-          <label class="retention-row"><span><strong>Starred messages</strong><small>Exclude starred messages.</small></span><input name="stars" type="checkbox"></label>
+          <label class="retention-row"><span><strong>Code snippets</strong><small>Exclude code from auto-delete.</small></span><input name="code" type="checkbox" role="switch"><span class="retention-switch" aria-hidden="true"></span></label>
+          <label class="retention-row"><span><strong>Starred messages</strong><small>Exclude starred messages.</small></span><input name="stars" type="checkbox" role="switch"><span class="retention-switch" aria-hidden="true"></span></label>
           <p class="retention-note" role="status">Deletion is permanent. All channel members can change these settings.</p>
         </div>
         <footer class="retention-actions"><button type="button" class="retention-cancel">Cancel</button><button type="submit" class="retention-save">Save changes</button></footer>
